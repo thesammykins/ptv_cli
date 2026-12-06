@@ -327,6 +327,7 @@ Note: a coordinate beginning with '-' (Melbourne latitudes do) must follow a
 			}
 			return err
 		}
+		journey.Legs = mergeWalkLegs(journey.Legs)
 
 		// Overlay real-time disruptions onto the journey (best-effort).
 		var disruptionWarn string
@@ -626,6 +627,22 @@ func stopsWithinRadius(tt *model.Timetable, lat, lon, radiusM float64) []int {
 		}
 	}
 	return out
+}
+
+// mergeWalkLegs presents consecutive walking edges, such as platform →
+// station entrance → street stop, as one walk. The router keeps one leg per
+// physical edge.
+func mergeWalkLegs(legs []model.Leg) []model.Leg {
+	merged := legs[:0]
+	for _, leg := range legs {
+		if n := len(merged); n > 0 && leg.Walk && merged[n-1].Walk {
+			merged[n-1].ToStop = leg.ToStop
+			merged[n-1].ArrTime = leg.ArrTime
+			continue
+		}
+		merged = append(merged, leg)
+	}
+	return merged
 }
 
 // renderJourney prints a planned itinerary as a sequence of legs.

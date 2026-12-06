@@ -32,7 +32,7 @@ func TestMergeStationFacilityOutputKeepsGTFSPrimaryIdentity(t *testing.T) {
 
 func TestGTFSStationOutputBackfillsLegacyIDsFromEnrichment(t *testing.T) {
 	detail := &gtfs.StopDetailResult{
-		Stop:   gtfs.StopResult{StopID: "2:1071", StopName: "GTFS name", FeedMode: 2},
+		Stop:   gtfs.StopResult{StopID: "2:1071", StopName: "GTFS name", FeedMode: 2, PTVStopID: 1071},
 		Routes: []gtfs.RouteResult{{RouteID: "2:route-alamein", LongName: "Alamein", FeedMode: 2}},
 	}
 	output := newGTFSStationOutput(t.Context(), nil, detail)
