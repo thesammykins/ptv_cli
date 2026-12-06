@@ -10,8 +10,27 @@ import (
 	"io"
 	"math"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
+
+// ptvStopURL matches the Timetable API stop ID that Transport Victoria embeds
+// in stop_url, e.g. https://transport.vic.gov.au/stop/1071/?utm_source=...
+var ptvStopURL = regexp.MustCompile(`^https://transport\.vic\.gov\.au/stop/([1-9][0-9]*)/`)
+
+// ptvStopIDFromURL returns the PTV Timetable API stop ID in a stop_url, or nil.
+func ptvStopIDFromURL(stopURL string) any {
+	match := ptvStopURL.FindStringSubmatch(strings.TrimSpace(stopURL))
+	if match == nil {
+		return nil
+	}
+	id, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		return nil
+	}
+	return id
+}
 
 type compiledStop struct {
 	key          int64
@@ -202,8 +221,8 @@ func (c *feedCompiler) compileLevels(ctx context.Context, tx *sql.Tx, file *zip.
 func (c *feedCompiler) compileStops(ctx context.Context, tx *sql.Tx, file *zip.File) (int64, error) {
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO stops(
 		feed_key,feed_mode,source_stop_id,stop_id,stop_name,stop_lat,stop_lon,
-		parent_station,location_type,level_id,wheelchair_boarding,stop_access
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+		parent_station,location_type,level_id,wheelchair_boarding,stop_access,ptv_stop_id
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return 0, err
 	}
@@ -262,7 +281,8 @@ func (c *feedCompiler) compileStops(ctx context.Context, tx *sql.Tx, file *zip.F
 			levelID = prefix(c.mode, level)
 		}
 		result, err := stmt.ExecContext(ctx, c.feedKey, c.mode, id, prefix(c.mode, id), get(row, index, "stop_name"),
-			nullFloatValue(lat), nullFloatValue(lon), parentID, locationType, levelID, wheelchair, nullableInt(stopAccess))
+			nullFloatValue(lat), nullFloatValue(lon), parentID, locationType, levelID, wheelchair, nullableInt(stopAccess),
+			ptvStopIDFromURL(get(row, index, "stop_url")))
 		if err != nil {
 			return err
 		}
@@ -317,6 +337,22 @@ func (c *feedCompiler) compileStops(ctx context.Context, tx *sql.Tx, file *zip.F
 		if _, err := resolve.ExecContext(ctx, parentKey, levelKey, stop.key); err != nil {
 			return count, err
 		}
+	}
+	// Stations carry no stop_url; they share their platforms' PTV stop ID when
+	// every platform that has one agrees on it.
+	if _, err := tx.ExecContext(ctx, `UPDATE stops SET ptv_stop_id=(
+			SELECT min(c.ptv_stop_id) FROM stops c WHERE c.parent_stop_key=stops.stop_key AND c.location_type=0
+			HAVING count(DISTINCT c.ptv_stop_id)=1)
+		WHERE feed_key=? AND location_type=1 AND ptv_stop_id IS NULL`, c.feedKey); err != nil {
+		return count, fmt.Errorf("deriving station PTV stop IDs: %w", err)
+	}
+	// Stop lists show a station in place of its platforms, so a station with
+	// unknown wheelchair_boarding takes its platforms' value when they agree.
+	if _, err := tx.ExecContext(ctx, `UPDATE stops SET wheelchair_boarding=coalesce((
+			SELECT min(c.wheelchair_boarding) FROM stops c WHERE c.parent_stop_key=stops.stop_key AND c.location_type=0
+			HAVING count(DISTINCT c.wheelchair_boarding)=1), 0)
+		WHERE feed_key=? AND location_type=1 AND wheelchair_boarding=0`, c.feedKey); err != nil {
+		return count, fmt.Errorf("deriving station wheelchair boarding: %w", err)
 	}
 	return count, nil
 }

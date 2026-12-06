@@ -3,9 +3,9 @@ package gtfs
 
 // CurrentSchemaVersion is the newest generation schema understood by this
 // binary. Generation databases are immutable after publication.
-const CurrentSchemaVersion = 2
+const CurrentSchemaVersion = 3
 
-// schema defines a complete version-2 generation database. The namespaced text
+// schema defines a complete generation database. The namespaced text
 // IDs remain available for labels and compatibility queries, while every hot
 // planning relationship uses a generation-local integer key. feed_key and the
 // source_* columns preserve the originating feed namespace explicitly.
@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS stops (
 	level_id            TEXT,
 	level_key           INTEGER,
 	stop_access         INTEGER CHECK (stop_access IN (0, 1)),
-	wheelchair_boarding INTEGER NOT NULL DEFAULT 0
+	wheelchair_boarding INTEGER NOT NULL DEFAULT 0,
+	ptv_stop_id         INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS routes (

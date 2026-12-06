@@ -37,7 +37,10 @@ over inferred walking links.
   optional pathway traversal/stair values to absent, never to instant travel;
   use the conservative length/mode fallback when traversal time is unknown.
 - Generate proximity walks only between eligible locations outside an explicit
-  station graph. Compute the spatial-neighbor span from radius and latitude so
+  station graph. A station graph meets the street at its entrances
+  (`location_type=2`) and `stop_access=1` platforms, which are eligible; its
+  other platforms are reached only through pathways. Compute the
+  spatial-neighbor span from radius and latitude so
   every pair within 250 m reaches the Haversine check.
 - Run a queue/Dijkstra relaxation after a stop label improves, or precompute and
   validate a bounded shortest-path closure. One-hop relaxation is not allowed

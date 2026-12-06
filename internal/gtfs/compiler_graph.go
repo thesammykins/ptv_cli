@@ -162,8 +162,16 @@ func generateProximityTransfers(ctx context.Context, tx *sql.Tx) error {
 	grid := make(map[cell][]int)
 	var eligible []graphStop
 	for _, stop := range stops {
-		if stop.locationType != 0 || !stop.hasPosition ||
-			(authoritativeRoots[rootMemo[stop.key]] && !stop.directAccess) {
+		if !stop.hasPosition {
+			continue
+		}
+		// Inside a station whose pathways are authoritative, the street reaches
+		// platforms only through its entrances (or platforms with stop_access=1);
+		// elsewhere every platform or standalone stop joins the street graph.
+		inPathwayStation := authoritativeRoots[rootMemo[stop.key]]
+		streetNode := (stop.locationType == 0 && (!inPathwayStation || stop.directAccess)) ||
+			(stop.locationType == 2 && inPathwayStation)
+		if !streetNode {
 			continue
 		}
 		eligible = append(eligible, stop)

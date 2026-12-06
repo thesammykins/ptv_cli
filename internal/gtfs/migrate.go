@@ -56,7 +56,7 @@ func initializeSchema(ctx context.Context, db *sql.DB) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing schema initialization: %w", err)
 	}
-	return verifySchemaV2(ctx, db)
+	return verifySchema(ctx, db)
 }
 
 // migrateWritable initializes empty compatibility/staging files, but it never
@@ -84,7 +84,7 @@ func migrateWritable(ctx context.Context, db *sql.DB) error {
 	if version < CurrentSchemaVersion {
 		return fmt.Errorf("%w: found %d, want %d; run 'ptv gtfs update'", ErrSchemaUpgradeRequired, version, CurrentSchemaVersion)
 	}
-	return verifySchemaV2(ctx, db)
+	return verifySchema(ctx, db)
 }
 
 type sqlQueryer interface {
@@ -159,10 +159,10 @@ func setUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
 	return nil
 }
 
-func verifySchemaV2(ctx context.Context, db *sql.DB) error {
+func verifySchema(ctx context.Context, db *sql.DB) error {
 	required := map[string][]string{
 		"feeds":          {"feed_key", "feed_mode", "source_namespace"},
-		"stops":          {"stop_key", "feed_key", "feed_mode", "source_stop_id", "location_type", "parent_stop_key", "stop_access"},
+		"stops":          {"stop_key", "feed_key", "feed_mode", "source_stop_id", "location_type", "parent_stop_key", "stop_access", "ptv_stop_id"},
 		"routes":         {"route_key", "feed_key", "feed_mode", "source_route_id"},
 		"calendar":       {"service_key", "feed_key", "feed_mode", "source_service_id"},
 		"trips":          {"trip_key", "feed_key", "source_trip_id", "route_key", "service_key", "source_block_id", "block_id"},
@@ -181,7 +181,7 @@ func verifySchemaV2(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 		if !exists {
-			return fmt.Errorf("%w: schema version 2 is missing table %s", ErrInvalidSchema, table)
+			return fmt.Errorf("%w: schema version %d is missing table %s", ErrInvalidSchema, CurrentSchemaVersion, table)
 		}
 		for _, column := range columns {
 			exists, err := columnExists(ctx, db, table, column)
@@ -189,7 +189,7 @@ func verifySchemaV2(ctx context.Context, db *sql.DB) error {
 				return err
 			}
 			if !exists {
-				return fmt.Errorf("%w: schema version 2 is missing %s.%s", ErrInvalidSchema, table, column)
+				return fmt.Errorf("%w: schema version %d is missing %s.%s", ErrInvalidSchema, CurrentSchemaVersion, table, column)
 			}
 		}
 	}

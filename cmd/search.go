@@ -169,6 +169,8 @@ type searchStopOutput struct {
 	StopSequence  int     `json:"stop_sequence,omitempty"`
 	GTFSStopID    string  `json:"gtfs_stop_id,omitempty"`
 	Mode          string  `json:"mode,omitempty"`
+	// WheelchairBoarding is GTFS wheelchair_boarding: 1 step-free, 2 not, 0 unknown.
+	WheelchairBoarding int `json:"wheelchair_boarding,omitempty"`
 }
 
 type searchRouteOutput struct {
@@ -189,7 +191,7 @@ func newGTFSsearchOutput(ctx context.Context, store *gtfs.Store, stops []gtfs.St
 		DataSource: "gtfs_static", Freshness: &freshness, Warnings: []string{},
 	}
 	for _, stop := range stops {
-		output.Stops = append(output.Stops, searchStopOutput{StopName: stop.StopName, StopLatitude: stop.StopLat, StopLongitude: stop.StopLon, GTFSStopID: stop.StopID, Mode: gtfsModeName(stop.FeedMode)})
+		output.Stops = append(output.Stops, searchStopOutput{StopID: stop.PTVStopID, PTVStopID: stop.PTVStopID, StopName: stop.StopName, RouteType: feedToAPIType(stop.FeedMode), StopLatitude: stop.StopLat, StopLongitude: stop.StopLon, GTFSStopID: stop.StopID, Mode: gtfsModeName(stop.FeedMode), WheelchairBoarding: stop.WheelchairBoarding})
 	}
 	for _, route := range routes {
 		output.Routes = append(output.Routes, searchRouteOutput{RouteName: route.LongName, RouteNumber: route.ShortName, RouteGTFSID: route.RouteID, GTFSRouteID: route.RouteID, RouteType: feedToAPIType(route.FeedMode), Mode: gtfsModeName(route.FeedMode)})

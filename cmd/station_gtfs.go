@@ -241,21 +241,9 @@ func resolveV3StopID(ctx context.Context, store *gtfs.Store, client *ptvapi.Clie
 func newGTFSStationOutput(ctx context.Context, store *gtfs.Store, detail *gtfs.StopDetailResult, reports ...*gtfs.FreshnessReport) stationOutput {
 	stop := detail.Stop
 	output := stationOutput{Disruptions: map[string]stationDisruptionOutput{}, Status: stationStatusOutput{}, TimeZone: commandTimeZone, DataSource: "gtfs_static", Freshness: freshnessPtr(currentGTFSFreshness(ctx, store, reports...)), Warnings: []string{}}
-	legacyStopID := numericSourceID(stop.StopID)
-	output.Stop = stationStopOutput{StopID: legacyStopID, PTVStopID: legacyStopID, StopName: stop.StopName, StopLatitude: &stop.StopLat, StopLongitude: &stop.StopLon, RouteType: feedToAPIType(stop.FeedMode), Routes: make([]stationRouteOutput, 0, len(detail.Routes)), GTFSStopID: stop.StopID, ParentStation: stop.ParentStation, LocationType: stop.LocationType, WheelchairBoarding: stop.WheelchairBoarding, Transfers: detail.Transfers, Pathways: detail.Pathways}
+	output.Stop = stationStopOutput{StopID: stop.PTVStopID, PTVStopID: stop.PTVStopID, StopName: stop.StopName, StopLatitude: &stop.StopLat, StopLongitude: &stop.StopLon, RouteType: feedToAPIType(stop.FeedMode), Routes: make([]stationRouteOutput, 0, len(detail.Routes)), GTFSStopID: stop.StopID, ParentStation: stop.ParentStation, LocationType: stop.LocationType, WheelchairBoarding: stop.WheelchairBoarding, Transfers: detail.Transfers, Pathways: detail.Pathways}
 	for _, route := range detail.Routes {
 		output.Stop.Routes = append(output.Stop.Routes, stationRouteOutput{RouteType: feedToAPIType(route.FeedMode), RouteName: route.LongName, RouteNumber: route.ShortName, RouteGTFSID: route.RouteID})
 	}
 	return output
-}
-
-func numericSourceID(publicID string) int {
-	if _, source, ok := strings.Cut(strings.TrimSpace(publicID), ":"); ok {
-		publicID = source
-	}
-	numeric, err := strconv.Atoi(publicID)
-	if err != nil || numeric <= 0 {
-		return 0
-	}
-	return numeric
 }

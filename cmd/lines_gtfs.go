@@ -58,7 +58,7 @@ func runLineShowGTFS(ctx context.Context, store *gtfs.Store, query string, modes
 		stops := detail.Stops[direction.DirectionID]
 		items := make([]lineStopOutput, 0, len(stops))
 		for _, stop := range stops {
-			items = append(items, lineStopOutput{StopName: stop.StopName, StopLatitude: stop.StopLat, StopLongitude: stop.StopLon, RouteType: feedToAPIType(stop.FeedMode), GTFSStopID: stop.StopID})
+			items = append(items, lineStopOutput{StopID: stop.PTVStopID, PTVStopID: stop.PTVStopID, StopName: stop.StopName, StopLatitude: stop.StopLat, StopLongitude: stop.StopLon, RouteType: feedToAPIType(stop.FeedMode), GTFSStopID: stop.StopID})
 		}
 		output.Stops[strconv.Itoa(direction.DirectionID)] = items
 	}

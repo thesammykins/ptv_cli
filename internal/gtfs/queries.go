@@ -28,6 +28,8 @@ type StopResult struct {
 	ParentStation      string  `json:"parent_station,omitempty"`
 	LocationType       int     `json:"location_type"`
 	WheelchairBoarding int     `json:"wheelchair_boarding"`
+	// PTVStopID is the Timetable API stop ID from stop_url, or 0 when unknown.
+	PTVStopID int `json:"ptv_stop_id,omitempty"`
 }
 
 type NearbyStopResult struct {
@@ -154,7 +156,7 @@ func publicID(mode int, source string) string { return strconv.Itoa(mode) + ":" 
 func stopFromRow(scan func(...any) error) (StopResult, error) {
 	var r StopResult
 	var parent sql.NullString
-	if err := scan(&r.StopID, &r.StopName, &r.StopLat, &r.StopLon, &r.FeedMode, &parent, &r.LocationType, &r.WheelchairBoarding); err != nil {
+	if err := scan(&r.StopID, &r.StopName, &r.StopLat, &r.StopLon, &r.FeedMode, &parent, &r.LocationType, &r.WheelchairBoarding, &r.PTVStopID); err != nil {
 		return StopResult{}, err
 	}
 	if parent.Valid {
@@ -184,7 +186,7 @@ func (s *Store) stopByID(ctx context.Context, query string, feedModes []int) (St
 		queryArgs = []any{mode, source}
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,
-		p.stop_id,s.location_type,s.wheelchair_boarding,s.stop_key
+		p.stop_id,s.location_type,s.wheelchair_boarding,coalesce(s.ptv_stop_id,0),s.stop_key
 		FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key
 		WHERE (`+strings.Join(conditions, " AND ")+`)`+where+` ORDER BY s.stop_id`, append(queryArgs, args...)...)
 	if err != nil {
@@ -199,7 +201,7 @@ func (s *Store) stopByID(ctx context.Context, query string, feedModes []int) (St
 		var r StopResult
 		var parent sql.NullString
 		var key int64
-		if err := rows.Scan(&r.StopID, &r.StopName, &r.StopLat, &r.StopLon, &r.FeedMode, &parent, &r.LocationType, &r.WheelchairBoarding, &key); err != nil {
+		if err := rows.Scan(&r.StopID, &r.StopName, &r.StopLat, &r.StopLon, &r.FeedMode, &parent, &r.LocationType, &r.WheelchairBoarding, &r.PTVStopID, &key); err != nil {
 			return StopResult{}, 0, err
 		}
 		if parent.Valid {
@@ -215,7 +217,7 @@ func (s *Store) stopByID(ctx context.Context, query string, feedModes []int) (St
 	}
 	if len(found) == 0 && !strings.Contains(query, ":") {
 		rows, err = s.db.QueryContext(ctx, `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,
-			p.stop_id,s.location_type,s.wheelchair_boarding,s.stop_key
+			p.stop_id,s.location_type,s.wheelchair_boarding,coalesce(s.ptv_stop_id,0),s.stop_key
 			FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key
 			WHERE s.source_stop_id=?`+where+` ORDER BY s.stop_id`, append([]any{query}, args...)...)
 		if err != nil {
@@ -226,7 +228,7 @@ func (s *Store) stopByID(ctx context.Context, query string, feedModes []int) (St
 			var r StopResult
 			var parent sql.NullString
 			var key int64
-			if err := rows.Scan(&r.StopID, &r.StopName, &r.StopLat, &r.StopLon, &r.FeedMode, &parent, &r.LocationType, &r.WheelchairBoarding, &key); err != nil {
+			if err := rows.Scan(&r.StopID, &r.StopName, &r.StopLat, &r.StopLon, &r.FeedMode, &parent, &r.LocationType, &r.WheelchairBoarding, &r.PTVStopID, &key); err != nil {
 				return StopResult{}, 0, err
 			}
 			if parent.Valid {
@@ -263,6 +265,10 @@ func splitPublicID(value string) (int, string, bool) {
 	return n, source, err == nil
 }
 
+// listedStopsOnly keeps one row per place in stop lists: a station stands for
+// its platforms, entrances and pathway nodes, which are omitted.
+const listedStopsOnly = " AND (s.location_type = 1 OR (s.location_type = 0 AND s.parent_stop_key IS NULL))"
+
 func (s *Store) StopSearch(ctx context.Context, term string, feedModes []int, limit int) ([]StopResult, error) {
 	tokens := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(term)), unicode.IsSpace)
 	if len(tokens) == 0 {
@@ -276,15 +282,15 @@ func (s *Store) StopSearch(ctx context.Context, term string, feedModes []int, li
 		args = append(args, "%"+token+"%")
 	}
 	args = append(args, modeArgs...)
-	query := `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding
-		FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE ` + strings.Join(clauses, " AND ") + where
+	query := `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding,coalesce(s.ptv_stop_id,0)
+		FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE ` + strings.Join(clauses, " AND ") + listedStopsOnly + where
 	results, err := s.queryStops(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	if len(results) == 0 && len(tokens) > 1 {
-		results, err = s.queryStops(ctx, `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding
-			FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE lower(coalesce(s.stop_name,'')) LIKE ?`+where, append([]any{"%" + strings.ToLower(strings.TrimSpace(term)) + "%"}, modeArgs...)...)
+		results, err = s.queryStops(ctx, `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding,coalesce(s.ptv_stop_id,0)
+			FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE lower(coalesce(s.stop_name,'')) LIKE ?`+listedStopsOnly+where, append([]any{"%" + strings.ToLower(strings.TrimSpace(term)) + "%"}, modeArgs...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -364,8 +370,8 @@ func (s *Store) NearbyStops(ctx context.Context, lat, lng float64, feedModes []i
 	}
 	lngDelta := maxDistance / (111320 * cos)
 	where, args := modeFilter("s.feed_mode", feedModes)
-	query := `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding
-		FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE s.stop_lat BETWEEN ? AND ? AND s.stop_lon BETWEEN ? AND ?` + where
+	query := `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding,coalesce(s.ptv_stop_id,0)
+		FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE s.stop_lat BETWEEN ? AND ? AND s.stop_lon BETWEEN ? AND ?` + listedStopsOnly + where
 	args = append([]any{lat - latDelta, lat + latDelta, lng - lngDelta, lng + lngDelta}, args...)
 	stops, err := s.queryStops(ctx, query, args...)
 	if err != nil {
@@ -866,6 +872,6 @@ func (s *Store) RoutesServingStop(ctx context.Context, stopID string) ([]RouteRe
 }
 
 func (s *Store) stopByKey(ctx context.Context, key int64) (StopResult, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE s.stop_key=?`, key)
+	row := s.db.QueryRowContext(ctx, `SELECT s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),s.feed_mode,p.stop_id,s.location_type,s.wheelchair_boarding,coalesce(s.ptv_stop_id,0) FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key WHERE s.stop_key=?`, key)
 	return stopFromRow(func(dest ...any) error { return row.Scan(dest...) })
 }

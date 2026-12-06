@@ -1251,10 +1251,19 @@ func assembleAt(legs []model.Leg, queryTime time.Time) *model.Journey {
 	// reconstructed timestamp to the query's explicit transport zone so JSON
 	// and callers are independent of TZ/time.Local.
 	location := queryTime.Location()
-	for i := range legs {
-		legs[i].DepTime = legs[i].DepTime.In(location)
-		legs[i].ArrTime = legs[i].ArrTime.In(location)
+	// Chained walking edges (platform → entrance → street stop) form one walk.
+	merged := legs[:0]
+	for _, leg := range legs {
+		leg.DepTime = leg.DepTime.In(location)
+		leg.ArrTime = leg.ArrTime.In(location)
+		if n := len(merged); n > 0 && leg.Walk && merged[n-1].Walk {
+			merged[n-1].ToStop = leg.ToStop
+			merged[n-1].ArrTime = leg.ArrTime
+			continue
+		}
+		merged = append(merged, leg)
 	}
+	legs = merged
 	journey := &model.Journey{Legs: legs}
 	if len(legs) == 0 {
 		journey.DepTime = queryTime

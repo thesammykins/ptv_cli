@@ -158,6 +158,8 @@ type stopsStopOutput struct {
 	StopSequence  int     `json:"stop_sequence,omitempty"`
 	GTFSStopID    string  `json:"gtfs_stop_id,omitempty"`
 	Mode          string  `json:"mode,omitempty"`
+	// WheelchairBoarding is GTFS wheelchair_boarding: 1 step-free, 2 not, 0 unknown.
+	WheelchairBoarding int `json:"wheelchair_boarding,omitempty"`
 }
 
 type stopsStatusOutput struct {

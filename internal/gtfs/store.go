@@ -64,7 +64,7 @@ func OpenContext(ctx context.Context, path string) (*Store, error) {
 	return store, nil
 }
 
-// CreateStaging creates a new version-2 writable database. It refuses to open
+// CreateStaging creates a new current-version writable database. It refuses to open
 // or truncate an existing path.
 func CreateStaging(ctx context.Context, path string) (*Store, error) {
 	path, err := absoluteDatabasePath(path)
@@ -135,7 +135,7 @@ func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
 		store.Close()
 		return nil, fmt.Errorf("%w: found %d, support ends at %d", ErrSchemaTooNew, version, CurrentSchemaVersion)
 	}
-	if err := verifySchemaV2(ctx, store.db); err != nil {
+	if err := verifySchema(ctx, store.db); err != nil {
 		store.Close()
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func InspectDatabase(ctx context.Context, path string) (DatabaseInfo, error) {
 		result.Kind = DatabaseUpgradeRequired
 	case version == CurrentSchemaVersion:
 		result.Kind = DatabaseManaged
-		if err := verifySchemaV2(ctx, db); err != nil {
+		if err := verifySchema(ctx, db); err != nil {
 			return DatabaseInfo{}, err
 		}
 	case version > CurrentSchemaVersion:

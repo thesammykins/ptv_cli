@@ -317,16 +317,18 @@ func (s *Store) loadWalkingAndTransferRules(ctx context.Context, index *queryInd
 		if err := transferRows.Scan(&source, &fromStop, &toStop, &transferType, &minimum, &fromRoute, &toRoute, &fromTrip, &toTrip); err != nil {
 			return nil, nil, nil, err
 		}
-		fromStops := expandRuleStops(fromStop, index)
-		toStops := expandRuleStops(toStop, index)
 		if source == "proximity" {
-			for _, from := range fromStops {
-				for _, to := range toStops {
-					addEdge(from, to, minimum, model.WalkEdgeProximity)
-				}
+			// Generated walking edges join exact street nodes, including station
+			// entrances, so they are not expanded to child platforms.
+			from, fromOK := index.stopsByKey[fromStop.Int64]
+			to, toOK := index.stopsByKey[toStop.Int64]
+			if fromOK && toOK {
+				addEdge(from.index, to.index, minimum, model.WalkEdgeProximity)
 			}
 			continue
 		}
+		fromStops := expandRuleStops(fromStop, index)
+		toStops := expandRuleStops(toStop, index)
 		if transferType < 3 {
 			physicalSeconds := minimum
 			if fromRoute.Valid || toRoute.Valid || fromTrip.Valid || toTrip.Valid {

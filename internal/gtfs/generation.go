@@ -353,11 +353,13 @@ func (l *UpdateLock) Publish(ctx context.Context, staging *StagingGeneration) er
 		Current:       staging.Ref,
 		UpdatedAtUTC:  now,
 	}
+	// An older-schema generation cannot be rolled back to by this binary, so
+	// the upgrade replaces it instead of retaining it as previous.
 	old, err := l.manager.readManifestFile(ctx)
 	if err == nil {
 		previous := old.Current
 		manifest.Previous = &previous
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrSchemaUpgradeRequired) {
 		return removeUnpublishedGeneration(finalPath, err)
 	}
 	if err := l.manager.writeManifestAtomic(ctx, manifest); err != nil {
@@ -432,7 +434,7 @@ func (s *Store) prepareForPublication(ctx context.Context, generationID string) 
 	if version != CurrentSchemaVersion {
 		return fmt.Errorf("%w: found %d, want %d", ErrInvalidSchema, version, CurrentSchemaVersion)
 	}
-	if err := verifySchemaV2(ctx, s.db); err != nil {
+	if err := verifySchema(ctx, s.db); err != nil {
 		return err
 	}
 	state, err := s.DatasetState(ctx)
@@ -555,6 +557,9 @@ func validateGenerationRef(ref GenerationRef) error {
 	}
 	if ref.Filename != ref.ID+".sqlite" || filepath.Base(ref.Filename) != ref.Filename {
 		return fmt.Errorf("invalid generation filename %q", ref.Filename)
+	}
+	if ref.SchemaVersion > 0 && ref.SchemaVersion < CurrentSchemaVersion {
+		return fmt.Errorf("%w: generation schema %d, want %d; run 'ptv gtfs update'", ErrSchemaUpgradeRequired, ref.SchemaVersion, CurrentSchemaVersion)
 	}
 	if ref.SchemaVersion != CurrentSchemaVersion {
 		return fmt.Errorf("invalid generation schema %d", ref.SchemaVersion)
