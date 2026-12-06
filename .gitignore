@@ -13,3 +13,6 @@
 
 # GoReleaser output
 /dist/
+
+# Amp orb portals
+.amp/portals/*

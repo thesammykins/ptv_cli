@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: the Go toolchain pinned in mise.toml, module
+# downloads, and a warm build cache. Idempotent; a warm run does no downloads.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { printf '==> %s\n' "$1"; SECONDS=0; }
+done_step() { printf '    done in %ss\n' "$SECONDS"; }
+
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+
+step "mise"
+if ! command -v mise >/dev/null 2>&1; then
+  curl -fsSL --compressed https://mise.run | MISE_QUIET=1 sh
+fi
+# Amp keeps PATH entries that setup adds to the login profile.
+path_line='export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"'
+grep -Fqx "$path_line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$path_line" >>"$HOME/.profile"
+done_step
+
+step "toolchain (mise.toml)"
+mise trust --quiet "$PWD/mise.toml"
+mise install --yes
+done_step
+
+step "go modules"
+mise exec -- go mod download
+done_step
+
+step "warm build cache"
+mise exec -- go build ./...
+mise exec -- go vet ./... >/dev/null
+done_step
