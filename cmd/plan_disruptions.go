@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/thesammykins/ptv_cli/internal/model"
 	"github.com/thesammykins/ptv_cli/internal/ptvapi"
@@ -99,4 +102,39 @@ func feedToAPIType(feedMode int) int {
 	default:
 		return -1
 	}
+}
+
+// fetchDisruptionsByMode requests each API mode's disruptions in parallel.
+// One all-mode request takes about 1.4 s and cannot fit plan's optional
+// budget; per-mode requests take about 0.5 s each. Modes that fail are left
+// out; an error is returned only when every mode failed.
+func fetchDisruptionsByMode(ctx context.Context, client *ptvapi.Client) (*ptvapi.DisruptionsResponse, error) {
+	routeTypes := []int{0, 1, 2, 3}
+	var (
+		mu     sync.Mutex
+		wg     sync.WaitGroup
+		errs   []error
+		merged = &ptvapi.DisruptionsResponse{Disruptions: map[string][]ptvapi.Disruption{}}
+	)
+	for _, routeType := range routeTypes {
+		wg.Add(1)
+		go func(routeType int) {
+			defer wg.Done()
+			resp, err := client.DisruptionsAll(ctx, []int{routeType})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			for mode, list := range resp.Disruptions {
+				merged.Disruptions[mode] = append(merged.Disruptions[mode], list...)
+			}
+		}(routeType)
+	}
+	wg.Wait()
+	if len(errs) == len(routeTypes) {
+		return nil, errors.Join(errs...)
+	}
+	return merged, nil
 }

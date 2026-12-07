@@ -292,7 +292,7 @@ Note: a coordinate beginning with '-' (Melbourne latitudes do) must follow a
 					results <- planDisruptionResult{skipped: err}
 					return
 				}
-				resp, err := client.DisruptionsAll(optionalCtx, nil)
+				resp, err := fetchDisruptionsByMode(optionalCtx, client)
 				results <- planDisruptionResult{resp: resp, err: err}
 			}()
 		}

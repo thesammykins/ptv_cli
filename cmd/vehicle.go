@@ -263,13 +263,10 @@ func lookupVehicleWithHints(ctx context.Context, client concreteVehicleClient, q
 		} else if !errors.Is(err, errVehicleNotFound) {
 			return nil, err
 		}
+		// A run_ref serving the hinted stop is already matched in its
+		// departures; a network-wide run_ref lookup would ignore the stop's
+		// mode (tram 6023 must not become the train with run_ref 6023).
 		if hints.RouteScanLimit == 0 {
-			if result, err := lookupRunRef(ctx, client, query); err == nil {
-				result.Warnings = append(result.Warnings, "no physical vehicle match was found at the hinted stop/route")
-				return result, nil
-			} else if !errors.Is(err, errVehicleNotFound) {
-				return nil, err
-			}
 			return hintedVehicleNotFound(query), nil
 		}
 	}
