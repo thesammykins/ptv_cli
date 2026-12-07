@@ -236,6 +236,23 @@ Note: a coordinate beginning with '-' (Melbourne latitudes do) must follow a
 		}
 		defer cancelOptional()
 
+		// Disruptions are fetched for every mode while the timetable loads and the
+		// journey is routed, so they use the whole optional budget.
+		var disruptionResult <-chan planDisruptionResult
+		if !planNoDisruptions {
+			results := make(chan planDisruptionResult, 1)
+			disruptionResult = results
+			go func() {
+				client, _, err := loadClient()
+				if err != nil {
+					results <- planDisruptionResult{skipped: err}
+					return
+				}
+				resp, err := fetchDisruptionsByMode(optionalCtx, client)
+				results <- planDisruptionResult{resp: resp, err: err}
+			}()
+		}
+
 		progress := newProgress()
 		progress.Start()
 
@@ -277,23 +294,6 @@ Note: a coordinate beginning with '-' (Melbourne latitudes do) must follow a
 			go func() {
 				report, checkErr := check(optionalCtx, cfg, state, queryTime, true, false)
 				results <- planFreshnessResult{report: report, err: checkErr}
-			}()
-		}
-
-		// Disruptions are fetched for every mode while the journey is routed, so
-		// they share the optional budget without waiting on routing.
-		var disruptionResult <-chan planDisruptionResult
-		if !planNoDisruptions {
-			results := make(chan planDisruptionResult, 1)
-			disruptionResult = results
-			go func() {
-				client, _, err := loadClient()
-				if err != nil {
-					results <- planDisruptionResult{skipped: err}
-					return
-				}
-				resp, err := fetchDisruptionsByMode(optionalCtx, client)
-				results <- planDisruptionResult{resp: resp, err: err}
 			}()
 		}
 
