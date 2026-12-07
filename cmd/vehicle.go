@@ -108,7 +108,15 @@ Shortfalls and caveats:
 		if err := cmd.Context().Err(); err != nil {
 			return err
 		}
-		return printVehicleCommandResult(result)
+		if err := printVehicleCommandResult(result); err != nil {
+			return err
+		}
+		if result.MatchedBy == "none" {
+			// The result (and its JSON) is already printed; the error only sets
+			// a non-zero exit status for scripts.
+			return fmt.Errorf("vehicle %q not found", query)
+		}
+		return nil
 	},
 }
 

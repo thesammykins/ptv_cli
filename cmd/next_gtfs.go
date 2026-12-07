@@ -109,13 +109,17 @@ func runNextGTFS(ctx context.Context, sources *resolvedSources, query string, mo
 		fmt.Println("No upcoming departures.")
 		return nil
 	}
-	table := render.NewTable("IN", "SCHEDULED", "EST", "ROUTE", "TOWARDS", "STATUS")
+	table := render.NewTable("IN", "SCHEDULED", "EST", "PLAT", "ROUTE", "TOWARDS", "STATUS")
 	for _, item := range output.Departures {
 		when, _ := time.Parse(time.RFC3339, *item.ScheduledDepartureUTC)
 		if item.EstimatedDepartureUTC != nil {
 			when, _ = time.Parse(time.RFC3339, *item.EstimatedDepartureUTC)
 		}
-		table.Row(formatCountdown(when.Sub(time.Now().UTC())), formatLocal(*item.ScheduledDepartureUTC), formatOptionalUTC(item.EstimatedDepartureUTC), item.RouteLabel, item.Towards, item.ServiceStatus)
+		plat := "-"
+		if item.PlatformNumber != nil && *item.PlatformNumber != "" {
+			plat = *item.PlatformNumber
+		}
+		table.Row(formatCountdown(when.Sub(time.Now().UTC())), formatLocal(*item.ScheduledDepartureUTC), formatOptionalUTC(item.EstimatedDepartureUTC), plat, item.RouteLabel, item.Towards, item.ServiceStatus)
 	}
 	return table.Flush()
 }

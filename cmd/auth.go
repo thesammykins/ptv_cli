@@ -22,7 +22,7 @@ var authCmd = &cobra.Command{
 	Long: `Manage PTV API credentials.
 
 Credentials are resolved in priority order: environment variables
-(PTV_API_KEY, PTV_API_USERID or its alias PTV_USER_ID), then the OS-native secret store (macOS
+(PTV_API_KEY, PTV_USER_ID; PTV_API_USERID and PTV_DEV_ID are aliases), then the OS-native secret store (macOS
 Keychain, Windows Credential Manager, Linux Secret Service), then an explicit
 --env-file.
 
@@ -108,11 +108,11 @@ var authStatusCmd = &cobra.Command{
 			return printJSON(map[string]any{
 				"configured": true,
 				"source":     credentials.Source,
-				"dev_id":     credentials.DevID,
+				"dev_id":     maskedDevID(credentials.DevID),
 			})
 		}
 		fmt.Printf("Credentials configured (source: %s)\n", render.CleanText(string(credentials.Source)))
-		fmt.Printf("User/Developer ID: %s\n", render.CleanText(credentials.DevID))
+		fmt.Printf("User/Developer ID: %s\n", maskedDevID(credentials.DevID))
 		return nil
 	},
 }
@@ -354,4 +354,14 @@ func init() {
 	authCmd.AddCommand(authLoginCmd, authLogoutCmd, authStatusCmd, authCheckCmd)
 	authCmd.AddCommand(authOpenDataCmd)
 	rootCmd.AddCommand(authCmd)
+}
+
+// maskedDevID shows only the last two characters of the developer ID, enough
+// to tell two configured accounts apart without printing the ID.
+func maskedDevID(devID string) string {
+	devID = strings.TrimSpace(devID)
+	if len(devID) <= 2 {
+		return strings.Repeat("*", len(devID))
+	}
+	return strings.Repeat("*", len(devID)-2) + devID[len(devID)-2:]
 }

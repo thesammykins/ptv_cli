@@ -19,7 +19,7 @@
 
 ## Credentials
 
-- Timetable API: `PTV_API_USERID` or its alias `PTV_USER_ID` (developer ID) and `PTV_API_KEY` (signing key), resolved from the environment, then the OS keyring (`ptv auth login`), then an explicit `--env-file`. The CLI never reads `.env` on its own.
+- Timetable API: `PTV_USER_ID` (developer ID; `PTV_API_USERID` and `PTV_DEV_ID` are aliases) and `PTV_API_KEY` (signing key), resolved from the environment, then the OS keyring (`ptv auth login`), then an explicit `--env-file`. The CLI never reads `.env` on its own.
 - GTFS Realtime: `PTV_OPENDATA_KEY_ID` (`PTV_OPENDATA_KEYID` is accepted), or `ptv auth opendata login`.
 - `PTV_DATA_COLLECTIONS_API` in the owner's project holds a Data Platform token that the GTFS-R gateway rejects; the CLI does not use it.
 - These are the only names the CLI reads. When a credential is missing, report which name is missing; do not copy a value from a differently named variable into it.

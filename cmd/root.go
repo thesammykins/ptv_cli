@@ -52,7 +52,7 @@ It uses the PTV Timetable API (real-time departures, disruptions, line and
 station information) together with the PTV GTFS feed (multi-modal journey
 planning) to bring Transit-app style functionality to the terminal.
 
-Networked Timetable commands read PTV_API_KEY and PTV_API_USERID from the
+Networked Timetable commands read PTV_API_KEY and PTV_USER_ID from the
 environment, OS keyring, or an explicit --env-file. Local GTFS management and
 core journey planning do not require those credentials.`,
 	SilenceUsage:  true,
