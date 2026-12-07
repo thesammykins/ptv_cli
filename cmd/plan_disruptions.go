@@ -55,11 +55,12 @@ func applyDisruptions(resp *ptvapi.DisruptionsResponse, j *model.Journey) {
 				l.Disrupted = true
 				l.DisruptionIDs = append(l.DisruptionIDs, id)
 				notes[id] = model.DisruptionNote{
-					ID:     id,
-					Title:  cand.dis.Title,
-					Status: cand.dis.DisruptionStatus,
-					Type:   cand.dis.DisruptionType,
-					URL:    cand.dis.URL,
+					ID:            id,
+					Title:         cand.dis.Title,
+					Status:        cand.dis.DisruptionStatus,
+					Type:          cand.dis.DisruptionType,
+					URL:           cand.dis.URL,
+					ServiceChange: isServiceChange(cand.dis.Title, cand.dis.DisruptionType),
 				}
 			}
 		}
@@ -137,4 +138,23 @@ func fetchDisruptionsByMode(ctx context.Context, client *ptvapi.Client) (*ptvapi
 		return nil, errors.Join(errs...)
 	}
 	return merged, nil
+}
+
+// isServiceChange separates disruptions that change a trip from station
+// facility notices. Lift, ramp and escalator outages always count, because
+// they block step-free trips. Anything unrecognised counts too, so a wrong
+// guess shows too much rather than hiding a change.
+func isServiceChange(title, disruptionType string) bool {
+	text := strings.ToLower(title + " " + disruptionType)
+	for _, word := range []string{"lift", "ramp", "escalator", "elevator"} {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	for _, word := range []string{"car park", "carpark", "parking", "bike", "toilet", "entrance", "pedestrian", "subway", "access", "footpath", "ticket office", "kiosk"} {
+		if strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }

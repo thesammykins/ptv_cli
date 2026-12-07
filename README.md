@@ -384,6 +384,7 @@ ptv plan --arrive-by 09:00 -- "-37.8183,144.9671" "Camberwell"
 #   --allow-conditional                   allow pickup/drop-off values requiring coordination
 #   --no-geocode                          match local stop names only (no address lookup)
 #   --no-disruptions                      skip the real-time disruption overlay
+#   --notices                             list station car park and access notices (counted by default)
 #   --no-update-check                     skip the GTFS staleness / upstream-update check
 ```
 

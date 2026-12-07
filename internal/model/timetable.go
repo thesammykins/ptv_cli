@@ -230,6 +230,9 @@ type DisruptionNote struct {
 	Status string `json:"status,omitempty"`
 	Type   string `json:"type,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// ServiceChange is false for station facility and access notices (car
+	// parks, entrances, bike cages) that PTV attaches to every route on a line.
+	ServiceChange bool `json:"service_change"`
 }
 
 // BuildStopModes populates each stop's Mode field by examining the routes

@@ -28,6 +28,7 @@ var (
 	planRadius           float64
 	planNoGeocode        bool
 	planNoDisruptions    bool
+	planShowNotices      bool
 	planAllowConditional bool
 )
 
@@ -115,6 +116,8 @@ type planDisruptionOutput struct {
 	Status string `json:"status,omitempty"`
 	Type   string `json:"type,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// ServiceChange is false for station facility and access notices.
+	ServiceChange bool `json:"service_change"`
 }
 
 func newPlanOutput(journey *model.Journey, attribution, warnings []string) planOutput {
@@ -142,7 +145,7 @@ func newPlanOutput(journey *model.Journey, attribution, warnings []string) planO
 	for _, disruption := range journey.Disruptions {
 		output.Disruptions = append(output.Disruptions, planDisruptionOutput{
 			ID: disruption.ID, PTVID: disruption.ID, Title: normalizedText(disruption.Title),
-			Status: normalizedText(disruption.Status), Type: normalizedText(disruption.Type), URL: normalizedPublicURL(disruption.URL),
+			Status: normalizedText(disruption.Status), Type: normalizedText(disruption.Type), URL: normalizedPublicURL(disruption.URL), ServiceChange: disruption.ServiceChange,
 		})
 	}
 	return output
@@ -722,18 +725,41 @@ func renderJourney(j *model.Journey, from, to string, arriveBy bool, queryTime t
 		}
 	}
 
-	if len(j.Disruptions) > 0 {
-		fmt.Println("\n⚠ Disruptions affecting this journey")
-		for _, d := range j.Disruptions {
-			status := d.Status
-			if status == "" {
-				status = "Disruption"
-			}
-			fmt.Printf("  • [%s] %s\n", render.CleanText(status), render.CleanText(d.Title))
-			if d.URL != "" {
-				fmt.Printf("    %s\n", render.CleanText(d.URL))
-			}
+	var changes, notices []model.DisruptionNote
+	for _, d := range j.Disruptions {
+		if d.ServiceChange {
+			changes = append(changes, d)
+		} else {
+			notices = append(notices, d)
 		}
+	}
+	printDisruption := func(d model.DisruptionNote) {
+		status := d.Status
+		if status == "" {
+			status = "Disruption"
+		}
+		fmt.Printf("  • [%s] %s\n", render.CleanText(status), render.CleanText(d.Title))
+		if d.URL != "" {
+			fmt.Printf("    %s\n", render.CleanText(d.URL))
+		}
+	}
+	if len(changes) > 0 {
+		fmt.Println("\n⚠ Service changes")
+		for _, d := range changes {
+			printDisruption(d)
+		}
+	}
+	if len(notices) > 0 && planShowNotices {
+		fmt.Println("\nStation and access notices")
+		for _, d := range notices {
+			printDisruption(d)
+		}
+	} else if len(notices) > 0 {
+		noun := "notices"
+		if len(notices) == 1 {
+			noun = "notice"
+		}
+		fmt.Printf("\n%d station and access %s on these lines (ptv plan --notices to list)\n", len(notices), noun)
 	}
 	return nil
 }
@@ -847,6 +873,7 @@ func init() {
 	planCmd.Flags().Float64Var(&planRadius, "radius", 1000, "search radius in metres for a lat,lng or geocoded place")
 	planCmd.Flags().BoolVar(&planNoGeocode, "no-geocode", false, "disable place/address geocoding (match local stop names only)")
 	planCmd.Flags().BoolVar(&planNoDisruptions, "no-disruptions", false, "skip the real-time disruptions overlay")
+	planCmd.Flags().BoolVar(&planShowNotices, "notices", false, "list station car park and access notices instead of counting them")
 	planCmd.Flags().BoolVar(&planAllowConditional, "allow-conditional", false, "allow pickup/drop-off that requires advance arrangement or driver coordination")
 	rootCmd.AddCommand(planCmd)
 }
