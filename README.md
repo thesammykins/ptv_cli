@@ -82,7 +82,7 @@ local journey and reports that the overlay was skipped.
 
 Credentials are resolved in this order:
 
-1. Environment variables `PTV_API_KEY` and `PTV_USER_ID` (`PTV_API_USERID` and `PTV_DEV_ID` are accepted aliases).
+1. Environment variables `PTV_TIMETABLE_DEV_ID` (the developer ID PTV emails you, sent as `devid`) and `PTV_TIMETABLE_API_KEY` (the key that signs requests). The earlier names `PTV_USER_ID`, `PTV_API_USERID`, `PTV_DEV_ID` and `PTV_API_KEY` still work as aliases.
 2. The OS keyring (macOS Keychain, Windows Credential Manager, Linux Secret
    Service) — populated via `ptv auth login`.
 

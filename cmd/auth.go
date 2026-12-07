@@ -22,7 +22,7 @@ var authCmd = &cobra.Command{
 	Long: `Manage PTV API credentials.
 
 Credentials are resolved in priority order: environment variables
-(PTV_API_KEY, PTV_USER_ID; PTV_API_USERID and PTV_DEV_ID are aliases), then the OS-native secret store (macOS
+(PTV_TIMETABLE_DEV_ID, PTV_TIMETABLE_API_KEY), then the OS-native secret store (macOS
 Keychain, Windows Credential Manager, Linux Secret Service), then an explicit
 --env-file.
 
@@ -112,7 +112,7 @@ var authStatusCmd = &cobra.Command{
 			})
 		}
 		fmt.Printf("Credentials configured (source: %s)\n", render.CleanText(string(credentials.Source)))
-		fmt.Printf("User/Developer ID: %s\n", maskedDevID(credentials.DevID))
+		fmt.Printf("Developer ID: %s\n", maskedDevID(credentials.DevID))
 		return nil
 	},
 }

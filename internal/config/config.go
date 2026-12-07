@@ -174,19 +174,40 @@ func LoadPTVCredentialsWithOptions(opts LoadOptions) (PTVCredentials, error) {
 	if err != nil {
 		return PTVCredentials{}, err
 	}
-	// PTV_USER_ID is the canonical developer ID name; PTV_API_USERID and
-	// PTV_DEV_ID are accepted aliases.
-	if key, devID := os.Getenv("PTV_API_KEY"), firstNonEmpty(os.Getenv("PTV_USER_ID"), os.Getenv("PTV_API_USERID"), os.Getenv("PTV_DEV_ID")); key != "" && devID != "" {
+	fromEnv := func(names []string) string {
+		for _, name := range names {
+			if value := os.Getenv(name); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	fromFile := func(names []string) string {
+		for _, name := range names {
+			if value := env[name]; value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	if key, devID := fromEnv(timetableAPIKeyNames), fromEnv(timetableDevIDNames); key != "" && devID != "" {
 		return PTVCredentials{APIKey: key, DevID: devID, Source: SourceEnv}, nil
 	}
 	if creds, err := loadKeyring(); err == nil && creds.APIKey != "" && creds.DevID != "" {
 		return PTVCredentials{APIKey: creds.APIKey, DevID: creds.DevID, Source: SourceKeyring}, nil
 	}
-	if key, devID := env["PTV_API_KEY"], firstNonEmpty(env["PTV_USER_ID"], env["PTV_API_USERID"], env["PTV_DEV_ID"]); key != "" && devID != "" {
+	if key, devID := fromFile(timetableAPIKeyNames), fromFile(timetableDevIDNames); key != "" && devID != "" {
 		return PTVCredentials{APIKey: key, DevID: devID, Source: SourceDotEnv}, nil
 	}
-	return PTVCredentials{}, fmt.Errorf("%w: run 'ptv auth login' to store them securely, or set PTV_API_KEY and PTV_USER_ID", ErrMissingCredentials)
+	return PTVCredentials{}, fmt.Errorf("%w: run 'ptv auth login' to store them securely, or set PTV_TIMETABLE_DEV_ID and PTV_TIMETABLE_API_KEY", ErrMissingCredentials)
 }
+
+// Timetable API credential variables, canonical name first. The others are
+// earlier names kept as aliases.
+var (
+	timetableDevIDNames  = []string{"PTV_TIMETABLE_DEV_ID", "PTV_USER_ID", "PTV_API_USERID", "PTV_DEV_ID"}
+	timetableAPIKeyNames = []string{"PTV_TIMETABLE_API_KEY", "PTV_API_KEY"}
+)
 
 // OpenDataCredentialsWithOptions resolves optional Transport Victoria Open Data
 // credentials without requiring PTV Timetable API credentials.
