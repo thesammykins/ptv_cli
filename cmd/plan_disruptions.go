@@ -141,17 +141,24 @@ func fetchDisruptionsByMode(ctx context.Context, client *ptvapi.Client) (*ptvapi
 }
 
 // isServiceChange separates disruptions that change a trip from station
-// facility notices. Lift, ramp and escalator outages always count, because
-// they block step-free trips. Anything unrecognised counts too, so a wrong
-// guess shows too much rather than hiding a change.
+// facility notices, using PTV's disruption_type first and title words for
+// types that cover both. Lift, ramp and escalator outages always count,
+// because they block step-free trips. Unrecognised types count too, so a
+// wrong guess shows too much rather than hiding a change.
 func isServiceChange(title, disruptionType string) bool {
-	text := strings.ToLower(title + " " + disruptionType)
+	text := strings.ToLower(title)
 	for _, word := range []string{"lift", "ramp", "escalator", "elevator"} {
 		if strings.Contains(text, word) {
 			return true
 		}
 	}
-	for _, word := range []string{"car park", "carpark", "parking", "bike", "toilet", "entrance", "pedestrian", "subway", "access", "footpath", "ticket office", "kiosk"} {
+	switch strings.ToLower(strings.TrimSpace(disruptionType)) {
+	case "cancellation", "incomplete trip", "diversion", "planned diversion", "planned works", "timetable/route changes":
+		return true
+	case "power outage", "station detour":
+		return false
+	}
+	for _, word := range []string{"car park", "carpark", "parking", "bike", "toilet", "entrance", "pedestrian", "subway", "access", "footpath", "ticket office", "kiosk", "eftpos", "top up", "topping up", "myki"} {
 		if strings.Contains(text, word) {
 			return false
 		}

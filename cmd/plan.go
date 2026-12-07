@@ -113,8 +113,8 @@ type planDisruptionOutput struct {
 	ID     int64  `json:"id"`
 	PTVID  int64  `json:"ptv_disruption_id"`
 	Title  string `json:"title"`
-	Status string `json:"status,omitempty"`
-	Type   string `json:"type,omitempty"`
+	Status string `json:"disruption_status,omitempty"`
+	Type   string `json:"disruption_type,omitempty"`
 	URL    string `json:"url,omitempty"`
 	// ServiceChange is false for station facility and access notices.
 	ServiceChange bool `json:"service_change"`
