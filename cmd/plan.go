@@ -16,6 +16,7 @@ import (
 	"github.com/thesammykins/ptv_cli/internal/gtfs"
 	"github.com/thesammykins/ptv_cli/internal/localtime"
 	"github.com/thesammykins/ptv_cli/internal/model"
+	"github.com/thesammykins/ptv_cli/internal/ptvapi"
 	"github.com/thesammykins/ptv_cli/internal/render"
 	"github.com/thesammykins/ptv_cli/internal/router"
 )
@@ -41,6 +42,12 @@ var planTimetableHorizons = []time.Duration{
 	gtfs.TimetableHorizon,
 }
 
+type planDisruptionResult struct {
+	resp    *ptvapi.DisruptionsResponse
+	err     error
+	skipped error
+}
+
 type planFreshnessResult struct {
 	report gtfs.FreshnessReport
 	err    error
@@ -64,14 +71,17 @@ type planOutput struct {
 }
 
 type planLegOutput struct {
-	Walk           bool                        `json:"walk"`
-	From           planStopOutput              `json:"from"`
-	To             planStopOutput              `json:"to"`
-	Depart         string                      `json:"depart"`
-	Arrive         string                      `json:"arrive"`
-	RouteShortName string                      `json:"route_short_name,omitempty"`
-	RouteLongName  string                      `json:"route_long_name,omitempty"`
-	Mode           int                         `json:"mode,omitempty"`
+	Walk           bool           `json:"walk"`
+	From           planStopOutput `json:"from"`
+	To             planStopOutput `json:"to"`
+	Depart         string         `json:"depart"`
+	Arrive         string         `json:"arrive"`
+	RouteShortName string         `json:"route_short_name,omitempty"`
+	RouteLongName  string         `json:"route_long_name,omitempty"`
+	// Mode is the PTV API route_type (0 train, 1 tram, 2 bus, 3 V/Line);
+	// GTFSFeedMode keeps the GTFS feed number.
+	Mode           *int                        `json:"mode,omitempty"`
+	ModeName       string                      `json:"mode_name,omitempty"`
 	GTFSFeedMode   int                         `json:"gtfs_feed_mode,omitempty"`
 	Headsign       string                      `json:"headsign,omitempty"`
 	TripID         string                      `json:"trip_id,omitempty"`
@@ -122,7 +132,7 @@ func newPlanOutput(journey *model.Journey, attribution, warnings []string) planO
 			Walk: leg.Walk, From: newPlanStopOutput(leg.FromStop), To: newPlanStopOutput(leg.ToStop),
 			Depart: formatPlanTime(leg.DepTime), Arrive: formatPlanTime(leg.ArrTime),
 			RouteShortName: normalizedText(leg.RouteShortName), RouteLongName: normalizedText(leg.RouteLongName),
-			Mode: leg.RouteType, GTFSFeedMode: leg.RouteType, Headsign: normalizedText(leg.Headsign),
+			Mode: planLegAPIType(leg), GTFSFeedMode: leg.RouteType, ModeName: planLegModeName(leg), Headsign: normalizedText(leg.Headsign),
 			TripID: leg.TripID, GTFSTripID: leg.TripID, BlockID: leg.BlockID, GTFSBlockID: leg.BlockID,
 			StayOnboard: leg.StayOnboard, Conditional: leg.Conditional,
 			PickupPolicy: leg.PickupPolicy, DropOffPolicy: leg.DropOffPolicy,
@@ -270,6 +280,23 @@ Note: a coordinate beginning with '-' (Melbourne latitudes do) must follow a
 			}()
 		}
 
+		// Disruptions are fetched for every mode while the journey is routed, so
+		// they share the optional budget without waiting on routing.
+		var disruptionResult <-chan planDisruptionResult
+		if !planNoDisruptions {
+			results := make(chan planDisruptionResult, 1)
+			disruptionResult = results
+			go func() {
+				client, _, err := loadClient()
+				if err != nil {
+					results <- planDisruptionResult{skipped: err}
+					return
+				}
+				resp, err := client.DisruptionsAll(optionalCtx, nil)
+				results <- planDisruptionResult{resp: resp, err: err}
+			}()
+		}
+
 		var geo *geocode.Geocoder
 		if !planNoGeocode {
 			geo, err = geocode.NewWithOptions(geocode.Options{
@@ -335,20 +362,20 @@ Note: a coordinate beginning with '-' (Melbourne latitudes do) must follow a
 			progress.Stop()
 			return err
 		}
-		if !planNoDisruptions && len(journey.Legs) > 0 {
-			if optionalCtx.Err() != nil {
+		if disruptionResult != nil && len(journey.Legs) > 0 {
+			result := <-disruptionResult
+			switch {
+			case cmd.Context().Err() != nil:
+				progress.Stop()
+				return cmd.Context().Err()
+			case result.skipped != nil:
+				disruptionWarn = "real-time disruptions skipped: " + result.skipped.Error()
+			case optionalCtx.Err() != nil && result.err != nil:
 				disruptionWarn = "real-time disruptions skipped: optional network time budget exhausted"
-			} else if client, _, cerr := loadClient(); cerr == nil {
-				derr := annotateDisruptions(optionalCtx, client, journey)
-				if cmd.Context().Err() != nil {
-					progress.Stop()
-					return cmd.Context().Err()
-				}
-				if derr != nil {
-					disruptionWarn = "real-time disruptions unavailable: " + derr.Error()
-				}
-			} else {
-				disruptionWarn = "real-time disruptions skipped: " + cerr.Error()
+			case result.err != nil:
+				disruptionWarn = "real-time disruptions unavailable: " + result.err.Error()
+			default:
+				applyDisruptions(result.resp, journey)
 			}
 		}
 
@@ -676,7 +703,7 @@ func renderJourney(j *model.Journey, from, to string, arriveBy bool, queryTime t
 		if l.Disrupted {
 			route += " ⚠"
 		}
-		mode := gtfsModeName(l.RouteType)
+		mode := legModeName(l)
 		if l.StayOnboard {
 			mode = "Stay onboard"
 		}
@@ -712,6 +739,19 @@ func renderJourney(j *model.Journey, from, to string, arriveBy bool, queryTime t
 }
 
 // gtfsModeName maps a PTV GTFS feed mode (the feed/zip number) to a label.
+// legModeName labels a transit leg. Metro rail replacement buses share the
+// train feed and route_type 400, so only their route name identifies them.
+func legModeName(l model.Leg) string {
+	if isReplacementBus(l.RouteShortName) {
+		return "Replacement Bus"
+	}
+	return gtfsModeName(l.RouteType)
+}
+
+func isReplacementBus(routeShortName string) bool {
+	return strings.EqualFold(strings.TrimSpace(routeShortName), "Replacement Bus")
+}
+
 func gtfsModeName(mode int) string {
 	switch mode {
 	case 1:
@@ -728,8 +768,10 @@ func gtfsModeName(mode int) string {
 		return "Regional Bus"
 	case 7, 8:
 		return "Bus"
-	case 10, 11:
-		return "Bus"
+	case 10:
+		return "Interstate Train"
+	case 11:
+		return "SkyBus"
 	default:
 		return "Transit"
 	}
@@ -807,4 +849,25 @@ func init() {
 	planCmd.Flags().BoolVar(&planNoDisruptions, "no-disruptions", false, "skip the real-time disruptions overlay")
 	planCmd.Flags().BoolVar(&planAllowConditional, "allow-conditional", false, "allow pickup/drop-off that requires advance arrangement or driver coordination")
 	rootCmd.AddCommand(planCmd)
+}
+
+func planLegAPIType(leg model.Leg) *int {
+	if leg.Walk {
+		return nil
+	}
+	routeType := feedToAPIType(leg.RouteType)
+	if isReplacementBus(leg.RouteShortName) {
+		routeType = 2
+	}
+	if routeType < 0 {
+		return nil
+	}
+	return &routeType
+}
+
+func planLegModeName(leg model.Leg) string {
+	if leg.Walk {
+		return ""
+	}
+	return legModeName(leg)
 }

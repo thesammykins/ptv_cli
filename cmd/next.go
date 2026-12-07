@@ -103,6 +103,12 @@ func delayStatus(d ptvapi.Departure, isEst bool) string {
 	if err1 != nil || err2 != nil {
 		return "scheduled"
 	}
+	return serviceStatus(sched, est)
+}
+
+// serviceStatus describes an estimated departure against its schedule:
+// "on time", "+N min late" or "N min early".
+func serviceStatus(sched, est time.Time) string {
 	diff := est.Sub(sched).Round(time.Minute)
 	switch {
 	case diff <= 0 && diff > -time.Minute:

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"sort"
 	"strings"
 
@@ -9,30 +8,11 @@ import (
 	"github.com/thesammykins/ptv_cli/internal/ptvapi"
 )
 
-// annotateDisruptions overlays current/planned PTV disruptions onto a planned
+// applyDisruptions overlays current/planned PTV disruptions onto a planned
 // journey, flagging affected transit legs and collecting a journey-level
-// summary. It is best-effort: any error (offline, no credentials, API failure)
-// is returned for the caller to surface as a non-fatal note.
-func annotateDisruptions(ctx context.Context, client *ptvapi.Client, j *model.Journey) error {
-	// Determine which API route_types the journey touches.
-	typeSet := map[int]bool{}
-	for _, l := range j.Legs {
-		if l.Walk {
-			continue
-		}
-		if rt := feedToAPIType(l.RouteType); rt >= 0 {
-			typeSet[rt] = true
-		}
-	}
-	var routeTypes []int
-	for rt := range typeSet {
-		routeTypes = append(routeTypes, rt)
-	}
-
-	resp, err := client.DisruptionsAll(ctx, routeTypes)
-	if err != nil {
-		return err
-	}
+// summary. plan fetches every disruption while it routes, so the request never
+// waits for routing to finish.
+func applyDisruptions(resp *ptvapi.DisruptionsResponse, j *model.Journey) {
 
 	// Index disruptions by a normalized route key ("name"/"number"), keeping
 	// the API route_type to disambiguate same-named routes across modes.
@@ -87,7 +67,6 @@ func annotateDisruptions(ctx context.Context, client *ptvapi.Client, j *model.Jo
 		j.Disruptions = append(j.Disruptions, n)
 	}
 	sort.Slice(j.Disruptions, func(a, b int) bool { return j.Disruptions[a].ID < j.Disruptions[b].ID })
-	return nil
 }
 
 // routeKeys returns the normalized lookup keys for a route, derived from its
@@ -113,8 +92,10 @@ func feedToAPIType(feedMode int) int {
 		return 1
 	case 4, 6, 7, 8: // metropolitan / regional bus
 		return 2
-	case 1, 5: // V/Line train, V/Line coach
+	case 1, 5, 10: // V/Line train, V/Line coach, interstate train
 		return 3
+	case 11: // SkyBus
+		return 2
 	default:
 		return -1
 	}

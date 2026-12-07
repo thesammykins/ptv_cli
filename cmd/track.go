@@ -38,6 +38,9 @@ type trackStopOutput struct {
 	EstimatedTime        *string `json:"estimated_time,omitempty"`
 	DelaySeconds         *int32  `json:"delay_seconds,omitempty"`
 	ScheduleRelationship string  `json:"schedule_relationship"`
+	// ServiceStatus is "scheduled", "on time", "+N min late", "N min early",
+	// "skipped", "cancelled" or "no data".
+	ServiceStatus string `json:"service_status"`
 }
 type trackVehicleOutput struct {
 	Label     string           `json:"label,omitempty"`
@@ -151,6 +154,9 @@ var trackCmd = &cobra.Command{Use: "track <trip-id>", Short: "Track a scheduled 
 		}
 		output.Warnings = append(output.Warnings, "static trip has no realtime match; showing scheduled stopping pattern")
 	}
+	for i := range output.Stops {
+		output.Stops[i].ServiceStatus = trackServiceStatus(output.Stops[i])
+	}
 	if flagJSON {
 		return printJSON(output)
 	}
@@ -165,7 +171,7 @@ var trackCmd = &cobra.Command{Use: "track <trip-id>", Short: "Track a scheduled 
 		if stop.DelaySeconds != nil {
 			delay = fmt.Sprintf("%ds", *stop.DelaySeconds)
 		}
-		table.Row(stop.StopSequence, stop.StopName, stop.ScheduledTime, estimated, delay, stop.ScheduleRelationship)
+		table.Row(stop.StopSequence, stop.StopName, stop.ScheduledTime, estimated, delay, stop.ServiceStatus)
 	}
 	return table.Flush()
 }}
@@ -177,4 +183,26 @@ func init() {
 
 func formatTrackRealtimeTime(unix int64) string {
 	return time.Unix(unix, 0).In(localtime.Melbourne()).Format(time.RFC3339)
+}
+
+// trackServiceStatus reads a GTFS-R stop relationship as a passenger status.
+// SCHEDULED in GTFS-R means "running", so the estimate decides the status.
+func trackServiceStatus(stop trackStopOutput) string {
+	switch stop.ScheduleRelationship {
+	case "SKIPPED":
+		return "skipped"
+	case "CANCELED":
+		return "cancelled"
+	case "NO_DATA":
+		return "no data"
+	}
+	if stop.EstimatedTime == nil {
+		return "scheduled"
+	}
+	scheduled, err1 := time.Parse(time.RFC3339, stop.ScheduledTime)
+	estimated, err2 := time.Parse(time.RFC3339, *stop.EstimatedTime)
+	if err1 != nil || err2 != nil {
+		return "scheduled"
+	}
+	return serviceStatus(scheduled, estimated)
 }

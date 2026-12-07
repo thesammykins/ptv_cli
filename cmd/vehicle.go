@@ -552,58 +552,70 @@ func lookupVehicleAtStop(ctx context.Context, client concreteVehicleClient, quer
 	if route != nil {
 		routeType = route.RouteType
 	}
+	// A fleet-number (descriptor) match in any probed mode beats a run_ref
+	// match: tram 6023 must not resolve to the train whose run_ref is 6023.
+	var fallback *vehicleResult
+	fallbackErr := func() error {
+		if fallback == nil {
+			return errVehicleNotFound
+		}
+		return nil
+	}
+	probe := func(route *ptvapi.Route, routeType int, lookBackwards bool) (*vehicleResult, error) {
+		result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, route, routeType, lookBackwards)
+		switch {
+		case errors.Is(err, errVehicleNotFound):
+			return nil, nil
+		case err != nil:
+			return nil, err
+		case result.MatchedBy == "stop_departure.run_ref":
+			if fallback == nil {
+				fallback = result
+			}
+			return nil, nil
+		}
+		return result, nil
+	}
 	if routeType < 0 {
 		for _, probeRouteType := range routeTypesToProbe() {
-			if result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, routeWithType(route, probeRouteType), probeRouteType, false); err == nil {
-				return result, nil
-			} else if !errors.Is(err, errVehicleNotFound) {
-				return nil, err
+			if result, err := probe(routeWithType(route, probeRouteType), probeRouteType, false); err != nil || result != nil {
+				return result, err
 			}
 		}
 		for _, probeRouteType := range routeTypesToProbe() {
-			if result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, routeWithType(route, probeRouteType), probeRouteType, true); err == nil {
-				return result, nil
-			} else if !errors.Is(err, errVehicleNotFound) {
-				return nil, err
+			if result, err := probe(routeWithType(route, probeRouteType), probeRouteType, true); err != nil || result != nil {
+				return result, err
 			}
 		}
-		return nil, errVehicleNotFound
+		return fallback, fallbackErr()
 	}
 
-	if result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, route, routeType, false); err == nil {
-		return result, nil
-	} else if !errors.Is(err, errVehicleNotFound) {
-		return nil, err
+	if result, err := probe(route, routeType, false); err != nil || result != nil {
+		return result, err
 	}
-	if result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, route, routeType, true); err == nil {
-		return result, nil
-	} else if !errors.Is(err, errVehicleNotFound) {
-		return nil, err
+	if result, err := probe(route, routeType, true); err != nil || result != nil {
+		return result, err
 	}
 	if route != nil {
-		return nil, errVehicleNotFound
+		return fallback, fallbackErr()
 	}
 	for _, probeRouteType := range routeTypesToProbe() {
 		if probeRouteType == routeType {
 			continue
 		}
-		if result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, nil, probeRouteType, false); err == nil {
-			return result, nil
-		} else if !errors.Is(err, errVehicleNotFound) {
-			return nil, err
+		if result, err := probe(nil, probeRouteType, false); err != nil || result != nil {
+			return result, err
 		}
 	}
 	for _, probeRouteType := range routeTypesToProbe() {
 		if probeRouteType == routeType {
 			continue
 		}
-		if result, err := lookupVehicleInStopDepartures(ctx, client, query, stop, nil, probeRouteType, true); err == nil {
-			return result, nil
-		} else if !errors.Is(err, errVehicleNotFound) {
-			return nil, err
+		if result, err := probe(nil, probeRouteType, true); err != nil || result != nil {
+			return result, err
 		}
 	}
-	return nil, errVehicleNotFound
+	return fallback, fallbackErr()
 }
 
 func lookupVehicleInStopDepartures(ctx context.Context, client concreteVehicleClient, query string, stop *ptvapi.StopModel, route *ptvapi.Route, routeType int, lookBackwards bool) (*vehicleResult, error) {
@@ -647,6 +659,9 @@ func lookupVehicleInStopDepartures(ctx context.Context, client concreteVehicleCl
 	}
 	stop = stopFromDepartures(resp, stop)
 	sort.Slice(matches, func(i, j int) bool {
+		if (matches[i].matchKind == "run_ref") != (matches[j].matchKind == "run_ref") {
+			return matches[j].matchKind == "run_ref"
+		}
 		return departureSort(matches[i].departure) < departureSort(matches[j].departure)
 	})
 

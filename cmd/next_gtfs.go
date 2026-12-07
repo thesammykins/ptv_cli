@@ -276,6 +276,7 @@ func applyTripUpdate(item *nextDepartureOutput, departure gtfs.DepartureResult, 
 	if item.ScheduleRelationship == "" {
 		item.ScheduleRelationship = "SCHEDULED"
 	}
+	defer setRealtimeServiceStatus(item)
 	for _, stopUpdate := range update.StopTimeUpdates {
 		sequencePresent := stopUpdate.StopSequence != nil
 		sequenceMatch := !sequencePresent || int(*stopUpdate.StopSequence) == departure.StopSequence
@@ -308,6 +309,22 @@ func applyTripUpdate(item *nextDepartureOutput, departure gtfs.DepartureResult, 
 			item.DelaySeconds = stopUpdate.DepartureDelay
 		}
 		break
+	}
+}
+
+// setRealtimeServiceStatus replaces the default "scheduled" status with the
+// realtime delay once an estimate exists, or "cancelled" for a cancelled trip.
+func setRealtimeServiceStatus(item *nextDepartureOutput) {
+	switch {
+	case item.ScheduleRelationship == "CANCELED":
+		item.ServiceStatus = "cancelled"
+	case item.ServiceStatus != "scheduled" || item.ScheduledDepartureUTC == nil || item.EstimatedDepartureUTC == nil:
+	default:
+		scheduled, err1 := time.Parse(time.RFC3339, *item.ScheduledDepartureUTC)
+		estimated, err2 := time.Parse(time.RFC3339, *item.EstimatedDepartureUTC)
+		if err1 == nil && err2 == nil {
+			item.ServiceStatus = serviceStatus(scheduled, estimated)
+		}
 	}
 }
 

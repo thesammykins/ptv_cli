@@ -174,13 +174,14 @@ func LoadPTVCredentialsWithOptions(opts LoadOptions) (PTVCredentials, error) {
 	if err != nil {
 		return PTVCredentials{}, err
 	}
-	if key, devID := os.Getenv("PTV_API_KEY"), os.Getenv("PTV_API_USERID"); key != "" && devID != "" {
+	// PTV_USER_ID is accepted as an alias for PTV_API_USERID.
+	if key, devID := os.Getenv("PTV_API_KEY"), firstNonEmpty(os.Getenv("PTV_API_USERID"), os.Getenv("PTV_USER_ID")); key != "" && devID != "" {
 		return PTVCredentials{APIKey: key, DevID: devID, Source: SourceEnv}, nil
 	}
 	if creds, err := loadKeyring(); err == nil && creds.APIKey != "" && creds.DevID != "" {
 		return PTVCredentials{APIKey: creds.APIKey, DevID: creds.DevID, Source: SourceKeyring}, nil
 	}
-	if key, devID := env["PTV_API_KEY"], env["PTV_API_USERID"]; key != "" && devID != "" {
+	if key, devID := env["PTV_API_KEY"], firstNonEmpty(env["PTV_API_USERID"], env["PTV_USER_ID"]); key != "" && devID != "" {
 		return PTVCredentials{APIKey: key, DevID: devID, Source: SourceDotEnv}, nil
 	}
 	return PTVCredentials{}, fmt.Errorf("%w: run 'ptv auth login' to store them securely, or set PTV_API_KEY and PTV_API_USERID", ErrMissingCredentials)

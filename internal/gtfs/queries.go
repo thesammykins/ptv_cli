@@ -304,6 +304,11 @@ func (s *Store) StopSearch(ctx context.Context, term string, feedModes []int, li
 		if si != sj {
 			return si > sj
 		}
+		// A bare place name usually means the station there, and Metro over
+		// V/Line or tram when several modes share the name.
+		if ri, rj := stopSearchRank(results[i]), stopSearchRank(results[j]); ri != rj {
+			return ri < rj
+		}
 		if len(li) != len(lj) {
 			return len(li) < len(lj)
 		}
@@ -327,6 +332,24 @@ func (s *Store) ResolveStop(ctx context.Context, stopID string, feedModes []int)
 func (s *Store) ResolveRoute(ctx context.Context, routeID string, feedModes []int) (RouteResult, error) {
 	result, _, err := s.routeByID(ctx, routeID, feedModes)
 	return result, err
+}
+
+// stopSearchRank orders equally matching stops: stations before stops, then
+// Metro train, tram, V/Line train, and every other feed.
+func stopSearchRank(stop StopResult) int {
+	rank := 10
+	switch stop.FeedMode {
+	case 2:
+		rank = 0
+	case 3:
+		rank = 1
+	case 1:
+		rank = 2
+	}
+	if stop.LocationType != 1 {
+		rank += 20
+	}
+	return rank
 }
 
 func stopSearchScore(name string, tokens []string) int {
