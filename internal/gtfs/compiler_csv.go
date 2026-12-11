@@ -239,7 +239,9 @@ func (c *feedCompiler) compileStops(ctx context.Context, tx *sql.Tx, file *zip.F
 		if err != nil || locationType < 0 || locationType > 4 {
 			return fmt.Errorf("invalid location_type %q", get(row, index, "location_type"))
 		}
-		if locationType <= 2 && get(row, index, "stop_name") == "" {
+		// The December 2026 tram feed publishes every entrance without a name,
+		// which GTFS forbids; those take their station's name below.
+		if (locationType <= 1 || (locationType == 2 && get(row, index, "parent_station") == "")) && get(row, index, "stop_name") == "" {
 			return fmt.Errorf("location_type %d requires stop_name", locationType)
 		}
 		lat, err := parseOptionalFloat(row, index, "stop_lat")
@@ -337,6 +339,11 @@ func (c *feedCompiler) compileStops(ctx context.Context, tx *sql.Tx, file *zip.F
 		if _, err := resolve.ExecContext(ctx, parentKey, levelKey, stop.key); err != nil {
 			return count, err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE stops SET stop_name=(
+			SELECT p.stop_name FROM stops p WHERE p.stop_key=stops.parent_stop_key)
+		WHERE feed_key=? AND location_type=2 AND coalesce(stop_name,'')=''`, c.feedKey); err != nil {
+		return count, fmt.Errorf("naming unnamed entrances: %w", err)
 	}
 	// Stations carry no stop_url; they share their platforms' PTV stop ID when
 	// every platform that has one agrees on it.

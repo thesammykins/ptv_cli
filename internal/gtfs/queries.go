@@ -296,6 +296,17 @@ func (s *Store) StopSearch(ctx context.Context, term string, feedModes []int, li
 		}
 	}
 	if len(results) == 0 {
+		// Platforms under a station are not listed, but riders know them by
+		// the platform name (DTP names tram stations "6-Swanston St/Bourke St"
+		// and their platforms "Swanston St/Bourke St #6"), so a platform match
+		// returns its station.
+		results, err = s.queryStops(ctx, `SELECT p.stop_id,coalesce(p.stop_name,''),coalesce(p.stop_lat,0),coalesce(p.stop_lon,0),p.feed_mode,NULL,p.location_type,p.wheelchair_boarding,coalesce(p.ptv_stop_id,0)
+			FROM stops s JOIN stops p ON p.stop_key=s.parent_stop_key WHERE s.location_type=0 AND `+strings.Join(clauses, " AND ")+where+` GROUP BY p.stop_key`, args...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(results) == 0 {
 		return results, nil
 	}
 	sort.SliceStable(results, func(i, j int) bool {
