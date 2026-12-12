@@ -80,6 +80,17 @@ func (s *Store) LoadTimetableWindowContext(ctx context.Context, queryTime time.T
 		windowStart, windowEnd = queryTime.Add(-horizon), queryTime
 	}
 	day := time.Date(queryTime.Year(), queryTime.Month(), queryTime.Day(), 0, 0, 0, 0, localtime.Melbourne())
+	if outsideCoverage {
+		// Only trips running on the query's own day count, such as the last
+		// covered service day running past midnight. Otherwise a query before
+		// the calendars start would be answered with the next covered day.
+		if windowStart.Before(day) {
+			windowStart = day
+		}
+		if nextDay := day.AddDate(0, 0, 1); windowEnd.After(nextDay) {
+			windowEnd = nextDay
+		}
+	}
 	timetable := &model.Timetable{
 		Day:           day,
 		TripRoute:     make(map[string]int),
