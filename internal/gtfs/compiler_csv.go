@@ -239,7 +239,7 @@ func (c *feedCompiler) compileStops(ctx context.Context, tx *sql.Tx, file *zip.F
 		if err != nil || locationType < 0 || locationType > 4 {
 			return fmt.Errorf("invalid location_type %q", get(row, index, "location_type"))
 		}
-		// The December 2026 tram feed publishes every entrance without a name,
+		// The December 2026 tram feed publishes most entrances without a name,
 		// which GTFS forbids; those take their station's name below.
 		if (locationType <= 1 || (locationType == 2 && get(row, index, "parent_station") == "")) && get(row, index, "stop_name") == "" {
 			return fmt.Errorf("location_type %d requires stop_name", locationType)
