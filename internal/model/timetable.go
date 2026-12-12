@@ -60,6 +60,10 @@ type Stop struct {
 	Lat   float64 `json:"lat"`
 	Lon   float64 `json:"lon"`
 	Mode  int     `json:"mode"` // PTV GTFS feed mode, -1 if unknown
+	// PathwayOnly marks stops inside a station with pathways that the street
+	// reaches only through its entrances, so a coordinate must not walk to
+	// them directly.
+	PathwayOnly bool `json:"-"`
 }
 
 // Connection is a single elementary trip segment between two consecutive

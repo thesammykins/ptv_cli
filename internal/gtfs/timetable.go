@@ -151,10 +151,21 @@ type queryIndex struct {
 }
 
 func (s *Store) loadQueryStops(ctx context.Context, timetable *model.Timetable) (*queryIndex, error) {
+	// The street joins a station with pathways only at its entrances and
+	// stop_access=1 platforms, matching generateProximityTransfers.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT stop_key,stop_id,coalesce(stop_name,''),coalesce(stop_lat,0),coalesce(stop_lon,0),
-		       feed_mode,location_type,parent_stop_key
-		FROM stops ORDER BY stop_key`)
+		WITH roots AS (
+			SELECT s.stop_key AS k, coalesce(gp.stop_key, p.stop_key, s.stop_key) AS r
+			FROM stops s LEFT JOIN stops p ON p.stop_key=s.parent_stop_key
+			LEFT JOIN stops gp ON gp.stop_key=p.parent_stop_key),
+		path_roots AS (
+			SELECT r FROM roots JOIN pathways ON pathways.from_stop_key=roots.k
+			UNION SELECT r FROM roots JOIN pathways ON pathways.to_stop_key=roots.k)
+		SELECT s.stop_key,s.stop_id,coalesce(s.stop_name,''),coalesce(s.stop_lat,0),coalesce(s.stop_lon,0),
+		       s.feed_mode,s.location_type,s.parent_stop_key,
+		       roots.r IN (SELECT r FROM path_roots)
+		         AND NOT (s.location_type=2 OR (s.location_type=0 AND coalesce(s.stop_access,0)=1))
+		FROM stops s JOIN roots ON roots.k=s.stop_key ORDER BY s.stop_key`)
 	if err != nil {
 		return nil, fmt.Errorf("loading GTFS stops: %w", err)
 	}
@@ -175,7 +186,7 @@ func (s *Store) loadQueryStops(ctx context.Context, timetable *model.Timetable) 
 		var key int64
 		var locationType int
 		var parent sql.NullInt64
-		if err := rows.Scan(&key, &stop.ID, &stop.Name, &stop.Lat, &stop.Lon, &stop.Mode, &locationType, &parent); err != nil {
+		if err := rows.Scan(&key, &stop.ID, &stop.Name, &stop.Lat, &stop.Lon, &stop.Mode, &locationType, &parent, &stop.PathwayOnly); err != nil {
 			return nil, err
 		}
 		stop.Index = len(timetable.Stops)

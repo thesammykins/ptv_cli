@@ -537,8 +537,16 @@ func sortedUniqueStops(stops []int) []int {
 	return result[:write]
 }
 
+// weightedEndpointsWithinRadius skips stops reachable only through station
+// pathways; the walk reaches them through an entrance instead.
 func weightedEndpointsWithinRadius(tt *model.Timetable, lat, lon, radiusM float64, label string) []model.Endpoint {
-	return weightedEndpoints(tt, stopsWithinRadius(tt, lat, lon, radiusM), lat, lon, label)
+	var street []int
+	for _, stop := range stopsWithinRadius(tt, lat, lon, radiusM) {
+		if !tt.Stops[stop].PathwayOnly {
+			street = append(street, stop)
+		}
+	}
+	return weightedEndpoints(tt, street, lat, lon, label)
 }
 
 func weightedEndpoints(tt *model.Timetable, stops []int, lat, lon float64, label string) []model.Endpoint {
