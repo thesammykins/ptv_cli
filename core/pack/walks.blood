@@ -1,0 +1,147 @@
+namespace ptv.pack
+
+const PI: f64 = 3.141592653589793
+const EARTH_RADIUS_METRES: f64 = 6_371_000.0
+
+/// Metres a second between nearby stops, along station walkways, and on stairs.
+const WALKING_SPEED: f64 = 1.3
+const STAIR_SPEED: f64 = 0.7
+
+/// How far apart two stops can be for a rider to change between them on foot.
+const NEARBY_METRES: f64 = 250.0
+
+/// The time a walk takes when the publisher gives neither a time nor a length.
+const UNKNOWN_WALK: u32 = 120
+
+/// A one-way walk between two stops.
+@derive(Copy)
+pub struct Walk {
+    pub from: u64
+    pub to: u64
+    pub seconds: u32
+}
+
+/// The best walk between each pair of stops. A walkway the publisher mapped beats any
+/// estimate, even a shorter one, because the estimate may cut through a wall.
+pub struct Walks {
+    priv best: Map<(u64, u64), Best>
+}
+
+@derive(Copy)
+struct Best {
+    seconds: u32
+    mapped: bool
+}
+
+pub fn Walks.new() -> Walks { Walks { best: Map.new() } }
+
+pub fn Walks.add(mut w: Walks, walk: Walk, mapped: bool) {
+    if walk.from == walk.to { return }
+    let seconds = if walk.seconds == 0 { UNKNOWN_WALK } else { walk.seconds }
+    if w.best.lookup((walk.from, walk.to)) is .Some(kept) {
+        let better = if mapped == kept.mapped { seconds < kept.seconds } else { mapped }
+        if !better { return }
+    }
+    w.best.insert((walk.from, walk.to), Best { seconds, mapped })
+}
+
+/// Every walk, ordered by where it starts and then by where it ends.
+pub fn Walks.sorted(w: Walks) -> Vec<Walk> {
+    let all = Vec.with_capacity<Walk>(w.best.len())
+    w.best.for_each { ends, b => all.push(Walk { from: ends.0, to: ends.1, seconds: b.seconds }) }
+    all.sort_unstable_by { a, b => if a.from == b.from { a.to.cmp(b.to) } else { a.from.cmp(b.from) } }
+    all
+}
+
+/// The mapped walkways inside one mode's stations.
+pub struct Walkways {
+    pub walks: Vec<Walk>
+    /// Stations with at least one mapped walkway.
+    pub stations: Set<u64>
+}
+
+pub fn read_walkways(f: ptv.feed.Folder, stops: Stops) -> Walkways fails { ptv.feed.Refused } {
+    let found = Walkways { walks: [], stations: Set.new() }
+    let table = f.table("pathways.txt")?
+    let .Some(t) = move table else { return found }
+    let from_stop = t.required("from_stop_id")?
+    let to_stop = t.required("to_stop_id")?
+    let pathway_mode = t.required("pathway_mode")?
+    let is_bidirectional = t.required("is_bidirectional")?
+    let traversal_time = t.column("traversal_time")
+    let length = t.column("length")
+    while t.next()? {
+        let from = walkway_end(t, stops, from_stop, "from_stop_id")?
+        let to = walkway_end(t, stops, to_stop, "to_stop_id")?
+        let mode = t.number(pathway_mode, "pathway_mode", 7, .None)?
+        if mode == 0 { fail t.refused("has an invalid pathway_mode") }
+        let both_ways = t.number(is_bidirectional, "is_bidirectional", 1, .None)? == 1
+        if mode == 7 && both_ways { fail t.refused("lets riders enter through an exit gate") }
+        let metres = t.decimal(length, "length")? ?? 0.0
+        if metres < 0.0 { fail t.refused("has an invalid length") }
+        // This feed writes 0 where it does not know the time.
+        let timed = t.number(traversal_time, "traversal_time", 86_400, .Some(0))?.to_u32()
+        let seconds = if timed > 0 { timed } else if metres > 0.0 {
+            walking_seconds(metres, if mode == 2 { STAIR_SPEED } else { WALKING_SPEED })
+        } else { UNKNOWN_WALK }
+        found.walks.push(Walk { from, to, seconds })
+        if both_ways { found.walks.push(Walk { from: to, to: from, seconds }) }
+        found.stations.insert(stops.root(from))
+        found.stations.insert(stops.root(to))
+    }
+    found
+}
+
+fn walkway_end(t: ptv.feed.Table, stops: Stops, column: Option<u64>, name: str) -> u64 fails { ptv.feed.Refused } {
+    let .Some(stop) = stops.ids.lookup_bytes(t.text(column)) else { fail t.refused("has an unknown $name") }
+    if stops.all[stop].kind is .Station { fail t.refused("ends a walkway at a whole station") }
+    if stops.direct[stop] { fail t.refused("ends a walkway at a platform with stop_access=1") }
+    stop
+}
+
+/// Walks between stops on the street that are close enough to change at, both ways.
+/// `ruled` holds the pairs a published transfer rule already covers.
+pub fn nearby(stops: [Stop], ruled: Set<(u64, u64)>) -> Vec<Walk> {
+    let found: Vec<Walk> = []
+    // Squares one walk wide, so only the neighbouring squares need searching.
+    let square = NEARBY_METRES / (EARTH_RADIUS_METRES * PI / 180.0)
+    let grid: Map<(i64, i64), Vec<u64>> = Map.new()
+    for i in 0..stops.len() {
+        if !stops[i].street { continue }
+        let .Some(here) = stops[i].at else { continue }
+        let row = (here.lat / square).floor().to_i64()
+        let column = (here.lon / square).floor().to_i64()
+        // Degrees of longitude shrink away from the equator, so a walk can cross more squares.
+        let reach = (1.0 / radians(here.lat.abs() + square).cos()).ceil().to_i64() + 1
+        for y in row - 1..=row + 1 {
+            for x in column - reach..=column + reach {
+                let .Some(others) = grid.get_view((y, x)) else { continue }
+                for j in others.view_of() {
+                    let .Some(there) = stops[j].at else { continue }
+                    let metres = distance(there, here)
+                    if metres > NEARBY_METRES { continue }
+                    let seconds = walking_seconds(metres, WALKING_SPEED)
+                    if !ruled.contains((j, i)) { found.push(Walk { from: j, to: i, seconds }) }
+                    if !ruled.contains((i, j)) { found.push(Walk { from: i, to: j, seconds }) }
+                }
+            }
+        }
+        grid.push_entry((row, column), i)
+    }
+    found
+}
+
+/// Metres between two points in a straight line over the ground.
+pub fn distance(a: Point, b: Point) -> f64 {
+    let north = radians(b.lat - a.lat) / 2.0
+    let east = radians(b.lon - a.lon) / 2.0
+    let h = north.sin() * north.sin() + radians(a.lat).cos() * radians(b.lat).cos() * east.sin() * east.sin()
+    EARTH_RADIUS_METRES * 2.0 * std.f64.atan2(h.sqrt(), (1.0 - h).sqrt())
+}
+
+fn walking_seconds(metres: f64, speed: f64) -> u32 {
+    let seconds = (metres / speed).ceil().to_u32()
+    if seconds == 0 { 1 } else { seconds }
+}
+
+fn radians(degrees: f64) -> f64 { degrees * PI / 180.0 }

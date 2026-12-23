@@ -1,0 +1,169 @@
+namespace ptv.pack
+
+@derive(bind.Pack)
+pub struct Route {
+    /// The mode's number and the published ID, such as `3:3-86-mjp-1`.
+    pub id: str
+    pub mode: u64
+    pub short_name: str
+    pub long_name: str
+}
+
+pub struct Routes {
+    pub ids: Map<str, u64>
+    pub all: Vec<Route>
+}
+
+pub fn read_routes(f: ptv.feed.Folder) -> Routes fails { ptv.feed.Refused } {
+    let t = f.required("routes.txt")?
+    let id = t.required("route_id")?
+    let short = t.column("route_short_name")
+    let long = t.column("route_long_name")
+    let r = Routes { ids: Map.new(), all: [] }
+    while t.next()? {
+        let key = t.name_of(id, "route_id")?
+        if r.ids.contains(key) { fail t.refused("repeats route_id $key") }
+        r.all.push(Route {
+            id: "${f.mode}:$key"
+            mode: f.mode
+            short_name: t.words(short, "route_short_name")?
+            long_name: t.words(long, "route_long_name")?
+        })
+        r.ids.insert(move key, r.all.len() - 1)
+    }
+    r
+}
+
+/// One mode's trips as `trips.txt` lists them, before their times are known.
+pub struct Trips {
+    pub ids: Map<str, u64>
+    pub all: Vec<Trip>
+    pub headsigns: Map<str, u64>
+}
+
+@derive(Copy)
+pub struct Trip {
+    pub route: u64
+    pub service: u64
+    pub headsign: u64
+}
+
+pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Trips fails { ptv.feed.Refused } {
+    let t = f.required("trips.txt")?
+    let id = t.required("trip_id")?
+    let route_id = t.required("route_id")?
+    let service_id = t.required("service_id")?
+    let headsign = t.column("trip_headsign")
+    let trips = Trips { ids: Map.new(), all: [], headsigns: Map.new() }
+    while t.next()? {
+        let key = t.name_of(id, "trip_id")?
+        // Past coach feeds have repeated trips. The first one stands, as it does in the Go reader.
+        if trips.ids.contains(key) { continue }
+        let .Some(route) = routes.ids.lookup_bytes(t.text(route_id)) else { fail t.refused("names a route_id that routes.txt lacks") }
+        let .Some(service) = services.ids.lookup_bytes(t.text(service_id)) else { fail t.refused("names a service_id with no calendar") }
+        let sign = trips.headsigns.ensure(t.words(headsign, "trip_headsign")?, trips.headsigns.len())
+        trips.ids.insert(move key, trips.all.len())
+        trips.all.push(Trip { route, service, headsign: sign })
+    }
+    trips
+}
+
+/// One mode's stop times, with each stop pattern and each set of gaps kept once.
+pub struct Timing {
+    /// Each key is a route, then one call per stop: the stop shifted left 4, its
+    /// `pickup_type` in bits 2 and 3, and its `drop_off_type` in bits 0 and 1.
+    pub patterns: Map<Vec<u32>, u64>
+    /// Each key is an arrival and a departure per stop, in seconds after the trip's first arrival.
+    pub profiles: Map<Vec<u32>, u64>
+    pub runs: Vec<Run>
+    /// Trips left out because their stops or times run backwards, or because they serve one stop.
+    pub skipped: u64
+}
+
+@derive(Copy)
+pub struct Run {
+    pub trip: u64
+    pub pattern: u64
+    pub profile: u64
+    /// The first arrival, in seconds after the service day starts.
+    pub start: u32
+}
+
+/// The trip whose stop times are being read.
+struct Open {
+    trip: u64
+    start: u32
+    order: u64
+    latest: u32
+    sound: bool
+    calls: Vec<u32>
+    times: Vec<u32>
+}
+
+pub fn read_timing(f: ptv.feed.Folder, stops: Stops, trips: Trips) -> Timing fails { ptv.feed.Refused } {
+    let t = f.required("stop_times.txt")?
+    let trip_id = t.required("trip_id")?
+    let arrival = t.required("arrival_time")?
+    let departure = t.required("departure_time")?
+    let stop_id = t.required("stop_id")?
+    let stop_sequence = t.required("stop_sequence")?
+    let pickup_type = t.column("pickup_type")
+    let drop_off_type = t.column("drop_off_type")
+    let timing = Timing { patterns: Map.new(), profiles: Map.new(), runs: Vec.with_capacity<Run>(trips.all.len()), skipped: 0 }
+    let read: Vec<bool> = [false for _ in trips.all]
+    let current: Vec<u8> = []
+    let open = Open { trip: 0, start: 0, order: 0, latest: 0, sound: true, calls: [], times: [] }
+    while t.next()? {
+        let first = current.is_empty() || !t.text(trip_id).eq(current)
+        let .Some(arrive) = ptv.feed.seconds(t.text(arrival)) else { fail t.refused("has an invalid arrival_time") }
+        let .Some(depart) = ptv.feed.seconds(t.text(departure)) else { fail t.refused("has an invalid departure_time") }
+        if depart < arrive { fail t.refused("departs before it arrives") }
+        let order = t.number(stop_sequence, "stop_sequence", 999_999, .None)?
+        if first {
+            timing.close(mut open)
+            current = t.text(trip_id).to_vec()
+            let .Some(trip) = trips.ids.lookup_bytes(current) else { fail t.refused("names a trip_id that trips.txt lacks") }
+            if read[trip] { fail t.refused("splits a trip's stops across the file") }
+            read[trip] = true
+            open.trip = trip
+            open.start = arrive
+            open.sound = true
+            open.calls.push(trips.all[trip].route.to_u32())
+        } else if order <= open.order || arrive < open.latest {
+            open.sound = false
+        }
+        open.order = order
+        open.latest = depart
+        if !open.sound { continue }
+        let .Some(stop) = stops.ids.lookup_bytes(t.text(stop_id)) else { fail t.refused("names a stop_id that stops.txt lacks") }
+        let pickup = t.number(pickup_type, "pickup_type", 3, .Some(0))?
+        let drop_off = t.number(drop_off_type, "drop_off_type", 3, .Some(0))?
+        open.calls.push((stop << 4 | pickup << 2 | drop_off).to_u32())
+        open.times.push(arrive - open.start)
+        open.times.push(depart - open.start)
+    }
+    timing.close(mut open)
+    timing
+}
+
+/// Files the finished trip under its pattern and profile, and empties `open` for the next one.
+fn Timing.close(mut w: Timing, mut open: Open) {
+    if open.calls.is_empty() { return }
+    if open.sound && open.calls.len() > 2 {
+        let pattern = kept(mut w.patterns, open.calls)
+        let profile = kept(mut w.profiles, open.times)
+        w.runs.push(Run { trip: open.trip, pattern, profile, start: open.start })
+    } else {
+        w.skipped += 1
+    }
+    open.calls.clear()
+    open.times.clear()
+}
+
+/// The number of an entry, adding it if it is new.
+fn kept(mut seen: Map<Vec<u32>, u64>, entry: [u32]) -> u64 {
+    if seen.index_of_slice_opt(entry) is .Some(i) { return i }
+    let i = seen.len()
+    seen.insert(entry.to_vec(), i)
+    i
+}

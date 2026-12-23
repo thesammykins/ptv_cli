@@ -1,0 +1,126 @@
+namespace ptv.pack
+
+/// How long a rider needs when changing between services, where the publisher says so.
+@derive(Copy, Eq, bind.Pack)
+pub enum Change {
+    /// No minimum beyond the walk, for GTFS types 0 and 1.
+    Allowed
+    /// Seconds after getting off, for GTFS type 2.
+    Minimum(u32)
+    Forbidden
+}
+
+/// A published rule for changing services. Every field left `.None` matches anything.
+@derive(bind.Pack)
+pub struct Rule {
+    pub from_stop: u64
+    pub to_stop: u64
+    pub from_route: Option<u64>
+    pub to_route: Option<u64>
+    pub from_trip: Option<u64>
+    pub to_trip: Option<u64>
+    pub change: Change
+}
+
+/// Whether a rider can stay seated while one trip becomes another, for GTFS types 4 and 5.
+@derive(Copy, bind.Pack)
+pub struct Link {
+    pub from_trip: u64
+    pub to_trip: u64
+    pub from_stop: Option<u64>
+    pub to_stop: Option<u64>
+    pub stay: bool
+}
+
+pub struct Transfers {
+    pub rules: Vec<Rule>
+    pub links: Vec<Link>
+}
+
+pub fn read_transfers(f: ptv.feed.Folder, stops: Stops, routes: Routes, trips: Trips) -> Transfers fails { ptv.feed.Refused } {
+    let found = Transfers { rules: [], links: [] }
+    let table = f.table("transfers.txt")?
+    let .Some(t) = move table else { return found }
+    let transfer_type = t.required("transfer_type")?
+    let min_transfer_time = t.column("min_transfer_time")
+    let columns = [
+        t.column("from_stop_id"), t.column("to_stop_id")
+        t.column("from_route_id"), t.column("to_route_id")
+        t.column("from_trip_id"), t.column("to_trip_id")
+    ]
+    // The type each combination of IDs was given, and the link it made.
+    let seen: Map<str, (u64, u64)> = Map.new()
+    while t.next()? {
+        let kind = t.number(transfer_type, "transfer_type", 5, .Some(0))?
+        let minimum = t.number(min_transfer_time, "min_transfer_time", 86_400, if kind == 2 { .None } else { .Some(0) })?
+        let key = ""
+        for c in columns {
+            key.push(t.words(c, "transfer ID")?)
+            key.push("\t")
+        }
+        if seen.lookup(key) is .Some(earlier) {
+            // Type 5 withdraws a type 4 link. Any other repeat contradicts itself.
+            if earlier.0 + kind != 9 { fail t.refused("repeats a transfer") }
+            found.links[earlier.1].stay = false
+            seen.insert(move key, (0, 0))
+            continue
+        }
+        let from_stop = found_in(t, stops.ids, columns[0], "from_stop_id")?
+        let to_stop = found_in(t, stops.ids, columns[1], "to_stop_id")?
+        let from_route = found_in(t, routes.ids, columns[2], "from_route_id")?
+        let to_route = found_in(t, routes.ids, columns[3], "to_route_id")?
+        let from_trip = found_in(t, trips.ids, columns[4], "from_trip_id")?
+        let to_trip = found_in(t, trips.ids, columns[5], "to_trip_id")?
+        if !belongs(trips, from_trip, from_route) || !belongs(trips, to_trip, to_route) {
+            fail t.refused("names a trip and a route that do not go together")
+        }
+        seen.insert(move key, (kind, found.links.len()))
+        if kind >= 4 {
+            let .Some(a) = from_trip else { fail t.refused("links trips without a from_trip_id") }
+            let .Some(b) = to_trip else { fail t.refused("links trips without a to_trip_id") }
+            if !boardable(stops, from_stop) || !boardable(stops, to_stop) { fail t.refused("links trips at something other than a platform") }
+            found.links.push(Link { from_trip: a, to_trip: b, from_stop, to_stop, stay: kind == 4 })
+            continue
+        }
+        let .Some(a) = from_stop else { fail t.refused("has no from_stop_id") }
+        let .Some(b) = to_stop else { fail t.refused("has no to_stop_id") }
+        let change: Change = match kind {
+            2 => .Minimum(minimum.to_u32())
+            3 => .Forbidden
+            _ => .Allowed
+        }
+        // A rule about a station covers each of its platforms.
+        for x in stops.platforms(a) {
+            for y in stops.platforms(b) {
+                found.rules.push(Rule { from_stop: x, to_stop: y, from_route, to_route, from_trip, to_trip, change })
+            }
+        }
+    }
+    found
+}
+
+/// The platforms a stop stands for: itself, or every platform of a station.
+pub fn Stops.platforms(s: Stops, stop: u64) -> Vec<u64> {
+    if s.all[stop].kind is .Platform { return [stop] }
+    let inside: Vec<u64> = []
+    for i in 0..s.all.len() {
+        if s.all[i].kind is .Platform && s.all[i].parent == .Some(stop) { inside.push(i) }
+    }
+    inside
+}
+
+fn found_in(t: ptv.feed.Table, ids: Map<str, u64>, column: Option<u64>, name: str) -> Option<u64> fails { ptv.feed.Refused } {
+    let text = t.text(column)
+    if text.is_empty() { return .None }
+    let found = ids.lookup_bytes(text)
+    if found is .None { fail t.refused("has an unknown $name") }
+    found
+}
+
+fn belongs(trips: Trips, trip: Option<u64>, route: Option<u64>) -> bool {
+    if trip is .Some(a) && route is .Some(b) { trips.all[a].route == b } else { true }
+}
+
+fn boardable(stops: Stops, stop: Option<u64>) -> bool {
+    if stop is .Some(s) { stops.all[s].kind is .Platform } else { true }
+}

@@ -66,6 +66,23 @@ pub fn Table.text(t: Table, column: Option<u64>) -> [u8] {
     if column is .Some(i) && i < t.record.len() { t.record.field(i).trim_ascii() } else { t.record.field(0)[0..0] }
 }
 
+/// Text the row cannot do without, such as an ID.
+pub fn Table.name_of(t: Table, column: Option<u64>, name: str) -> str fails { Refused } {
+    let text = t.words(column, name)?
+    if text.is_empty() { fail t.refused("has no $name") }
+    text
+}
+
+/// Text that may be empty, such as a headsign.
+pub fn Table.words(t: Table, column: Option<u64>, name: str) -> str fails { Refused } {
+    std.bytes.to_str(t.text(column)) catch { _ => fail t.refused("has a $name that is not UTF-8") }
+}
+
+pub fn Table.day(t: Table, column: Option<u64>, name: str) -> ptv.clock.Day fails { Refused } {
+    let .Some(day) = ptv.clock.Day.parse(t.text(column)) else { fail t.refused("has an invalid $name") }
+    day
+}
+
 /// A whole number from 0 to `most`, or `absent` when the field is empty.
 pub fn Table.number(t: Table, column: Option<u64>, name: str, most: u64, absent: Option<u64>) -> u64 fails { Refused } {
     let text = t.text(column)

@@ -1,0 +1,118 @@
+namespace ptv.pack
+
+/// Anything a rider can stand at: a platform or kerbside stop, or part of a station around it.
+@derive(bind.Pack)
+pub struct Stop {
+    /// The mode's number and the published ID, such as `2:11212`, because modes reuse IDs.
+    pub id: str
+    pub name: str
+    pub at: Option<Point>
+    pub kind: StopKind
+    pub parent: Option<u64>
+    /// Whether a rider can step onto the street here. A station that maps its walkways
+    /// joins the street only at its entrances and at platforms marked `stop_access=1`.
+    pub street: bool
+}
+
+/// In the order of GTFS `location_type`.
+@derive(Copy, Eq, bind.Pack)
+pub enum StopKind { Platform, Station, Entrance, Junction, BoardingArea }
+
+@derive(Copy, bind.Pack)
+pub struct Point {
+    pub lat: f64
+    pub lon: f64
+}
+
+/// One mode's stops while the pack is being built. Indexes count from the mode's first stop.
+pub struct Stops {
+    pub ids: Map<str, u64>
+    pub all: Vec<Stop>
+    /// Platforms the street reaches directly even inside a station that maps its walkways.
+    pub direct: Vec<bool>
+}
+
+pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
+    let t = f.required("stops.txt")?
+    let id = t.required("stop_id")?
+    let name = t.required("stop_name")?
+    let lat = t.required("stop_lat")?
+    let lon = t.required("stop_lon")?
+    let location_type = t.column("location_type")
+    let parent_station = t.column("parent_station")
+    let stop_access = t.column("stop_access")
+    let s = Stops { ids: Map.new(), all: [], direct: [] }
+    let parents: Vec<str> = []
+    while t.next()? {
+        let key = t.name_of(id, "stop_id")?
+        if s.ids.contains(key) { fail t.refused("repeats stop_id $key") }
+        let kind = kind_of(t.number(location_type, "location_type", 4, .Some(0))?)
+        let parent = t.words(parent_station, "parent_station")?
+        let title = t.words(name, "stop_name")?
+        // The tram feed leaves most entrances unnamed. They take their station's name below.
+        let may_lack_name = kind is .Junction | .BoardingArea || (kind is .Entrance && !parent.is_empty())
+        if title.is_empty() && !may_lack_name { fail t.refused("has no stop_name") }
+        let at = read_point(t, lat, lon)?
+        if at is .None && !(kind is .Junction | .BoardingArea) { fail t.refused("has no position") }
+        let access = t.number(stop_access, "stop_access", 1, .Some(2))?
+        if access != 2 && (!(kind is .Platform) || parent.is_empty()) {
+            fail t.refused("sets stop_access on something other than a station's platform")
+        }
+        if kind is .Entrance | .Junction | .BoardingArea && parent.is_empty() { fail t.refused("has no parent_station") }
+        if kind is .Station && !parent.is_empty() { fail t.refused("puts a station inside another") }
+        s.all.push(Stop { id: "${f.mode}:$key", name: title, at, kind, parent: .None, street: false })
+        s.ids.insert(move key, s.all.len() - 1)
+        s.direct.push(access == 1)
+        parents.push(move parent)
+    }
+    for i in 0..parents.len() {
+        if parents[i].is_empty() { continue }
+        let .Some(p) = s.ids.lookup(parents[i]) else { fail t.refused("has no stop ${parents[i]}, the parent of ${s.all[i].id}") }
+        let wanted: StopKind = if s.all[i].kind is .BoardingArea { .Platform } else { .Station }
+        if s.all[p].kind != wanted { fail t.refused("gives ${s.all[i].id} a parent of the wrong type") }
+        s.all[i].parent = .Some(p)
+        if s.all[i].name.is_empty() && s.all[i].kind is .Entrance { s.all[i].name = s.all[p].name.clone() }
+    }
+    s
+}
+
+/// The station a stop belongs to, or the stop itself.
+pub fn Stops.root(s: Stops, stop: u64) -> u64 {
+    let at = stop
+    while s.all[at].parent is .Some(p) { at = p }
+    at
+}
+
+/// Marks where each stop meets the street, given the stations whose walkways are mapped.
+pub fn Stops.open_to_street(mut s: Stops, mapped: Set<u64>) {
+    for i in 0..s.all.len() {
+        let inside = mapped.contains(s.root(i))
+        let street = match s.all[i].kind {
+            .Platform => !inside || s.direct[i]
+            .Entrance => inside
+            _ => false
+        }
+        s.all[i].street = street && s.all[i].at.is_some()
+    }
+}
+
+fn kind_of(location_type: u64) -> StopKind {
+    match location_type {
+        0 => .Platform
+        1 => .Station
+        2 => .Entrance
+        3 => .Junction
+        _ => .BoardingArea
+    }
+}
+
+fn read_point(t: ptv.feed.Table, lat: Option<u64>, lon: Option<u64>) -> Option<Point> fails { ptv.feed.Refused } {
+    let y = t.decimal(lat, "stop_lat")?
+    let x = t.decimal(lon, "stop_lon")?
+    if y is .None && x is .None { return .None }
+    let .Some(north) = y else { fail t.refused("has no stop_lat") }
+    let .Some(east) = x else { fail t.refused("has no stop_lon") }
+    if north < -90.0 || north > 90.0 { fail t.refused("has an invalid stop_lat") }
+    if east < -180.0 || east > 180.0 { fail t.refused("has an invalid stop_lon") }
+    .Some(Point { lat: north, lon: east })
+}

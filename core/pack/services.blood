@@ -1,0 +1,79 @@
+namespace ptv.pack
+
+/// One mode's services as published: a weekly pattern, then the dates that differ from it.
+pub struct Services {
+    pub ids: Map<str, u64>
+    pub weeks: Vec<Week>
+    pub changes: Vec<Exception>
+}
+
+@derive(Copy)
+pub struct Week {
+    pub first: ptv.clock.Day
+    pub last: ptv.clock.Day
+    /// Bit 0 is Monday. A service that only `calendar_dates.txt` names has no days set.
+    pub weekdays: u64
+}
+
+@derive(Copy)
+pub struct Exception {
+    pub service: u64
+    pub day: ptv.clock.Day
+    pub runs: bool
+}
+
+const WEEKDAYS: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+pub fn read_services(f: ptv.feed.Folder) -> Services fails { ptv.feed.Refused } {
+    let found = Services { ids: Map.new(), weeks: [], changes: [] }
+    let weekly = f.table("calendar.txt")?
+    let dated = f.table("calendar_dates.txt")?
+    if weekly is .None && dated is .None {
+        fail ptv.feed.Refused { mode: f.mode, table: "calendar.txt", line: 0, why: "is missing, and so is calendar_dates.txt" }
+    }
+    if move weekly is .Some(t) { found.read_weeks(move t)? }
+    if move dated is .Some(t) { found.read_changes(move t)? }
+    found
+}
+
+fn Services.read_weeks(mut s: Services, move t: ptv.feed.Table) fails { ptv.feed.Refused } {
+    let id = t.required("service_id")?
+    let start = t.required("start_date")?
+    let end = t.required("end_date")?
+    let columns: Vec<Option<u64>> = []
+    for name in WEEKDAYS { columns.push(t.required(name)?) }
+    while t.next()? {
+        let key = t.name_of(id, "service_id")?
+        if s.ids.contains(key) { fail t.refused("repeats service_id $key") }
+        let weekdays: u64 = 0
+        for i in 0u64..7 { weekdays |= t.number(columns[i], WEEKDAYS[i], 1, .None)? << i }
+        let first = t.day(start, "start_date")?
+        let last = t.day(end, "end_date")?
+        if last < first { fail t.refused("ends service $key before it starts") }
+        s.ids.insert(move key, s.weeks.len())
+        s.weeks.push(Week { first, last, weekdays })
+    }
+}
+
+fn Services.read_changes(mut s: Services, move t: ptv.feed.Table) fails { ptv.feed.Refused } {
+    let id = t.required("service_id")?
+    let date = t.required("date")?
+    let kind = t.required("exception_type")?
+    let weekly = s.weeks.len()
+    let seen: Set<(u64, i64)> = Set.new()
+    while t.next()? {
+        let key = t.name_of(id, "service_id")?
+        let day = t.day(date, "date")?
+        let exception = t.number(kind, "exception_type", 2, .None)?
+        if exception == 0 { fail t.refused("has an invalid exception_type") }
+        let service = if s.ids.lookup(key) is .Some(i) { i } else {
+            let i = s.weeks.len()
+            s.ids.insert(key.clone(), i)
+            s.weeks.push(Week { first: day, last: day, weekdays: 0 })
+            i
+        }
+        if service >= weekly && exception == 2 { fail t.refused("removes a day from $key, which has no weekly pattern") }
+        if !seen.insert((service, day.n)) { fail t.refused("repeats a date for service_id $key") }
+        s.changes.push(Exception { service, day, runs: exception == 1 })
+    }
+}
