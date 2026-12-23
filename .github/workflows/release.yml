@@ -6,24 +6,17 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  validate:
-    runs-on: ubuntu-latest
+  tag:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.12"
-          cache: true
-
-      - name: Verify release tag matches reviewed version
-        shell: bash
+      - name: Check that the tag matches VERSION and the changelog
         run: |
-          version="$(tr -d '\r\n' < VERSION)"
+          version=$(tr -d '\r\n' < VERSION)
           if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "VERSION must contain a stable X.Y.Z version; got '$version'" >&2
             exit 1
@@ -32,35 +25,81 @@ jobs:
             echo "release tag $GITHUB_REF_NAME does not match VERSION $version" >&2
             exit 1
           fi
+          if ! grep -qx "## $version" CHANGELOG.md; then
+            echo "CHANGELOG.md has no \"## $version\" section" >&2
+            exit 1
+          fi
 
-      - name: Build
-        run: go build ./...
+  test:
+    needs: tag
+    uses: ./.github/workflows/ci.yml
 
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test ./...
-
-  goreleaser:
-    needs: validate
-    runs-on: ubuntu-latest
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          # Built against musl, so one file runs on any Linux.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, name: Linux_x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: Linux_arm64 }
+          - { os: macos-15, target: macos-arm64, name: Darwin_arm64 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.12"
-          cache: true
+      - name: Install Blood
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install --quiet libfaketime
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq clang lld musl-dev faketime
+          fi
+          tools/install-blood.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
+      - name: Build
+        run: |
+          blood pkg fetch
+          tools/build-release.sh ${{ matrix.target }} build/ptv
+          blood build plancheck.main -o build/plancheck
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Test the file that people will download
+        working-directory: tests
+        run: |
+          uv run --locked pytest -n auto --hypothesis-profile long --feeds 1000
+          uv run --locked pytest --real test_real.py
+
+      - name: Pack
+        run: |
+          mkdir dist
+          tar -czf "dist/ptv_$(tr -d '\r\n' < VERSION)_${{ matrix.name }}.tar.gz" -C build ptv -C .. NOTICE CHANGELOG.md
+
+      - uses: actions/upload-artifact@v4
         with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --clean
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          awk -v version="$version" '/^## /{on = $0 == "## " version; next} on' CHANGELOG.md > notes.md
+          (cd dist && sha256sum -- *.tar.gz > checksums.txt)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "ptv $version" --notes-file notes.md dist/*

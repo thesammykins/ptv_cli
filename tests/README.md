@@ -56,5 +56,6 @@ uv run --locked pytest --real test_real.py
 uv run --locked pytest -n auto --feeds 1000 --hypothesis-profile long
 ```
 
-The first downloads today's timetable, 275 MB, and looks up every planned ride in
-the published files. The second asks many more random questions.
+The release workflow runs both on each download before it publishes them. The
+first downloads today's timetable, 275 MB, and looks up every planned ride in the
+published files. The second asks many more random questions.

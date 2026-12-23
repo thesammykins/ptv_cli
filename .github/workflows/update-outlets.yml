@@ -1,0 +1,55 @@
+name: Update the saved outlets
+
+on:
+  schedule:
+    - cron: "17 15 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-outlets
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+          tools/install-blood.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Ask PTV for its outlets
+        env:
+          PTV_TIMETABLE_API_KEY: ${{ secrets.PTV_API_KEY }}
+          PTV_TIMETABLE_DEV_ID: ${{ secrets.PTV_API_USERID }}
+        run: |
+          blood pkg fetch
+          mkdir -p build
+          blood build ptvcli.main -o build/ptv
+          build/ptv outlets --json > build/outlets.json
+          python3 tools/outlets/main.py < build/outlets.json
+          blood check
+
+      - name: Open a pull request when they changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- cli/outlets_saved.blood; then exit 0; fi
+          branch="automation/outlets-$GITHUB_RUN_ID"
+          git switch --create "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: refresh the saved outlets" -- cli/outlets_saved.blood
+          git push --set-upstream origin "$branch"
+          gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "data: refresh the saved outlets" \
+            --body "PTV's list of myki outlets has changed. Read the differences before merging. Source: Licensed from Public Transport Victoria under a Creative Commons Attribution 4.0 International Licence."

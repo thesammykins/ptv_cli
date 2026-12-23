@@ -19,9 +19,8 @@ response.
   while identifiers retain their source value (apart from surrounding
   whitespace).
 - Collection fields are emitted as arrays or objects rather than `null` when a
-  command owns the collection. Optional scalar/object evidence uses
-  `omitempty` or JSON `null` where the established contract requires a nullable
-  field.
+  command owns the collection. An optional field with nothing to say is left out,
+  or is `null` where the established contract requires a nullable field.
 - PTV route-stop `stop_sequence` is preserved. Zero means the upstream response
   did not establish an order; human tables render it as `-` after all positive
   sequence rows.
@@ -41,7 +40,7 @@ Matching strings do not make identifiers interchangeable.
 | `ptv_stop_id`, `ptv_route_id`, `ptv_direction_id` | PTV Timetable API numeric identifiers |
 | `ptv_run_ref` | PTV Timetable API run reference |
 | `ptv_disruption_id` | PTV Timetable API disruption identifier |
-| `gtfs_stop_id`, `gtfs_trip_id`, `gtfs_route_id`, `gtfs_block_id` | static GTFS source identifier, namespaced by the local compiler where applicable |
+| `gtfs_stop_id`, `gtfs_trip_id`, `gtfs_route_id`, `gtfs_block_id` | static GTFS source identifier, with the feed folder in front, as in `2:vic:rail:FSS` |
 | `v3_static_snapshot` | reviewed, generated PTV Timetable API v3 enrichment data bundled with the binary |
 | `feed_entity_id` | GTFS Realtime `FeedEntity.id` |
 | `public_label` | public vehicle label used for user identity and GTFS-R matching |

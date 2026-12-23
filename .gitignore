@@ -2,26 +2,15 @@
 .env
 .env.*
 
-# Build artifacts
-/ptv
-*.exe
-
-# Blood compiler store
+# Blood
 .blood/
 /build/
+/dist/
 
 # Tests
 __pycache__/
 .pytest_cache/
 .venv/
-
-# Local data / databases
-*.sqlite
-*.sqlite-*
-/local-artifacts/
-
-# GoReleaser output
-/dist/
 
 # Amp orb portals
 .amp/portals/*

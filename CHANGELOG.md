@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-`ptv` is rewritten in [Blood](https://github.com/anomalyco/blood). The commands,
-options and JSON fields keep their names. The timetable takes seconds to
-prepare instead of ten minutes, `plan` offers a choice of trips and follows
-live delays, and a name that fits several places gets a question instead of a
-guess.
+`ptv` is rewritten in [Blood](https://github.com/anomalyco/blood), and the Go
+version is gone. The commands, options and JSON fields keep their names. The
+timetable takes seconds to prepare instead of ten minutes, `plan` offers a choice
+of trips and follows live delays, and a name that fits several places gets a
+question instead of a guess.
 
 ### Upgrade
 
@@ -22,8 +22,8 @@ guess.
 
 ### Not carried over
 
-- Windows can't store credentials in its keyring yet. Set them as environment
-  variables or pass `--env-file`.
+- There are no downloads for Intel Macs or Windows, because Blood doesn't
+  support either yet. The Mac download needs Apple silicon and macOS 15 or later.
 - PowerShell has no completion script. bash, zsh and fish do.
 - `station` needs a Timetable API account to show facilities. The copy saved in
   0.7.0 covered only Flinders Street.

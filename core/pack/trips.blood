@@ -69,7 +69,7 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
     let trips = Trips { ids: Map.new(), all: [], signs: Map.new(), blocks: [] }
     while t.next()? {
         let key = t.name_of(id, "trip_id")?
-        // Past coach feeds have repeated trips. The first one stands, as it does in the Go reader.
+        // Past coach feeds have repeated trips. The first one stands.
         if trips.ids.contains(key) { continue }
         let .Some(route) = routes.ids.lookup_bytes(t.text(route_id)) else { fail t.refused("names a route_id that routes.txt lacks") }
         let .Some(service) = services.ids.lookup_bytes(t.text(service_id)) else { fail t.refused("names a service_id with no calendar") }
