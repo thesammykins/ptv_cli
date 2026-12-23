@@ -1,0 +1,70 @@
+{
+  "query": "100M",
+  "matched_by": "stop_departure.vehicle_descriptor.id",
+  "public_label": "100M-200M",
+  "vehicle_id": "100M-200M",
+  "ptv_vehicle_descriptor_id": "100M-200M",
+  "route_type": 0,
+  "ptv_route_type": 0,
+  "mode": "Train",
+  "route_id": 2,
+  "ptv_route_id": 2,
+  "route": "Belgrave",
+  "run_ref": "200",
+  "ptv_run_ref": "200",
+  "destination": "Belgrave",
+  "status": "scheduled",
+  "service_state": "current",
+  "position": {
+    "latitude": -37.8175,
+    "longitude": 144.9687,
+    "direction": "Clockwise",
+    "bearing": 248.2,
+    "supplier": "CIS",
+    "datetime_utc": "2026-12-23T21:01:40Z",
+    "expiry_time": "2026-12-23T21:03:00Z",
+    "kind": "gps"
+  },
+  "vehicle_descriptor": {
+    "operator": "Metro Trains Melbourne",
+    "id": "100M-200M",
+    "low_floor": null,
+    "air_conditioned": null,
+    "description": "6 Car Xtrapolis",
+    "supplier": "CIS",
+    "length": "142"
+  },
+  "gtfs_realtime": {
+    "source": "Metro Train vehicle positions",
+    "entity_id": "metro-0",
+    "feed_entity_id": "metro-0",
+    "trip_id": "02-GWY--1-D-0800",
+    "static_gtfs_trip_id": "02-GWY--1-D-0800",
+    "gtfs_trip_id": "02-GWY--1-D-0800",
+    "start_date": "20261224",
+    "public_label": "100M-200M",
+    "observation_state": "current",
+    "observed_at": "2026-12-23T21:01:55Z",
+    "age_seconds": 5,
+    "feed_state": "current",
+    "feed_observed_at": "2026-12-23T21:01:55Z",
+    "feed_age_seconds": 5,
+    "position": {
+      "latitude": -37.8221,
+      "longitude": 144.9753,
+      "bearing": 90.0,
+      "datetime_utc": "2026-12-23T21:01:55Z",
+      "kind": "gtfs_realtime_vehicle_position"
+    }
+  },
+  "next_stop": {
+    "stop_id": 1071,
+    "ptv_stop_id": 1071,
+    "stop_name": "Flinders Street",
+    "stop_latitude": -37.81831,
+    "stop_longitude": 144.966965,
+    "scheduled_departure_utc": "2026-12-23T21:15:00Z",
+    "estimated_departure_utc": "2026-12-23T21:16:00Z"
+  },
+  "position_source": "ptv vehicle_position"
+}

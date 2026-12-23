@@ -1,0 +1,110 @@
+{
+  "stop": {
+    "stop_id": 1071,
+    "ptv_stop_id": 1071,
+    "stop_name": "Flinders Street Station",
+    "route_type": 0,
+    "station_type": "Premium Station",
+    "station_description": "A big one",
+    "stop_latitude": -37.8183,
+    "stop_longitude": 144.9671,
+    "stop_location": {
+      "gps": {
+        "latitude": -37.8183,
+        "longitude": 144.9671
+      }
+    },
+    "stop_amenities": {
+      "toilet": true,
+      "taxi_rank": false,
+      "car_parking": "0",
+      "cctv": true
+    },
+    "stop_accessibility": {
+      "lighting": true,
+      "escalator": true,
+      "hearing_loop": false,
+      "lift": true,
+      "stairs": true,
+      "tactile_ground_surface_indicator": true,
+      "wheelchair": {
+        "accessible_ramp": false,
+        "telephone": true,
+        "toilet": true
+      }
+    },
+    "stop_staffing": {
+      "monday_am_from": "First Train",
+      "monday_pm_to": "Last Train"
+    },
+    "routes": [
+      {
+        "route_type": 0,
+        "route_id": 2,
+        "ptv_route_id": 2,
+        "route_name": "Belgrave Line",
+        "route_number": "Belgrave",
+        "route_gtfs_id": "2:vic-02-BEG"
+      },
+      {
+        "route_type": 0,
+        "route_id": 7,
+        "ptv_route_id": 7,
+        "route_name": "Glen Waverley Line",
+        "route_number": "Glen Waverley",
+        "route_gtfs_id": "2:vic-02-GWY"
+      }
+    ],
+    "gtfs_stop_id": "2:vic:rail:FSS",
+    "location_type": 1,
+    "wheelchair_boarding": 1,
+    "pathways": [
+      {
+        "pathway_id": "2:FSS-1",
+        "from_stop_id": "2:FSS-door",
+        "to_stop_id": "2:11212",
+        "pathway_mode": 1,
+        "is_bidirectional": true,
+        "length": 120.0,
+        "traversal_time": 120,
+        "signposted_as": "Platform 1"
+      },
+      {
+        "pathway_id": "2:FSS-2",
+        "from_stop_id": "2:FSS-door",
+        "to_stop_id": "2:11213",
+        "pathway_mode": 1,
+        "is_bidirectional": true,
+        "length": 60.0,
+        "traversal_time": 60,
+        "signposted_as": "Platform 2"
+      },
+      {
+        "pathway_id": "2:FSS-12",
+        "from_stop_id": "2:11212",
+        "to_stop_id": "2:11213",
+        "pathway_mode": 1,
+        "is_bidirectional": true,
+        "length": 60.0,
+        "traversal_time": 60
+      }
+    ]
+  },
+  "disruptions": {},
+  "status": {
+    "version": "3.0",
+    "health": 1
+  },
+  "time_zone": "Australia/Melbourne",
+  "data_source": "gtfs_static+v3_facilities",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    }
+  }
+}

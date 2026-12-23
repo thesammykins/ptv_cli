@@ -1,0 +1,71 @@
+{
+  "route": {
+    "route_type": 1,
+    "route_id": 0,
+    "ptv_route_id": 0,
+    "route_name": "North Richmond - Balaclava",
+    "route_number": "78",
+    "route_gtfs_id": "3:vic-03-78",
+    "gtfs_route_id": "3:vic-03-78",
+    "mode": "Tram"
+  },
+  "directions": [
+    {
+      "direction_id": 0,
+      "ptv_direction_id": 0,
+      "direction_name": "Balaclava",
+      "route_direction_description": "North Richmond - Balaclava Balaclava",
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_type": 1
+    }
+  ],
+  "stops": {
+    "0": [
+      {
+        "stop_id": 2315,
+        "ptv_stop_id": 2315,
+        "stop_name": "Church St/Victoria St #21",
+        "stop_suburb": "Abbotsford",
+        "route_type": 1,
+        "stop_latitude": -37.8101,
+        "stop_longitude": 144.9986,
+        "stop_sequence": 0,
+        "gtfs_stop_id": "3:2315"
+      },
+      {
+        "stop_id": 2321,
+        "ptv_stop_id": 2321,
+        "stop_name": "Bridge Rd/Church St #15",
+        "stop_suburb": "Richmond",
+        "route_type": 1,
+        "stop_latitude": -37.8183,
+        "stop_longitude": 144.9977,
+        "stop_sequence": 0,
+        "gtfs_stop_id": "3:2321"
+      },
+      {
+        "stop_id": 2325,
+        "ptv_stop_id": 2325,
+        "stop_name": "Swan St/Church St #72",
+        "stop_suburb": "Cremorne",
+        "route_type": 1,
+        "stop_latitude": -37.8257,
+        "stop_longitude": 144.9966,
+        "stop_sequence": 0,
+        "gtfs_stop_id": "3:2325"
+      }
+    ]
+  },
+  "data_source": "gtfs_static",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    }
+  }
+}

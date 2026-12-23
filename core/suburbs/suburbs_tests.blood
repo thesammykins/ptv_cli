@@ -1,0 +1,18 @@
+namespace ptv.suburbs
+
+test "a point is in its suburb, or the one next to it when it's just off shore" {
+    let s = read()?
+    let points: Vec<(f64, f64, str)> = [
+        (-37.8183, 144.9671, "Melbourne")
+        (-37.8240, 144.9902, "Richmond")
+        (-37.7690, 144.9612, "Brunswick")
+        (-38.1437, 145.1145, "Frankston") // The end of the pier.
+        (-37.8456, 144.9289, "Port Melbourne") // Station Pier.
+        (-36.0806, 146.9158, "") // Albury, in New South Wales.
+        (-39.0, 144.5, "") // Bass Strait.
+    ]
+    for (lat, lon, name) in points {
+        let found = if s.around(lat, lon) is .Some(i) { s.names[i].clone() } else { "" }
+        assert found == name
+    }
+}

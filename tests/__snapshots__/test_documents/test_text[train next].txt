@@ -1,0 +1,6 @@
+Next departures — Flinders Street (Train)
+
+IN      SCHEDULED   EST         PLAT  ROUTE          TOWARDS        STATUS
+14 min  08:15 AEDT  08:16 AEDT  9     Belgrave       Belgrave       +1 min late
+38 min  08:40 AEDT  -           1     Glen Waverley  Glen Waverley  scheduled
+50 min  08:52 AEDT  -           -     Glen Waverley  City           scheduled

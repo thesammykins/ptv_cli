@@ -1,0 +1,7 @@
+Trip 2:02-GWY--1-D-0800 — realtime matched
+
+SEQ  STOP                     SCHEDULED                  ESTIMATED                  DELAY  STATUS
+1    Flinders Street Station  2026-12-24T08:00:00+11:00  2026-12-24T08:03:00+11:00  180s   +3 min late
+2    Richmond Station         2026-12-24T08:05:00+11:00  2026-12-24T08:08:00+11:00  180s   +3 min late
+3    East Malvern Station     2026-12-24T08:18:00+11:00  -                          -      skipped
+4    Glen Waverley Station    2026-12-24T08:32:00+11:00  2026-12-24T08:33:00+11:00  60s    +1 min late

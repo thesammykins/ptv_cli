@@ -1,0 +1,11 @@
+Stops
+ID              NAME              SUBURB    MODE
+2:vic:rail:RMD  Richmond Station  Richmond  Train
+
+Routes
+ID           NUMBER  NAME                        MODE
+3:vic-03-78  78      North Richmond - Balaclava  Tram
+
+Outlets
+NAME               BUSINESS           SUBURB
+658 Church Street  7-Eleven Richmond  Richmond

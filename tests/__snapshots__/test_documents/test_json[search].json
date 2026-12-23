@@ -1,0 +1,52 @@
+{
+  "stops": [
+    {
+      "stop_id": 1162,
+      "ptv_stop_id": 1162,
+      "stop_name": "Richmond Station",
+      "stop_suburb": "Richmond",
+      "route_type": 0,
+      "stop_latitude": -37.824,
+      "stop_longitude": 144.9902,
+      "gtfs_stop_id": "2:vic:rail:RMD",
+      "mode": "Train",
+      "wheelchair_boarding": 1
+    }
+  ],
+  "routes": [
+    {
+      "route_type": 1,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "North Richmond - Balaclava",
+      "route_number": "78",
+      "route_gtfs_id": "3:vic-03-78",
+      "gtfs_route_id": "3:vic-03-78",
+      "mode": "Tram"
+    }
+  ],
+  "outlets": [
+    {
+      "outlet_name": "658 Church Street",
+      "outlet_business": "7-Eleven Richmond",
+      "outlet_latitude": -37.8331,
+      "outlet_longitude": 144.9962,
+      "outlet_suburb": "Richmond"
+    }
+  ],
+  "status": {
+    "version": "",
+    "health": 0
+  },
+  "data_source": "gtfs_static+v3_outlets",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    }
+  }
+}

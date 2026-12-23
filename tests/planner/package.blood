@@ -1,0 +1,7 @@
+Package {
+    name: "plancheck"
+    entry: "plancheck.main"
+    deps: [
+        Dep { name: "ptv", source: .Path { path: "../../core" }, caps: [.Fs] }
+    ]
+}

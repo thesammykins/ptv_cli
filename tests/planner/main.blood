@@ -1,0 +1,57 @@
+namespace plancheck
+
+// Asks the planner alone, so `tests/exhaustive.py` can compare it with a search that tries everything.
+// usage: plancheck FEED.zip QUESTIONS
+//
+// A question is a line: `leave` or `arrive`, a Unix time, 1 to allow stops where riders phone ahead,
+// then where to start and where to end, each as `STOP+SECONDS` with commas between them.
+
+fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malformed, std.Overflow, NotFound } {
+    let out: Vec<ptv.plan.Access> = []
+    for part in list.split(",") {
+        let two = part.split("+")
+        out.push(ptv.plan.Access { stop: ids.get(two[0])?, seconds: std.num.parse_u64(two[1])?.to_u32() })
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            let t = ptv.pack.build(std.sys.Fs.read(args[0])?, ptv.pack.Feed {})?.timetable
+            let zone = ptv.clock.melbourne()?
+            let ids: Map<str, u64> = Map.new()
+            for i in 0..t.stops.len() { ids.insert(t.stops[i].id.clone(), i) }
+            let out = ""
+            // The walks the planner may use, which the other search has to use too.
+            for i in 0..t.stops.len() {
+                for w in t.walks_from[i].to_u64()..t.walks_from[i + 1].to_u64() { out.push("walk ${t.stops[i].id} ${t.stops[t.walk_to[w].to_u64()].id} ${t.walk_seconds[w]}\n") }
+            }
+            for line in std.sys.Fs.read_text(args[1])?.lines() {
+                let f = line.split(" ")
+                let at = std.num.parse_i64(f[1])?
+                let q = ptv.plan.Query { from: doors(ids, f[3])?, to: doors(ids, f[4])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1" }
+                out.push("question\n")
+                let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => { out.push("not covered\n"); continue } }
+                for j in found {
+                    let (rides, stays, walked) = (0u64, 0u64, 0i64)
+                    for leg in j.legs {
+                        match leg {
+                            .Walk(w) => walked += w.arrive - w.depart
+                            .Ride(r) => if r.stay { stays += 1 } else { rides += 1 }
+                        }
+                    }
+                    out.push("trip ${j.depart} ${j.arrive} $rides $stays $walked\n")
+                }
+            }
+            std.sys.Stdio.write_out(out)?
+            0
+        } catch {
+            ptv.feed.Refused { table, line, why, .. } => { std.sys.Stdio.eprintln("$table line $line $why"); 1 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("couldn't read the feed or the questions"); 1 }
+            std.Malformed { .. } | std.Overflow { .. } | std.NotFound { .. } => { std.sys.Stdio.eprintln("a question didn't make sense"); 1 }
+            time.TzError { .. } => { std.sys.Stdio.eprintln("couldn't work out Melbourne's time"); 1 }
+        }
+    }
+}

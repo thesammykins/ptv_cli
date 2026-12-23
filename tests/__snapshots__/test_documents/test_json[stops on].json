@@ -1,0 +1,55 @@
+{
+  "stops": [
+    {
+      "stop_id": 2315,
+      "ptv_stop_id": 2315,
+      "stop_name": "Church St/Victoria St #21",
+      "stop_suburb": "Abbotsford",
+      "route_type": 1,
+      "stop_latitude": -37.8101,
+      "stop_longitude": 144.9986,
+      "gtfs_stop_id": "3:2315",
+      "mode": "Tram",
+      "wheelchair_boarding": 1
+    },
+    {
+      "stop_id": 2321,
+      "ptv_stop_id": 2321,
+      "stop_name": "Bridge Rd/Church St #15",
+      "stop_suburb": "Richmond",
+      "route_type": 1,
+      "stop_latitude": -37.8183,
+      "stop_longitude": 144.9977,
+      "gtfs_stop_id": "3:2321",
+      "mode": "Tram",
+      "wheelchair_boarding": 1
+    },
+    {
+      "stop_id": 2325,
+      "ptv_stop_id": 2325,
+      "stop_name": "Swan St/Church St #72",
+      "stop_suburb": "Cremorne",
+      "route_type": 1,
+      "stop_latitude": -37.8257,
+      "stop_longitude": 144.9966,
+      "gtfs_stop_id": "3:2325",
+      "mode": "Tram",
+      "wheelchair_boarding": 1
+    }
+  ],
+  "status": {
+    "version": "",
+    "health": 0
+  },
+  "data_source": "gtfs_static",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    }
+  }
+}

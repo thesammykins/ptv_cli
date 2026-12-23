@@ -1,0 +1,130 @@
+{
+  "routes": [
+    {
+      "route_type": 3,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Ballarat - Melbourne",
+      "route_number": "Ballarat",
+      "route_gtfs_id": "1:vic-01-BAT",
+      "gtfs_route_id": "1:vic-01-BAT",
+      "mode": "V/Line Train"
+    },
+    {
+      "route_type": 0,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Belgrave Line",
+      "route_number": "Belgrave",
+      "route_gtfs_id": "2:vic-02-BEG",
+      "gtfs_route_id": "2:vic-02-BEG",
+      "mode": "Train"
+    },
+    {
+      "route_type": 0,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Glen Waverley Line",
+      "route_number": "Glen Waverley",
+      "route_gtfs_id": "2:vic-02-GWY",
+      "gtfs_route_id": "2:vic-02-GWY",
+      "mode": "Train"
+    },
+    {
+      "route_type": 0,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Glen Waverley Line",
+      "route_number": "Replacement Bus",
+      "route_gtfs_id": "2:vic-02-GWY-R",
+      "gtfs_route_id": "2:vic-02-GWY-R",
+      "mode": "Train"
+    },
+    {
+      "route_type": 1,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "East Coburg - South Melbourne Beach",
+      "route_number": "1",
+      "route_gtfs_id": "3:vic-03-1",
+      "gtfs_route_id": "3:vic-03-1",
+      "mode": "Tram"
+    },
+    {
+      "route_type": 1,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "North Richmond - Balaclava",
+      "route_number": "78",
+      "route_gtfs_id": "3:vic-03-78",
+      "gtfs_route_id": "3:vic-03-78",
+      "mode": "Tram"
+    },
+    {
+      "route_type": 2,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Southland - St Kilda",
+      "route_number": "600",
+      "route_gtfs_id": "4:vic-04-600",
+      "gtfs_route_id": "4:vic-04-600",
+      "mode": "Bus"
+    },
+    {
+      "route_type": 2,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Glen Waverley - Belgrave direct",
+      "route_number": "688",
+      "route_gtfs_id": "4:vic-04-688",
+      "gtfs_route_id": "4:vic-04-688",
+      "mode": "Bus"
+    },
+    {
+      "route_type": 2,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Belgrave - Oakleigh",
+      "route_number": "693",
+      "route_gtfs_id": "4:vic-04-693",
+      "gtfs_route_id": "4:vic-04-693",
+      "mode": "Bus"
+    },
+    {
+      "route_type": 2,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Glen Waverley - Bayswater",
+      "route_number": "753",
+      "route_gtfs_id": "4:vic-04-753",
+      "gtfs_route_id": "4:vic-04-753",
+      "mode": "Bus"
+    },
+    {
+      "route_type": 2,
+      "route_id": 0,
+      "ptv_route_id": 0,
+      "route_name": "Wheelers Hill on request",
+      "route_number": "Telebus 1",
+      "route_gtfs_id": "4:vic-04-tb",
+      "gtfs_route_id": "4:vic-04-tb",
+      "mode": "Bus"
+    }
+  ],
+  "route": null,
+  "status": {
+    "version": "",
+    "health": 0
+  },
+  "data_source": "gtfs_static",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    }
+  }
+}

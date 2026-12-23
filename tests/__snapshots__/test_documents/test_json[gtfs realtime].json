@@ -1,0 +1,124 @@
+{
+  "feeds": [
+    {
+      "id": "metro-trip-updates",
+      "mode": "train",
+      "kind": "trip_updates",
+      "title": "Metro Train trip updates",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/trip-updates",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Real-time arrival, departure and delay information for metropolitan train trips."
+    },
+    {
+      "id": "metro-vehicle-positions",
+      "mode": "train",
+      "kind": "vehicle_positions",
+      "title": "Metro Train vehicle positions",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/vehicle-positions",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Live location and occupancy information for metropolitan train services."
+    },
+    {
+      "id": "metro-service-alerts",
+      "mode": "train",
+      "kind": "service_alerts",
+      "title": "Metro Train service alerts",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/metro/service-alerts",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Disruptions affecting metropolitan train stations, routes or the network."
+    },
+    {
+      "id": "tram-trip-updates",
+      "mode": "tram",
+      "kind": "trip_updates",
+      "title": "Yarra Trams trip updates",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/trip-updates",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Real-time arrival, departure and delay information for tram trips."
+    },
+    {
+      "id": "tram-vehicle-positions",
+      "mode": "tram",
+      "kind": "vehicle_positions",
+      "title": "Yarra Trams vehicle positions",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/vehicle-positions",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Live location information for tram services."
+    },
+    {
+      "id": "tram-service-alerts",
+      "mode": "tram",
+      "kind": "service_alerts",
+      "title": "Yarra Trams service alerts",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/tram/service-alerts",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Disruptions affecting tram stops, routes or the network."
+    },
+    {
+      "id": "bus-trip-updates",
+      "mode": "bus",
+      "kind": "trip_updates",
+      "title": "Metro and regional bus trip updates",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/trip-updates",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Real-time arrival, departure and delay information for metro bus trips."
+    },
+    {
+      "id": "bus-vehicle-positions",
+      "mode": "bus",
+      "kind": "vehicle_positions",
+      "title": "Metro and regional bus vehicle positions",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/bus/vehicle-positions",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Live location and occupancy information for metro and regional bus services."
+    },
+    {
+      "id": "vline-trip-updates",
+      "mode": "vline",
+      "kind": "trip_updates",
+      "title": "V/Line train trip updates",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/vline/trip-updates",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Real-time arrival, departure and delay information for V/Line train trips."
+    },
+    {
+      "id": "vline-vehicle-positions",
+      "mode": "vline",
+      "kind": "vehicle_positions",
+      "title": "V/Line train vehicle positions",
+      "url": "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/vline/vehicle-positions",
+      "authentication": {
+        "header": "KeyID",
+        "required": true
+      },
+      "description": "Live location and occupancy information for V/Line train services."
+    }
+  ]
+}

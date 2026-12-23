@@ -1,0 +1,481 @@
+$ ptv  --help
+
+Victorian public transport from your terminal.
+
+Usage: ptv [OPTIONS] <COMMAND>
+
+Commands:
+  lines              List transport lines/routes
+  stops              Find stops near a location or on a route
+  plan               Plan a trip between two places
+  search             Search stops, routes and outlets
+  outlets            List or search myki ticket outlets
+  station            Show facilities and platforms for a station/stop
+  next               Show how soon the next services depart a stop (real-time)
+  timetable          Show scheduled departures for a stop
+  trip               Show a scheduled trip stopping pattern
+  track              Track a scheduled trip with Open Data realtime updates
+  vehicle, vehicles  Find the best available live information for a vehicle
+  disruptions        View current and planned service disruptions
+  fare               Estimate a myki fare by zone
+  train              Train route info, stops, departures and disruptions
+  tram               Tram route info, stops, departures and disruptions
+  bus                Bus route info, stops, departures and disruptions
+  vline              V/Line route info, stops, departures and disruptions
+  gtfs               Manage the local GTFS dataset used for journey planning
+  auth               Manage and verify API credentials
+  completion         Print the completion script for bash, zsh or fish
+  version            Print version and build information
+
+Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+  -h, --help             Print help
+  -V, --version          Print version
+
+$ ptv lines --help
+
+List transport lines/routes
+
+Usage: ptv lines [OPTIONS] [LINE]...
+       ptv lines <COMMAND>
+
+Commands:
+  show  Show directions and stops for a line
+
+Arguments:
+  [LINE]...
+
+Options:
+      --mode <MODES>  filter by mode(s): train,tram,bus,vline,nightbus
+  -h, --help          Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv stops near --help
+
+List stops near coordinates, a place or an address
+
+Usage: ptv stops near [OPTIONS] [PLACE]...
+
+Arguments:
+  [PLACE]...
+
+Options:
+      --mode <MODES>           filter by mode(s)
+      --max-distance <METRES>  max distance in metres (default 1000)
+  -h, --help                   Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv stops on --help
+
+List all stops on a route
+
+Usage: ptv stops on [OPTIONS] [LINE]...
+
+Arguments:
+  [LINE]...
+
+Options:
+      --mode <MODES>  filter by mode(s)
+  -h, --help          Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv search --help
+
+Search stops, routes and outlets
+
+Usage: ptv search [OPTIONS] [TERM]...
+
+Arguments:
+  [TERM]...
+
+Options:
+      --mode <MODES>  filter by mode(s): train,tram,bus,vline,nightbus
+  -h, --help          Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv outlets --help
+
+List or search myki ticket outlets
+
+Usage: ptv outlets [TERM]...
+
+Arguments:
+  [TERM]...
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv station --help
+
+Show facilities and platforms for a station/stop
+
+Usage: ptv station [OPTIONS] [STOP]...
+
+Arguments:
+  [STOP]...
+
+Options:
+      --mode <MODE>  filter by mode
+  -h, --help         Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv timetable --help
+
+Show scheduled departures for a stop
+
+Usage: ptv timetable [OPTIONS] [STOP]...
+
+Arguments:
+  [STOP]...
+
+Options:
+      --route <LINE>  filter by route
+      --mode <MODE>   filter by mode
+      --date <DATE>   service date in YYYY-MM-DD (Melbourne time)
+  -h, --help          Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv trip --help
+
+Show a scheduled trip stopping pattern
+
+Usage: ptv trip [OPTIONS] <TRIP>
+
+Arguments:
+  <TRIP>
+
+Options:
+      --date <DATE>  service date in YYYY-MM-DD (Melbourne time)
+  -h, --help         Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv next --help
+
+Show how soon the next services depart a stop (real-time)
+
+Usage: ptv next [OPTIONS] [STOP]...
+
+Arguments:
+  [STOP]...
+
+Options:
+      --mode <MODE>          filter by mode
+      --route <LINE>         filter to a specific route id or name
+      --platform <PLATFORM>  filter to a specific platform number
+  -h, --help                 Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv track --help
+
+Track a scheduled trip with Open Data realtime updates
+
+Usage: ptv track [OPTIONS] <TRIP>
+
+Arguments:
+  <TRIP>
+
+Options:
+      --date <DATE>  service date in YYYY-MM-DD (Melbourne time)
+  -h, --help         Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv vehicle --help
+
+Find the best available live information for a vehicle
+
+Usage: ptv vehicle [OPTIONS] <VEHICLE>
+
+Arguments:
+  <VEHICLE>
+
+Options:
+      --stop <STOP>        hint: stop or station where the vehicle was seen
+      --route <LINE>       hint: route or line where the vehicle was seen
+      --scan-routes <INT>  without a stop, look through this many routes for the vehicle (at most
+                           100) [default: 0]
+  -h, --help               Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv disruptions --help
+
+View current and planned service disruptions
+
+Usage: ptv disruptions [OPTIONS]
+
+Options:
+      --mode <MODES>  filter by mode(s)
+      --route <LINE>  filter by route id or name
+  -h, --help          Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv fare --help
+
+Estimate a myki fare by zone
+
+Usage: ptv fare [OPTIONS]
+
+Options:
+      --min-zone <INT>  minimum zone travelled through
+      --max-zone <INT>  maximum zone travelled through
+  -h, --help            Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv train --help
+
+Train route info, stops, departures and disruptions
+
+Usage: ptv train [LINE]...
+       ptv train <COMMAND>
+
+Commands:
+  lines        List every line
+  next         Live departures from a stop
+  disruptions  List active disruptions
+
+Arguments:
+  [LINE]...
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv train next --help
+
+Live departures from a stop
+
+Usage: ptv train next [OPTIONS] [STOP]...
+
+Arguments:
+  [STOP]...
+
+Options:
+      --route <LINE>         filter to a specific route id or name
+      --platform <PLATFORM>  filter to a specific platform number
+  -h, --help                 Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv gtfs --help
+
+Manage the local GTFS dataset used for journey planning
+
+Usage: ptv gtfs <COMMAND>
+
+Commands:
+  check              Check the upstream feed for a newer GTFS dataset
+  status             Show the local GTFS dataset status
+  update             Download and ingest the latest PTV GTFS feed
+  realtime           Inspect Transport Victoria GTFS Realtime feeds
+  validate-realtime  Check that live trips match the timetable's
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv gtfs update --help
+
+Download and ingest the latest PTV GTFS feed
+
+Usage: ptv gtfs update [OPTIONS]
+
+Options:
+      --keep-zip  keep the downloaded zip after building the timetable
+  -h, --help      Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+Run 'ptv gtfs update --help-all' to include hidden options.
+
+$ ptv gtfs check --help
+
+Check the upstream feed for a newer GTFS dataset
+
+Usage: ptv gtfs check [OPTIONS]
+
+Options:
+      --force  check now, even if the last check was recent
+  -h, --help   Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv gtfs realtime --help
+
+Inspect Transport Victoria GTFS Realtime feeds
+
+Usage: ptv gtfs realtime [OPTIONS] [FEED]
+
+Arguments:
+  [FEED]
+
+Options:
+      --all   fetch every known GTFS Realtime feed
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv auth --help
+
+Manage and verify API credentials
+
+Usage: ptv auth <COMMAND>
+
+Commands:
+  login     Securely store PTV credentials in the OS secret store
+  logout    Remove stored credentials from the OS secret store
+  status    Show which credential source is active
+  check     Verify PTV API credentials with a signed request
+  opendata  Manage optional Transport Victoria Open Data credentials
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv auth opendata --help
+
+Manage optional Transport Victoria Open Data credentials
+
+Usage: ptv auth opendata <COMMAND>
+
+Commands:
+  login   Securely store Open Data credentials in the OS secret store
+  logout  Remove stored Open Data credentials from the OS secret store
+  status  Show whether Open Data credentials are configured
+  check   Verify Open Data credentials with a GTFS Realtime request
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv plan --help
+
+Plan a trip between two places
+
+Usage: ptv plan [OPTIONS] <FROM> <TO>
+
+Arguments:
+  <FROM>
+  <TO>
+
+Options:
+      --depart <TIME>      leave at this time (HH:MM or 'YYYY-MM-DD HH:MM'); default now
+      --arrive-by <TIME>   arrive no later than this time (HH:MM or 'YYYY-MM-DD HH:MM')
+      --date <DATE>        date for an HH:MM time (YYYY-MM-DD); default today
+      --choice <N>         open this trip instead of the best one
+      --stops              list the stops on the way
+      --radius <METRES>    how far to walk to a stop from an address or lat,lng (default 1000)
+      --no-geocode         find stops only, and never send an address to a search service
+      --no-disruptions     skip live delays and disruptions
+      --notices            list notices about stations and stops, such as car park closures
+      --allow-conditional  allow stops where you have to phone ahead or signal the driver
+  -h, --help               Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)

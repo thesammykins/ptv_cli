@@ -1,0 +1,212 @@
+{
+  "departures": [
+    {
+      "stop_id": 1071,
+      "ptv_stop_id": 1071,
+      "route_id": 2,
+      "ptv_route_id": 2,
+      "run_id": 200,
+      "run_ref": "200",
+      "ptv_run_ref": "200",
+      "direction_id": 3,
+      "ptv_direction_id": 3,
+      "disruption_ids": [
+        501
+      ],
+      "ptv_disruption_ids": [
+        501
+      ],
+      "scheduled_departure_utc": "2026-12-23T21:15:00Z",
+      "estimated_departure_utc": "2026-12-23T21:16:00Z",
+      "scheduled_departure": "2026-12-24T08:15:00+11:00",
+      "estimated_departure": "2026-12-24T08:16:00+11:00",
+      "at_platform": false,
+      "platform_number": "9",
+      "departure_sequence": 0,
+      "route_label": "Belgrave",
+      "towards": "Belgrave",
+      "service_status": "+1 min late"
+    },
+    {
+      "stop_id": 1071,
+      "ptv_stop_id": 1071,
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "run_id": 701,
+      "run_ref": "701",
+      "ptv_run_ref": "701",
+      "direction_id": 6,
+      "ptv_direction_id": 6,
+      "disruption_ids": [],
+      "ptv_disruption_ids": [],
+      "scheduled_departure_utc": "2026-12-23T21:40:00Z",
+      "scheduled_departure": "2026-12-24T08:40:00+11:00",
+      "at_platform": false,
+      "platform_number": "1",
+      "departure_sequence": 0,
+      "route_label": "Glen Waverley",
+      "towards": "Glen Waverley",
+      "service_status": "scheduled"
+    },
+    {
+      "stop_id": 1071,
+      "ptv_stop_id": 1071,
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "run_id": 702,
+      "run_ref": "702",
+      "ptv_run_ref": "702",
+      "direction_id": 1,
+      "ptv_direction_id": 1,
+      "disruption_ids": [],
+      "ptv_disruption_ids": [],
+      "scheduled_departure_utc": "2026-12-23T21:52:00Z",
+      "scheduled_departure": "2026-12-24T08:52:00+11:00",
+      "at_platform": false,
+      "platform_number": null,
+      "departure_sequence": 0,
+      "route_label": "Glen Waverley",
+      "towards": "City",
+      "service_status": "scheduled"
+    }
+  ],
+  "stops": {
+    "1071": {
+      "stop_id": 1071,
+      "ptv_stop_id": 1071,
+      "stop_name": "Flinders Street",
+      "stop_suburb": "Melbourne City",
+      "route_type": 0,
+      "stop_latitude": -37.81831,
+      "stop_longitude": 144.966965,
+      "stop_sequence": 0
+    }
+  },
+  "routes": {
+    "2": {
+      "route_type": 0,
+      "route_id": 2,
+      "ptv_route_id": 2,
+      "route_name": "Belgrave",
+      "route_number": "",
+      "route_gtfs_id": "2-BEG"
+    },
+    "7": {
+      "route_type": 0,
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_name": "Glen Waverley",
+      "route_number": "",
+      "route_gtfs_id": "2-GWY"
+    }
+  },
+  "runs": {
+    "200": {
+      "run_id": 200,
+      "run_ref": "200",
+      "ptv_run_ref": "200",
+      "route_id": 2,
+      "ptv_route_id": 2,
+      "route_type": 0,
+      "final_stop_id": 1078,
+      "ptv_final_stop_id": 1078,
+      "destination_name": "Belgrave",
+      "status": "scheduled",
+      "direction_id": 1,
+      "ptv_direction_id": 1,
+      "run_sequence": 0,
+      "express_stop_count": 0
+    },
+    "701": {
+      "run_id": 701,
+      "run_ref": "701",
+      "ptv_run_ref": "701",
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_type": 0,
+      "final_stop_id": 1078,
+      "ptv_final_stop_id": 1078,
+      "destination_name": "Glen Waverley",
+      "status": "scheduled",
+      "direction_id": 1,
+      "ptv_direction_id": 1,
+      "run_sequence": 1,
+      "express_stop_count": 0
+    },
+    "702": {
+      "run_id": 702,
+      "run_ref": "702",
+      "ptv_run_ref": "702",
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_type": 0,
+      "final_stop_id": 1078,
+      "ptv_final_stop_id": 1078,
+      "destination_name": "City",
+      "status": "scheduled",
+      "direction_id": 1,
+      "ptv_direction_id": 1,
+      "run_sequence": 2,
+      "express_stop_count": 0
+    }
+  },
+  "directions": {
+    "3": {
+      "direction_id": 3,
+      "ptv_direction_id": 3,
+      "direction_name": "Belgrave",
+      "route_direction_description": "Trains run to Belgrave.",
+      "route_id": 2,
+      "ptv_route_id": 2,
+      "route_type": 0
+    },
+    "6": {
+      "direction_id": 6,
+      "ptv_direction_id": 6,
+      "direction_name": "Glen Waverley",
+      "route_direction_description": "Trains run to Glen Waverley.",
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_type": 0
+    },
+    "1": {
+      "direction_id": 1,
+      "ptv_direction_id": 1,
+      "direction_name": "City",
+      "route_direction_description": "Trains run to City.",
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_type": 0
+    }
+  },
+  "disruptions": {
+    "501": {
+      "disruption_id": 501,
+      "ptv_disruption_id": 501,
+      "title": "Belgrave Line: Buses replace trains",
+      "url": "http://ptv.vic.gov.au/live-travel-updates/501",
+      "description": "Belgrave Line: Buses replace trains. More soon.",
+      "disruption_status": "Current",
+      "disruption_type": "Planned Works",
+      "published_on": "2026-12-24T06:02:00+11:00",
+      "last_updated": "2026-12-24T06:03:40+11:00",
+      "from_date": "2026-12-24T07:02:00+11:00",
+      "to_date": "2026-12-25T08:02:00+11:00",
+      "routes": [
+        {
+          "route_type": 0,
+          "route_id": 2,
+          "ptv_route_id": 2,
+          "route_name": "Belgrave",
+          "route_number": ""
+        }
+      ],
+      "stops": []
+    }
+  },
+  "status": {
+    "version": "3.0",
+    "health": 1
+  },
+  "time_zone": "Australia/Melbourne"
+}

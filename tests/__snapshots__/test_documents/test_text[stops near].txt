@@ -1,0 +1,3 @@
+ID              STOP                     SUBURB     MODE   DIST(m)
+2:vic:rail:FSS  Flinders Street Station  Melbourne  Train  0
+3:302077        6-Swanston St/Bourke St  Melbourne  Tram   520

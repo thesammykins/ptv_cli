@@ -1,0 +1,29 @@
+Vehicle 100M-200M
+Mode: Train
+Matched by: stop_departure.vehicle_descriptor.id
+Route: Belgrave
+Towards: Belgrave
+Run ref: 200
+Service state: current
+Status: scheduled
+Operator: Metro Trains Melbourne
+Vehicle: 6 Car Xtrapolis
+Position: -37.817500, 144.968700
+Direction: Clockwise
+Bearing: 248
+Position time: 2026-12-24 08:01:40
+Source: ptv vehicle_position
+GTFS Realtime
+  Source: Metro Train vehicle positions
+  Public label: 100M-200M
+  Feed entity ID: metro-0
+  Static GTFS trip ID: 02-GWY--1-D-0800
+  Observation state: current
+  Observed at: 2026-12-24 08:01:55
+  Observation age: 5s
+  Feed state: current
+  Feed observed at: 2026-12-24 08:01:55
+  Feed age: 5s
+  Position: -37.822100, 144.975300
+  Bearing: 90
+Next stop: Flinders Street (est 08:16 AEDT)

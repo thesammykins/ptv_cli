@@ -1,0 +1,16 @@
+Glen Waverley (Train)
+Route ID: 7
+
+Directions
+ID  NAME
+1   City
+6   Glen Waverley
+
+Stops (towards City)
+SEQ  ID    STOP                     SUBURB
+1    1078  Glen Waverley Station    Glen Waverley
+2    1071  Flinders Street Station  Glen Waverley
+
+Disruptions
+  • [Current] Glen Waverley Line: Late trains
+    http://ptv.vic.gov.au/live-travel-updates/502

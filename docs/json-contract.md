@@ -73,7 +73,7 @@ equality.
 | `lines` | `routes[]`, compatibility `route`, `status` |
 | `lines show` or `lines <route>` | `route`, `directions[]`, `stops` keyed by direction |
 | `stops near` / `stops on` | `stops[]`, `status`; `stops near` adds `attribution` when geocoding contributed |
-| `station` | `stop` (nested location, amenities, accessibility, staffing, routes), `disruptions`, `status`, optional `source_notice` when bundled v3 facilities are used |
+| `station` | `stop` (nested location, amenities, accessibility, staffing, routes), `disruptions`, `status`, `data_source`, `freshness`, optional `warnings` |
 | `next` and mode-scoped `next` | `departures[]`, expanded `stops`, `routes`, `runs`, `directions`, `disruptions`, `status`, `time_zone` |
 | `train/tram/bus/vline <route>` | `route`, `directions[]`, `stops`, `disruptions[]`, `time_zone` |
 | `train/tram/bus/vline lines` | `routes[]`, compatibility `route`, `status` |
@@ -86,6 +86,7 @@ equality.
 | `gtfs status` | generation, persisted dataset state/counts, and `freshness`; missing/legacy states return `ingested:false` plus `action` |
 | `gtfs check` | source-keyed freshness report; `--force` bypasses success throttling or failure backoff |
 | `gtfs realtime` | local `feeds[]` catalog, or fetched `feeds[]` status records with feed timestamp, entity-kind counts, and optional `sample_public_label` / `sample_static_gtfs_trip_id` evidence |
+| `gtfs validate-realtime` | how many live trips match the timetable: `total_updates`, `joinable_updates`, `matched_updates`, `match_rate`, `matched_trip_ids[]`, `unmatched_trip_ids[]` |
 
 Map keys inherited from a PTV expansion are lookup keys only; consumers should
 use the explicit identifier inside each mapped value as identity.
@@ -94,9 +95,10 @@ use the explicit identifier inside each mapped value as identity.
 
 - Static-feed freshness is one of `current`, `changed`, `stale`, or `unknown`.
   A failed check or missing comparable validator cannot be `current`.
-- GTFS-R observation/feed freshness is `current`, `stale`, or `unknown`.
-  `current` requires a present, non-future observation no more than 90 seconds
-  old; combined state is conservative across entity and feed evidence.
+- GTFS-R observation/feed freshness is `current`, `stale`, `future`, or
+  `unknown`. `current` requires an observation no more than 90 seconds old and
+  no more than 30 seconds ahead of this computer's clock, which `future` means.
+  Combined state is conservative across entity and feed evidence.
 - `plan.options[]` holds every trip worth choosing between, best first, each with `legs[]`,
   `depart`, `arrive` and `transfers`. The top-level fields repeat the first option, or the
   one that `--choice` names. `from` and `to` say which place was used: `name`, `suburb`,
@@ -117,6 +119,7 @@ use the explicit identifier inside each mapped value as identity.
   limits and enrichment failures without changing a not-found or stale result
   into an API success claim.
 
-Golden contract tests under `cmd/testdata` cover representative command-owned
-documents. Tests also assert that warning output cannot corrupt JSON stdout and
-that private GTFS-R vehicle IDs are absent.
+The documents in `tests/__snapshots__` hold the JSON of every command, and
+`tests/test_documents.py` compares them word for word. Every test also checks
+that warnings can't corrupt JSON on stdout, that text and times follow the rules
+above, and that keys and private GTFS-R vehicle IDs are absent.

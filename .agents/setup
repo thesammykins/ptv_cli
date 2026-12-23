@@ -26,9 +26,10 @@ done_step
 
 step "blood"
 # Blood compiles through Clang 16 or later and links with LLD.
-if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+# The tests set the clock with faketime.
+if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1 || ! command -v faketime >/dev/null 2>&1; then
   sudo apt-get update -qq
-  sudo apt-get install -y -qq clang lld
+  sudo apt-get install -y -qq clang lld faketime
 fi
 tools/install-blood.sh
 blood_line='export PATH="$HOME/.blood/bin:$PATH"'

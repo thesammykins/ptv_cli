@@ -8,6 +8,12 @@
 
 # Blood compiler store
 .blood/
+/build/
+
+# Tests
+__pycache__/
+.pytest_cache/
+.venv/
 
 # Local data / databases
 *.sqlite

@@ -1,0 +1,25 @@
+{
+  "routes": [
+    {
+      "route_type": 0,
+      "route_id": 2,
+      "ptv_route_id": 2,
+      "route_name": "Belgrave",
+      "route_number": "",
+      "route_gtfs_id": "2-BEG"
+    },
+    {
+      "route_type": 0,
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_name": "Glen Waverley",
+      "route_number": "",
+      "route_gtfs_id": "2-GWY"
+    }
+  ],
+  "route": null,
+  "status": {
+    "version": "3.0",
+    "health": 1
+  }
+}

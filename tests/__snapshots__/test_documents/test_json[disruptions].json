@@ -1,0 +1,132 @@
+{
+  "disruptions": {
+    "Train": [
+      {
+        "disruption_id": 501,
+        "ptv_disruption_id": 501,
+        "title": "Belgrave Line: Buses replace trains",
+        "url": "http://ptv.vic.gov.au/live-travel-updates/501",
+        "description": "Belgrave Line: Buses replace trains. More soon.",
+        "disruption_status": "Current",
+        "disruption_type": "Planned Works",
+        "published_on": "2026-12-24T06:02:00+11:00",
+        "last_updated": "2026-12-24T06:03:40+11:00",
+        "from_date": "2026-12-24T07:02:00+11:00",
+        "to_date": "2026-12-25T08:02:00+11:00",
+        "routes": [
+          {
+            "route_type": 0,
+            "route_id": 2,
+            "ptv_route_id": 2,
+            "route_name": "Belgrave",
+            "route_number": ""
+          }
+        ],
+        "stops": [],
+        "id": "v3:501",
+        "source": "v3"
+      },
+      {
+        "disruption_id": 502,
+        "ptv_disruption_id": 502,
+        "title": "Glen Waverley Line: Late trains",
+        "url": "http://ptv.vic.gov.au/live-travel-updates/502",
+        "description": "Glen Waverley Line: Late trains. More soon.",
+        "disruption_status": "Current",
+        "disruption_type": "Minor Delays",
+        "published_on": "2026-12-24T06:02:00+11:00",
+        "last_updated": "2026-12-24T06:03:40+11:00",
+        "from_date": "2026-12-24T07:02:00+11:00",
+        "to_date": "2026-12-25T08:02:00+11:00",
+        "routes": [
+          {
+            "route_type": 0,
+            "route_id": 7,
+            "ptv_route_id": 7,
+            "route_name": "Glen Waverley",
+            "route_number": ""
+          }
+        ],
+        "stops": [],
+        "id": "v3:502",
+        "source": "v3"
+      },
+      {
+        "title": "Belgrave Line: Delays",
+        "description": "Belgrave Line: Delays. More at the station.",
+        "disruption_status": "Current",
+        "from_date": "2026-12-24T07:02:00+11:00",
+        "to_date": "2026-12-25T08:02:00+11:00",
+        "routes": [
+          {
+            "route_type": 0,
+            "route_id": 0,
+            "ptv_route_id": 0,
+            "route_name": "Belgrave Line",
+            "route_number": "Belgrave",
+            "gtfs_route_id": "2:vic-02-BEG"
+          }
+        ],
+        "stops": [
+          {
+            "route_type": 0,
+            "stop_id": 1071,
+            "ptv_stop_id": 1071,
+            "stop_name": "Flinders Street Station",
+            "gtfs_stop_id": "2:11213"
+          }
+        ],
+        "id": "metro-0",
+        "source": "opendata",
+        "cause": "UNKNOWN_CAUSE",
+        "effect": "UNKNOWN_EFFECT"
+      }
+    ],
+    "Bus": [
+      {
+        "disruption_id": 503,
+        "ptv_disruption_id": 503,
+        "title": "Route 753: Detour",
+        "url": "http://ptv.vic.gov.au/live-travel-updates/503",
+        "description": "Route 753: Detour. More soon.",
+        "disruption_status": "Planned",
+        "disruption_type": "Planned Diversion",
+        "published_on": "2026-12-24T06:02:00+11:00",
+        "last_updated": "2026-12-24T06:03:40+11:00",
+        "from_date": "2026-12-21T08:02:00+11:00",
+        "routes": [
+          {
+            "route_type": 2,
+            "route_id": 13270,
+            "ptv_route_id": 13270,
+            "route_name": "Glen Waverley - Bayswater",
+            "route_number": "753"
+          }
+        ],
+        "stops": [],
+        "id": "v3:503",
+        "source": "v3"
+      }
+    ]
+  },
+  "status": {
+    "version": "",
+    "health": 0
+  },
+  "time_zone": "Australia/Melbourne",
+  "data_source": "ptv_api_v3+opendata_alerts",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    },
+    "opendata_realtime": {
+      "state": "current",
+      "age_seconds": 5
+    }
+  }
+}

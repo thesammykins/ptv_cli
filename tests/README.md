@@ -1,0 +1,60 @@
+# Tests
+
+`pytest` runs the built program the way a person or a script would, and checks
+what it prints. Nothing reaches the internet: a local server stands in for every
+website, `stand_ins/` replaces `curl` and `secret-tool`, and `faketime` sets the
+clock to Thursday 24 December 2026.
+
+```sh
+mkdir -p build
+blood build ptvcli.main -o build/ptv
+blood build plancheck.main -o build/plancheck
+cd tests && uv run --locked pytest -n auto
+```
+
+You need Blood (`tools/install-blood.sh`), `faketime` and `uv`. The run takes
+about a minute, and all but 10 seconds of it is `test_planner.py`.
+
+| File | What it covers |
+| --- | --- |
+| `test_documents.py` | The text and JSON of every command, word for word |
+| `test_timetable.py` | Lines, stops, search, timetables and trips |
+| `test_plan.py` | Trips, live delays, cancellations, notices and choices |
+| `test_live.py` | Live feeds, and what happens when they're late, wrong or down |
+| `test_api.py` | The Timetable API, credentials and the keyring |
+| `test_feed.py` | Downloading, damaged feeds, freshness and updates |
+| `test_picker.py` | Choosing a place in a real terminal |
+| `test_anything.py` | Random names, options, feeds and API answers |
+| `test_planner.py` | The planner against a search that tries every trip |
+| `test_real.py` | The timetable published today, only with `--real` |
+
+`world.py` holds the invented timetable, live feeds and API. Its services are
+simple enough to work out the right answer by hand, so write the expected answer
+from the timetable and not from what `ptv` printed.
+
+`core/*/*_tests.blood` tests the feed reader, the calendar and the live feed
+decoder on their own. Run those with `blood test`, and `blood test --seeds 0:64`
+for more damaged feeds.
+
+## Every run checks
+
+- `ptv` doesn't crash, and says `error:` when it fails.
+- No key or signed address is printed or passed as an argument.
+- No control character reaches the terminal.
+- JSON has no stray spaces, and its times are UTC or Melbourne time as
+  [the contract](../docs/json-contract.md) says.
+
+## When the output changes on purpose
+
+`pytest --snapshot-update` accepts it. Read the difference in `__snapshots__`
+first, and add a line to `CHANGELOG.md`: people's scripts read this JSON.
+
+## Before a release
+
+```sh
+uv run --locked pytest --real test_real.py
+uv run --locked pytest -n auto --feeds 1000 --hypothesis-profile long
+```
+
+The first downloads today's timetable, 275 MB, and looks up every planned ride in
+the published files. The second asks many more random questions.

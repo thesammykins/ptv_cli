@@ -16,6 +16,8 @@
 - `tools/install-blood.sh` installs the compiler that `workspace.blood` pins. `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD.
 - Build the Blood CLI with `blood build ptvcli.main -o /tmp/bptv`, and give it a timetable with `ptv gtfs update`, which takes about 10 seconds and writes `victoria.pack`.
 - Run `blood check` and `blood lint` from the repository root. A machine without the locked packages needs `blood pkg fetch` first. `blood guide` documents the language offline, and `blood map --sig 'csv.*'` lists a package's functions.
+- `tests/` runs the built program against an invented Victoria; `tests/README.md` says how. Run it after every change. This repo keeps its tests in the repo, and a change to what a command prints needs a line in `CHANGELOG.md`.
+- `plan` keeps a walk between rides to 15 minutes, or up to 30 when that saves more than 30. Of trips that arrive together it takes the one with less walking, and an extra ride has to save 5 minutes of it. The numbers are in `core/plan/search.blood` and again in `tests/exhaustive.py`, which checks them by trying every trip.
 - Blood has no compatibility promise before 1.0. Changing the pin means changing `workspace.blood`, `tools/install-blood.sh` and `package.lock` together.
 
 ## Build and check

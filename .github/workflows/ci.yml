@@ -17,7 +17,7 @@ jobs:
       - name: Install Blood
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld
+          sudo apt-get install -y -qq clang lld faketime
           tools/install-blood.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
@@ -29,6 +29,23 @@ jobs:
 
       - name: Lint
         run: blood lint
+
+      - name: Test the parts
+        run: |
+          blood test
+          blood test --seeds 0:64
+
+      - name: Build
+        run: |
+          mkdir -p build
+          blood build ptvcli.main -o build/ptv
+          blood build plancheck.main -o build/plancheck
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Test the program
+        working-directory: tests
+        run: uv run --locked pytest -n auto
 
   build-test:
     runs-on: ubuntu-latest

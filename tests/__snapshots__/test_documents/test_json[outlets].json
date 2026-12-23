@@ -1,0 +1,16 @@
+{
+  "outlets": [
+    {
+      "outlet_name": "658 Church Street",
+      "outlet_business": "7-Eleven Richmond",
+      "outlet_latitude": -37.8331,
+      "outlet_longitude": 144.9962,
+      "outlet_suburb": "Richmond"
+    }
+  ],
+  "status": {
+    "version": "3.0",
+    "health": 1
+  },
+  "data_source": "ptv_api_v3"
+}

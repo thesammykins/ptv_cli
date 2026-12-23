@@ -1,0 +1,33 @@
+{
+  "state": "current",
+  "reason": "the published feed is the one this timetable was built from",
+  "source_url": "http://site",
+  "dataset_source_url": "http://site",
+  "requested_service_date": "20261224",
+  "coverage": {
+    "start": "20260901",
+    "end": "20270430"
+  },
+  "coverage_state": "covered",
+  "publication_time": "2026-12-17T04:22:45Z",
+  "ingested_at": "2026-12-23T20:00:00Z",
+  "age_basis": "publication",
+  "age_hours": 160.65416666666667,
+  "actual_bytes": 139578,
+  "stale_after_days": 7,
+  "feed_etag": "\"feed-1\"",
+  "feed_last_modified": "Thu, 17 Dec 2026 04:22:45 GMT",
+  "remote_etag": "\"feed-1\"",
+  "remote_last_modified": "Thu, 17 Dec 2026 04:22:45 GMT",
+  "remote_content_length": 139578,
+  "last_attempt_at": "2026-12-23T21:02:00Z",
+  "last_success_at": "2026-12-23T21:02:00Z",
+  "next_automatic_attempt_at": "2026-12-24T21:02:00Z",
+  "failure_count": 0,
+  "check_performed": true,
+  "has_data": true,
+  "stale": false,
+  "checked": true,
+  "checked_at": "2026-12-23T21:02:00Z",
+  "update_available": false
+}

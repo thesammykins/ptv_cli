@@ -1,0 +1,30 @@
+namespace ptv.feed
+
+test "times of day run past midnight" {
+    for (text, want) in [("00:00:00", 0u32), ("5:07:09", 18_429), ("05:07:09", 18_429), ("24:00:00", 86_400), ("29:59:59", 107_999), ("72:00:00", 259_200)] {
+        assert seconds(text) == .Some(want)
+    }
+    for wrong in ["", "72:00:01", "05:60:00", "05:00:60", "5:0:00", "05:00", "005:00:00", "05-00-00", "-1:00:00", " 5:00:00", "5:00:0x"] {
+        assert seconds(wrong) == .None
+    }
+}
+
+test "names are tidied once" {
+    for (raw, want) in [("  Smith St  /  High St ", "Smith St / High St"), ("two\r\nlines", "two lines"), ("hard\u{a0}space", "hard space"), ("Café", "Café"), (" \t ", ""), ("", "")] {
+        assert tidy(raw) == want
+        assert tidy(tidy(raw)) == want
+    }
+}
+
+test "a table says which line is wrong" {
+    // A quoted value can hold line breaks, so lines and rows aren't the same.
+    let raw: [u8] = "\u{feff}stop_id, stop_name,stop_lat\r\n1,\"one\r\nof them\",-37.8\r\n\r\n2,two,north\r\n"
+    let t = Table.open(2, "stops.txt", raw.to_vec())?
+    let (name, lat) = (t.column("stop_name"), t.column("stop_lat"))
+    assert t.column("platform_code") is .None
+    assert t.next()? && t.prose(name, "stop_name")? == "one of them" && t.decimal(lat, "stop_lat")? == .Some(-37.8)
+    assert t.next()?
+    let why = try { let _ = t.decimal(lat, "stop_lat")?; "nothing" } catch { Refused { mode, table, line, why } => "$mode/$table line $line $why" }
+    assert why == "2/stops.txt line 5 has an invalid stop_lat"
+    assert !(t.next()?)
+}

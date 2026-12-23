@@ -1,0 +1,11 @@
+ID                       OK    TIMESTAMP             ENTITIES  TRIPS  VEHICLES  ALERTS  SAMPLE     ERROR
+metro-trip-updates       true  2026-12-23T21:01:55Z  3         3      0         0
+metro-vehicle-positions  true  2026-12-23T21:01:55Z  1         0      1         0       100M-200M
+metro-service-alerts     true  2026-12-23T21:01:55Z  1         0      0         1
+tram-trip-updates        true  2026-12-23T21:01:55Z  0         0      0         0
+tram-vehicle-positions   true  2026-12-23T21:01:55Z  0         0      0         0
+tram-service-alerts      true  2026-12-23T21:01:55Z  0         0      0         0
+bus-trip-updates         true  2026-12-23T21:01:55Z  1         1      0         0
+bus-vehicle-positions    true  2026-12-23T21:01:55Z  0         0      0         0
+vline-trip-updates       true  2026-12-23T21:01:55Z  0         0      0         0
+vline-vehicle-positions  true  2026-12-23T21:01:55Z  0         0      0         0

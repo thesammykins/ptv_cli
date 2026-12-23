@@ -1,0 +1,41 @@
+namespace ptv.clock
+
+test "every day until 2100 has one date, and each follows the last" {
+    let before = Day { n: 0 }
+    assert before.ymd() == (1970, 1, 1) && before.weekday() == 3
+    for n in 1i64..47_541 {
+        let d = Day { n }
+        let (year, month, day) = d.ymd()
+        assert Day.from_ymd(year, month, day) == .Some(d)
+        assert d.weekday() == (before.weekday() + 1) % 7
+        assert d.ymd() > before.ymd()
+        before = d
+    }
+    assert before.ymd() == (2100, 2, 28)
+}
+
+test "days from a calendar" {
+    assert Day.parse("20261224") == .Some(Day { n: 20_811 })
+    assert Day.parse("20000229") == .Some(Day { n: 11_016 })
+    assert Day.parse("21000301") == .Some(Day { n: 47_541 })
+    for wrong in ["20270229", "21000229", "20260431", "20261301", "20260001", "2026122", "202612240", "2026-1-1", "19691231", ""] {
+        assert Day.parse(wrong) == .None
+    }
+}
+
+test "a service day starts twelve hours before noon, even when the clocks change" {
+    let zone = melbourne()?
+    // Each day, when its service times count from, and midnight.
+    for (day, start, night) in [
+        ("20261224", 1_798_030_800i64, 1_798_030_800i64)
+        ("20270403", 1_806_670_800, 1_806_670_800)
+        ("20270404", 1_806_760_800, 1_806_757_200)
+        ("20261003", 1_790_949_600, 1_790_949_600)
+        ("20261004", 1_791_032_400, 1_791_036_000)
+    ] {
+        let .Some(d) = Day.parse(day) else { assert false; continue }
+        assert service_start(zone, d) == start
+        assert midnight(zone, d) == night
+        assert day_of(zone, night) == d && day_of(zone, night - 1) == d.plus(-1)
+    }
+}

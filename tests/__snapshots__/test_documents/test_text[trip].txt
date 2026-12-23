@@ -1,0 +1,7 @@
+Trip 2:02-GWY--1-D-0800 — Glen Waverley
+
+SEQ  STOP                     ARR         DEP
+1    Flinders Street Station  08:00 AEDT  08:00 AEDT
+2    Richmond Station         08:04 AEDT  08:05 AEDT
+3    East Malvern Station     08:18 AEDT  08:18 AEDT
+4    Glen Waverley Station    08:32 AEDT  08:32 AEDT

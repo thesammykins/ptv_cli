@@ -1,0 +1,128 @@
+{
+  "trip": {
+    "trip_id": "2:02-GWY--1-D-0800",
+    "route_id": "2:vic-02-GWY",
+    "headsign": "Glen Waverley",
+    "direction_id": 0,
+    "service_id": "2:daily",
+    "feed_mode": 2,
+    "stops": [
+      {
+        "stop_id": "2:11212",
+        "stop_name": "Flinders Street Station",
+        "stop_latitude": -37.81809,
+        "stop_longitude": 144.96627,
+        "stop_sequence": 1,
+        "arrival_sec": 28800,
+        "departure_sec": 28800,
+        "pickup_type": 0,
+        "drop_off_type": 1
+      },
+      {
+        "stop_id": "2:11301",
+        "stop_name": "Richmond Station",
+        "stop_latitude": -37.824,
+        "stop_longitude": 144.9901,
+        "stop_sequence": 2,
+        "arrival_sec": 29040,
+        "departure_sec": 29100,
+        "pickup_type": 0,
+        "drop_off_type": 0
+      },
+      {
+        "stop_id": "2:11401",
+        "stop_name": "East Malvern Station",
+        "stop_latitude": -37.877,
+        "stop_longitude": 145.0693,
+        "stop_sequence": 3,
+        "arrival_sec": 29880,
+        "departure_sec": 29880,
+        "pickup_type": 0,
+        "drop_off_type": 0
+      },
+      {
+        "stop_id": "2:11501",
+        "stop_name": "Glen Waverley Station",
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162,
+        "stop_sequence": 4,
+        "arrival_sec": 30720,
+        "departure_sec": 30720,
+        "pickup_type": 1,
+        "drop_off_type": 0
+      }
+    ]
+  },
+  "realtime": {
+    "state": "matched",
+    "schedule_relationship": "SCHEDULED",
+    "match_strategy": "validated feed-local trip_id + start_date; namespace is explicit and never falls back"
+  },
+  "stops": [
+    {
+      "stop_id": "2:11212",
+      "stop_name": "Flinders Street Station",
+      "stop_sequence": 1,
+      "scheduled_time": "2026-12-24T08:00:00+11:00",
+      "estimated_time": "2026-12-24T08:03:00+11:00",
+      "delay_seconds": 180,
+      "schedule_relationship": "SCHEDULED",
+      "service_status": "+3 min late"
+    },
+    {
+      "stop_id": "2:11301",
+      "stop_name": "Richmond Station",
+      "stop_sequence": 2,
+      "scheduled_time": "2026-12-24T08:05:00+11:00",
+      "estimated_time": "2026-12-24T08:08:00+11:00",
+      "delay_seconds": 180,
+      "schedule_relationship": "SCHEDULED",
+      "service_status": "+3 min late"
+    },
+    {
+      "stop_id": "2:11401",
+      "stop_name": "East Malvern Station",
+      "stop_sequence": 3,
+      "scheduled_time": "2026-12-24T08:18:00+11:00",
+      "schedule_relationship": "SKIPPED",
+      "service_status": "skipped"
+    },
+    {
+      "stop_id": "2:11501",
+      "stop_name": "Glen Waverley Station",
+      "stop_sequence": 4,
+      "scheduled_time": "2026-12-24T08:32:00+11:00",
+      "estimated_time": "2026-12-24T08:33:00+11:00",
+      "delay_seconds": 60,
+      "schedule_relationship": "SCHEDULED",
+      "service_status": "+1 min late"
+    }
+  ],
+  "vehicle": {
+    "label": "100M-200M",
+    "latitude": -37.8221,
+    "longitude": 144.9753,
+    "bearing": 90.0,
+    "freshness": {
+      "state": "current",
+      "age_seconds": 5
+    }
+  },
+  "service_date": "20261224",
+  "data_source": "gtfs_static+opendata_realtime",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    },
+    "opendata_realtime": {
+      "state": "current",
+      "age_seconds": 5
+    }
+  },
+  "warnings": []
+}

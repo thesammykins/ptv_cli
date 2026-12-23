@@ -1,0 +1,31 @@
+Flinders Street Station, Melbourne
+Stop ID: 1071   Mode: Train
+Type: Premium Station
+A big one
+
+Amenities
+  Toilet: Yes
+  Taxi rank: No
+  Car parking: 0
+  CCTV: Yes
+
+Accessibility
+  Lighting: Yes
+  Escalator: Yes
+  Hearing loop: No
+  Lift: Yes
+  Stairs: Yes
+  Tactile ground surface indicator: Yes
+  Wheelchair facilities
+    Accessible ramp: No
+    Telephone: Yes
+    Toilet: Yes
+
+Staffing
+  Monday AM: from First Train
+  Monday PM: until Last Train
+
+Routes serving this stop
+ID  NUMBER         NAME                MODE
+2   Belgrave       Belgrave Line       Train
+7   Glen Waverley  Glen Waverley Line  Train

@@ -1,0 +1,31 @@
+{
+  "FareEstimateResultStatus": {
+    "StatusCode": 0,
+    "Message": "success"
+  },
+  "FareEstimateResult": {
+    "ZoneInfo": {
+      "MinZone": 1,
+      "MaxZone": 2,
+      "UniqueZones": [
+        1
+      ]
+    },
+    "PassengerFares": [
+      {
+        "PassengerType": "concession",
+        "Fare2HourPeak": 2.85,
+        "Fare2HourOffPeak": 2.85,
+        "FareDailyPeak": 5.7,
+        "FareDailyOffPeak": 5.7
+      },
+      {
+        "PassengerType": "fullFare",
+        "Fare2HourPeak": 2.85,
+        "Fare2HourOffPeak": 2.85,
+        "FareDailyPeak": 5.7,
+        "FareDailyOffPeak": 5.7
+      }
+    ]
+  }
+}

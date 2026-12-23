@@ -1,0 +1,145 @@
+{
+  "from": {
+    "name": "Glen Waverley Station",
+    "place_id": "1078",
+    "suburb": "Glen Waverley",
+    "lat": -37.8795,
+    "lon": 145.1621
+  },
+  "to": {
+    "name": "Richmond Station",
+    "place_id": "1162",
+    "suburb": "Richmond",
+    "lat": -37.824,
+    "lon": 144.9902
+  },
+  "legs": [
+    {
+      "walk": false,
+      "from": {
+        "index": 18,
+        "id": "2:11501",
+        "gtfs_stop_id": "2:11501",
+        "name": "Glen Waverley Station",
+        "lat": -37.8795,
+        "lon": 145.162,
+        "mode": 2,
+        "gtfs_feed_mode": 2
+      },
+      "to": {
+        "index": 13,
+        "id": "2:11302",
+        "gtfs_stop_id": "2:11302",
+        "name": "Richmond Station",
+        "lat": -37.8241,
+        "lon": 144.9903,
+        "mode": 2,
+        "gtfs_feed_mode": 2
+      },
+      "depart": "2026-12-24T08:10:00+11:00",
+      "arrive": "2026-12-24T08:37:00+11:00",
+      "route_short_name": "Glen Waverley",
+      "route_long_name": "Glen Waverley Line",
+      "mode": 0,
+      "mode_name": "Train",
+      "gtfs_feed_mode": 2,
+      "headsign": "Flinders Street",
+      "trip_id": "2:02-GWY--1-U-0810",
+      "gtfs_trip_id": "2:02-GWY--1-U-0810",
+      "platform": "1",
+      "estimated_depart": "2026-12-24T08:12:00+11:00",
+      "estimated_arrive": "2026-12-24T08:39:00+11:00",
+      "delay_seconds": 120,
+      "disrupted": true,
+      "disruption_ids": [
+        502
+      ],
+      "ptv_disruption_ids": [
+        502
+      ]
+    }
+  ],
+  "depart": "2026-12-24T08:10:00+11:00",
+  "arrive": "2026-12-24T08:37:00+11:00",
+  "transfers": 0,
+  "options": [
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 18,
+            "id": "2:11501",
+            "gtfs_stop_id": "2:11501",
+            "name": "Glen Waverley Station",
+            "lat": -37.8795,
+            "lon": 145.162,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T08:10:00+11:00",
+          "arrive": "2026-12-24T08:37:00+11:00",
+          "route_short_name": "Glen Waverley",
+          "route_long_name": "Glen Waverley Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-GWY--1-U-0810",
+          "gtfs_trip_id": "2:02-GWY--1-U-0810",
+          "platform": "1",
+          "estimated_depart": "2026-12-24T08:12:00+11:00",
+          "estimated_arrive": "2026-12-24T08:39:00+11:00",
+          "delay_seconds": 120,
+          "disrupted": true,
+          "disruption_ids": [
+            502
+          ],
+          "ptv_disruption_ids": [
+            502
+          ]
+        }
+      ],
+      "depart": "2026-12-24T08:10:00+11:00",
+      "arrive": "2026-12-24T08:37:00+11:00",
+      "transfers": 0
+    }
+  ],
+  "disruptions": [
+    {
+      "id": 502,
+      "ptv_disruption_id": 502,
+      "title": "Glen Waverley Line: Late trains",
+      "disruption_status": "Current",
+      "disruption_type": "Minor Delays",
+      "url": "http://ptv.vic.gov.au/live-travel-updates/502",
+      "service_change": true
+    }
+  ],
+  "time_zone": "Australia/Melbourne",
+  "data_source": "gtfs_static+opendata_realtime+ptv_api_v3",
+  "freshness": {
+    "gtfs_static": {
+      "state": "current",
+      "age_hours": 1.0333333333333334,
+      "coverage": {
+        "start": "20260901",
+        "end": "20270430"
+      }
+    },
+    "opendata_realtime": {
+      "state": "current",
+      "age_seconds": 5
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "route": {
+    "route_type": 0,
+    "route_id": 7,
+    "ptv_route_id": 7,
+    "route_name": "Glen Waverley",
+    "route_number": "",
+    "route_gtfs_id": "2-GWY"
+  },
+  "directions": [
+    {
+      "direction_id": 1,
+      "ptv_direction_id": 1,
+      "direction_name": "City",
+      "route_direction_description": "Trains run to City.",
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_type": 0
+    },
+    {
+      "direction_id": 6,
+      "ptv_direction_id": 6,
+      "direction_name": "Glen Waverley",
+      "route_direction_description": "Trains run to Glen Waverley.",
+      "route_id": 7,
+      "ptv_route_id": 7,
+      "route_type": 0
+    }
+  ],
+  "stops": {
+    "1": [
+      {
+        "stop_id": 1078,
+        "ptv_stop_id": 1078,
+        "stop_name": "Glen Waverley Station",
+        "stop_suburb": "Glen Waverley",
+        "route_type": 0,
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162064,
+        "stop_sequence": 1
+      },
+      {
+        "stop_id": 1071,
+        "ptv_stop_id": 1071,
+        "stop_name": "Flinders Street Station",
+        "stop_suburb": "Glen Waverley",
+        "route_type": 0,
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162064,
+        "stop_sequence": 2
+      }
+    ],
+    "6": [
+      {
+        "stop_id": 1078,
+        "ptv_stop_id": 1078,
+        "stop_name": "Glen Waverley Station",
+        "stop_suburb": "Glen Waverley",
+        "route_type": 0,
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162064,
+        "stop_sequence": 1
+      },
+      {
+        "stop_id": 1071,
+        "ptv_stop_id": 1071,
+        "stop_name": "Flinders Street Station",
+        "stop_suburb": "Glen Waverley",
+        "route_type": 0,
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162064,
+        "stop_sequence": 2
+      }
+    ]
+  },
+  "disruptions": [
+    {
+      "disruption_id": 502,
+      "ptv_disruption_id": 502,
+      "title": "Glen Waverley Line: Late trains",
+      "url": "http://ptv.vic.gov.au/live-travel-updates/502",
+      "description": "Glen Waverley Line: Late trains. More soon.",
+      "disruption_status": "Current",
+      "disruption_type": "Minor Delays",
+      "published_on": "2026-12-24T06:02:00+11:00",
+      "last_updated": "2026-12-24T06:03:40+11:00",
+      "from_date": "2026-12-24T07:02:00+11:00",
+      "to_date": "2026-12-25T08:02:00+11:00",
+      "routes": [
+        {
+          "route_type": 0,
+          "route_id": 7,
+          "ptv_route_id": 7,
+          "route_name": "Glen Waverley",
+          "route_number": ""
+        }
+      ],
+      "stops": []
+    }
+  ],
+  "time_zone": "Australia/Melbourne"
+}

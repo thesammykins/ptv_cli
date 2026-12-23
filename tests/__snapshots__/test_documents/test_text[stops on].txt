@@ -1,0 +1,5 @@
+Stops on North Richmond - Balaclava (Tram)
+ID      STOP                       SUBURB
+3:2315  Church St/Victoria St #21  Abbotsford
+3:2321  Bridge Rd/Church St #15    Richmond
+3:2325  Swan St/Church St #72      Cremorne

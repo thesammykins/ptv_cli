@@ -1,0 +1,181 @@
+"""Fetching the timetable, knowing how old it is, and refusing a broken one."""
+
+import os
+import random
+import time
+
+import pytest
+
+import world
+
+
+def asked(ptv, method):
+    return sum(m == method and path == "/gtfs.zip" for m, path, _ in ptv.site.asked)
+
+
+def test_update(bare):
+    page = bare("gtfs", "update", "--json").json
+    assert page["counts"] == {"feeds": 4, "stops": 33, "routes": 11, "services": 4, "trips": page["trips"], "stop_times": page["stop_times"], "transfers": page["counts"]["transfers"], "pathways": 3,
+                              "connections": page["stop_times"] - page["trips"], "trip_links": 19}
+    # Worked out from `world.LINES` rather than from ptv.
+    assert page["trips"] == sum(len(list(line.trips())) for line in world.LINES)
+    assert page["stop_times"] == sum(len(list(line.trips())) * len(line.calls) for line in world.LINES)
+    assert page["coverage"] == {"start": "20260901", "end": "20270430"} and page["provenance"]["actual_bytes"] == len(bare.site.feed)
+    assert not (bare.data / "gtfs.zip").exists() and not (bare.data / "gtfs.zip.part").exists()
+    bare("gtfs", "update", "--keep-zip")
+    assert (bare.data / "gtfs.zip").read_bytes() == bare.site.feed
+
+
+def damage(table, change):
+    def edit(mode, files):
+        if mode == world.METRO:
+            before, files[table] = files[table], change(files[table])
+            assert files[table] != before
+
+    return world.timetable(edit)
+
+
+@pytest.mark.parametrize("feed, why", [
+    (lambda: b"", "gtfs.zip"),
+    (lambda: b"<html>maintenance</html>", "gtfs.zip"),
+    (lambda: world.timetable()[:-4000], "gtfs.zip"),
+    (lambda: damage("stops.txt", lambda t: t.replace("-37.824\"", "north\"")), "2/stops.txt line 6"),
+    (lambda: damage("stops.txt", lambda t: t.replace('"11213"', '"11212"')), "2/stops.txt line 4"),
+    (lambda: damage("stop_times.txt", lambda t: t.replace("08:05:00", "8h05")), "2/stop_times.txt line"),
+    (lambda: damage("stop_times.txt", lambda t: t.replace('"11301"', '"99999"')), "2/stop_times.txt line"),
+    (lambda: damage("trips.txt", lambda t: t.replace("vic-02-BEG", "vic-02-XYZ")), "2/trips.txt line"),
+    (lambda: damage("calendar.txt", lambda t: t.replace("20270430", "20271330")), "2/calendar.txt line 2"),
+    (lambda: damage("calendar.txt", lambda t: t.replace("20270430", "21270430")), "calendar.txt"),
+    (lambda: damage("routes.txt", lambda t: t.replace("route_id", "line_id")), "2/routes.txt"),
+    (lambda: damage("trips.txt", lambda t: ""), "2/trips.txt"),
+    (lambda: damage("stops.txt", lambda t: t + '"never closed'), "2/stops.txt"),
+])
+def test_a_broken_feed_leaves_the_old_timetable(ptv, feed, why):
+    before = (ptv.data / "victoria.pack").read_bytes()
+    ptv.site.feed = feed()
+    r = ptv("gtfs", "update", code=1)
+    assert why in r.err and "old timetable stays" in r.err, r.err
+    assert (ptv.data / "victoria.pack").read_bytes() == before and not (ptv.data / "gtfs.zip.part").exists()
+
+
+def test_the_server_fails(ptv):
+    before = (ptv.data / "victoria.pack").read_bytes()
+    for status in (404, 500, 503):
+        ptv.site.answer = lambda path: (status, {}, b"no")
+        assert str(status) in ptv("gtfs", "update", code=1).err
+    # It says how long the file is, and stops early.
+    ptv.site.answer = lambda path: (200, {"Content-Length": str(len(ptv.site.feed)), "Connection": "close"}, ptv.site.feed[:5000])
+    ptv.site.server.protocol_version = "HTTP/1.0"
+    assert "broke" in (r := ptv("gtfs", "update", code=1)).err or "stopped early" in r.err
+    ptv.env["PTV_GTFS_URL"] = "http://127.0.0.1:9/gtfs.zip"
+    assert "couldn't connect" in ptv("gtfs", "update", code=1).err
+    assert (ptv.data / "victoria.pack").read_bytes() == before
+
+
+def test_a_damaged_timetable_is_never_used(ptv):
+    """Every kind of damage is caught, so an answer never comes from one."""
+    pack, good, r = ptv.data / "victoria.pack", (ptv.data / "victoria.pack").read_bytes(), random.Random(5)
+    for n in range(40):
+        bad = bytearray(good)
+        if n % 4 == 0:
+            bad = bad[: r.randrange(len(bad))]
+        elif n % 4 == 1:
+            bad += b"x"
+        else:
+            bad[r.randrange(9, len(bad))] ^= 1 << r.randrange(8)
+        pack.write_bytes(bad)
+        assert "run 'ptv gtfs update'" in ptv("lines", code=1).err
+    pack.write_bytes(good[:8] + bytes([good[8] - 1]) + good[9:])
+    assert "another version of ptv" in ptv("lines", code=1).err
+    assert ptv("gtfs", "update") and ptv("lines")
+
+
+def test_status_without_a_timetable(bare):
+    assert "not ingested" in bare("gtfs", "status").out
+    page = bare("gtfs", "status", "--json").json
+    assert page["ingested"] is False and "gtfs update" in page["action"]
+
+
+def test_how_fresh_it_is(ptv):
+    state = lambda *a: (r := ptv("gtfs", "check", "--json", *a).json, (r["state"], r["check_performed"], r.get("check_skipped")))[1]
+    assert state() == ("current", True, None)
+    # Once a day is enough.
+    assert state() == ("current", False, "success_throttle") and asked(ptv, "HEAD") == 1
+    assert state("--force") == ("current", True, None) and asked(ptv, "HEAD") == 2
+    ptv.at(8, 3, world.dt.date(2026, 12, 25))
+    ptv.site.published = {"ETag": '"feed-2"', "Last-Modified": "Fri, 25 Dec 2026 04:00:00 GMT"}
+    assert state() == ("changed", True, None)
+    assert "newer PTV GTFS feed is available" in ptv("gtfs", "check").out
+    ptv("gtfs", "update")
+    assert state() [0] == "current"
+
+
+@pytest.mark.parametrize("tag, date, state", [
+    ('"feed-1"', "Fri, 18 Dec 2026 04:00:00 GMT", "current"),
+    ('"feed-2"', "Thu, 17 Dec 2026 04:22:45 GMT", "changed"),
+    (None, "Fri, 18 Dec 2026 04:00:00 GMT", "changed"),
+    (None, "Thu, 17 Dec 2026 04:22:45 GMT", "current"),
+    (None, None, "unknown"),
+])
+def test_what_shows_a_newer_feed(ptv, tag, date, state):
+    """The tag names the file exactly, so its date only counts when the server gives no tag."""
+    ptv.site.published = {k: v for k, v in (("ETag", tag), ("Last-Modified", date)) if v}
+    assert ptv("gtfs", "check", "--json").json["state"] == state
+
+
+@pytest.mark.parametrize("day, state", [((2026, 12, 24), "current"), ((2026, 12, 25), "stale"), ((2027, 5, 1), "stale")])
+def test_an_old_timetable_is_stale(ptv, day, state):
+    # It was published on 17 December at 15:22, and a week is the most.
+    ptv.at(8, 2, world.dt.date(*day))
+    assert ptv("gtfs", "check", "--json").json["state"] == state
+
+
+def test_failed_checks_back_off(ptv):
+    ptv.site.answer = lambda path: (503, {}, b"")
+    r = ptv("gtfs", "check", "--json", code=1)
+    assert (r.json["state"], r.json["failure_count"]) == ("unknown", 1) and "503" in r.err
+    ptv("lines")
+    assert asked(ptv, "HEAD") == 1
+    ptv.at(8, 8)("lines")
+    assert asked(ptv, "HEAD") == 2
+
+
+def test_a_newer_timetable_arrives_in_the_background(ptv):
+    ptv.site.published = {"ETag": '"feed-2"', "Last-Modified": "Wed, 23 Dec 2026 04:00:00 GMT"}
+    ptv.site.feed = world.timetable(lambda mode, files: files.update({k: v.replace("Bayswater Station", "Boronia Station") for k, v in files.items()}))
+    pack = ptv.data / "victoria.pack"
+    before = pack.stat().st_ino
+    r = ptv("timetable", BUS_STOP, "--route", "753", "--limit", "1", "--json")
+    assert "fetching it in the background" in r.err and r.json["departures"][0]["headsign"] == "Bayswater Station"
+    end = time.monotonic() + 20
+    while pack.stat().st_ino == before and time.monotonic() < end:
+        time.sleep(.05)
+    assert ptv("timetable", BUS_STOP, "--route", "753", "--limit", "1", "--json").json["departures"][0]["headsign"] == "Boronia Station"
+
+
+BUS_STOP = "Glen Waverley Station/Railway Pde"
+
+
+def test_no_update_check_stays_home(ptv):
+    ptv("lines", "--no-update-check")
+    ptv("gtfs", "status", "--no-update-check")
+    assert ptv.site.asked == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_a_folder_that_cannot_be_written(ptv):
+    ptv.data.chmod(0o500)
+    try:
+        assert "couldn't write" in ptv("gtfs", "update", code=1).err
+        assert ptv("lines", "--no-update-check").out
+    finally:
+        ptv.data.chmod(0o700)
+
+
+def test_two_updates_at_once(ptv):
+    import fcntl
+
+    with open(ptv.data / ".update.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "already running" in ptv("gtfs", "update", code=1).err
+    ptv("gtfs", "update")

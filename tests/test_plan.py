@@ -1,0 +1,233 @@
+"""Trips from one place to another. Expected times are worked out from `world.LINES`."""
+
+import datetime as dt
+
+import pytest
+
+from conftest import TODAY
+
+GWY, FSS, RMD, BEG = "Glen Waverley Station", "Flinders Street Station", "Richmond Station", "Belgrave Station"
+BUSES = ("Glen Waverley Station/Railway Pde", "Belgrave Station/Belgrave-Gembrook Rd")
+
+
+def told(option):
+    """A trip as its rides, such as `08:10 Glen Waverley 08:37`."""
+    return [f"{leg['depart'][11:16]} {leg['route_short_name']} {leg['arrive'][11:16]}" for leg in option["legs"] if not leg["walk"]]
+
+
+def trips(r):
+    return [told(o) for o in r.json["options"]]
+
+
+@pytest.fixture
+def plan(ptv):
+    return lambda *a, **k: ptv("plan", "--no-disruptions", "--json", *a, **k)
+
+
+@pytest.fixture
+def news(live):
+    return lambda *a, **k: live("plan", "--json", *a, **k)
+
+
+def test_leaving_now(plan):
+    page = plan(GWY, RMD).json
+    assert told(page) == ["08:10 Glen Waverley 08:37"]
+    assert (page["depart"], page["arrive"], page["transfers"]) == ("2026-12-24T08:10:00+11:00", "2026-12-24T08:37:00+11:00", 0)
+    assert (page["from"]["name"], page["from"]["place_id"], page["to"]["suburb"]) == (GWY, "1078", "Richmond")
+    assert page["legs"][-1]["platform"] == "1" and page["legs"] == page["options"][0]["legs"]
+
+
+@pytest.mark.parametrize("args, ride", [
+    (["--depart", "08:10"], "08:10 Glen Waverley 08:37"),
+    (["--depart", "08:11"], "08:30 Glen Waverley 08:57"),
+    (["--depart", "8:11pm"], "20:30 Glen Waverley 20:57"),
+    (["--depart", "2026-12-25 23:55"], "00:10 Glen Waverley 00:37"),
+    (["--depart", "2026-12-24T08:11:00+11:00"], "08:30 Glen Waverley 08:57"),
+    (["--arrive-by", "08:57"], "08:30 Glen Waverley 08:57"),
+    (["--arrive-by", "08:56"], "08:10 Glen Waverley 08:37"),
+    (["--arrive-by", "09:00", "--date", "2026-12-26"], "08:30 Glen Waverley 08:57"),
+])
+def test_when(plan, args, ride):
+    assert told(plan(GWY, RMD, *args).json) == [ride]
+
+
+@pytest.mark.parametrize("args, why", [
+    (["--depart", "08:00", "--arrive-by", "09:00"], "only one of"), (["--date", "2026-12-25"], "needs a time"), (["--depart", "25:00"], "25:00"), (["--depart", "2026-12-24 8.30"], "8.30"),
+    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "one trip"), (["--choice", "0"], "one trip"),
+])
+def test_bad_times(plan, args, why):
+    r = plan(GWY, RMD, *args, code=1)
+    assert why in r.err and r.out == ""
+
+
+def test_changing(plan):
+    # The bus reaches the corner at 08:43 and the next leaves it at 08:44. By train it is 09:42.
+    page = plan(BUSES[0], BUSES[1]).json
+    assert told(page) == ["08:19 753 08:43", "08:44 693 09:13"] and page["transfers"] == 1
+
+
+def test_walking_between_rides(plan):
+    page = plan("Scoresby Rd/Ferntree Gully Rd", RMD).json
+    # The bus gets in at 08:43, 65 metres from the station.
+    assert told(page) == ["08:14 693 08:43", "09:05 Belgrave 09:55"] and [leg["walk"] for leg in page["legs"]] == [False, True, False]
+
+
+def test_staying_on_board(plan):
+    # The 08:05 from Belgrave turns into the 09:00 to Glen Waverley.
+    page = plan(BEG, GWY).json
+    assert told(page) == ["08:05 Belgrave 09:00", "09:00 Glen Waverley 09:32"]
+    assert page["transfers"] == 0 and [leg.get("stay_onboard") for leg in page["legs"] if not leg["walk"]] == [None, True]
+
+
+@pytest.mark.parametrize("asked, depart, arrive", [
+    ("2027-04-03 23:55", "2027-04-04T00:10:00+11:00", "2027-04-04T00:37:00+11:00"),
+    ("2027-04-04 02:30", "2027-04-04T05:10:00+10:00", "2027-04-04T05:37:00+10:00"),
+    ("2026-10-04 02:30", "2026-10-04T05:10:00+11:00", "2026-10-04T05:37:00+11:00"),
+    ("2027-01-31 23:55", "2027-02-01T00:10:00+11:00", "2027-02-01T00:37:00+11:00"),
+    ("2027-02-01 09:00", "2027-02-02T05:10:00+11:00", "2027-02-02T05:37:00+11:00"),
+])
+def test_odd_nights(plan, asked, depart, arrive):
+    page = plan(GWY, RMD, "--depart", asked).json
+    assert (page["depart"], page["arrive"]) == (depart, arrive)
+
+
+def test_stops_where_you_phone_ahead(plan):
+    ends = (BUSES[0], "Jells Rd/Wellington Rd")
+    assert "no trip" in plan(*ends, code=1).err
+    r = plan(*ends, "--allow-conditional")
+    assert told(r.json) == ["08:30 Telebus 1 08:42"] and "phone ahead" in r.err
+    [ride] = [leg for leg in r.json["legs"] if not leg["walk"]]
+    assert (ride["conditional"], ride["pickup_policy"]) == (True, 2)
+
+
+def test_nowhere_to_go(ptv):
+    assert "already at" in ptv("plan", GWY, GWY).out
+    assert ptv("plan", GWY, GWY, "--json").json["options"] == []
+    assert "say where" in ptv("plan", "", GWY, code=1).err
+
+
+def test_an_ambiguous_name_is_a_question_and_not_a_guess(plan):
+    r = plan("Church St", FSS, code=1)
+    assert "could be 5 places" in r.err and "Add the suburb" in r.err
+    assert plan("Church St Abbotsford", "Church St Cremorne").json["from"]["place_id"] == "2315"
+
+
+def test_an_address(ptv):
+    site = ptv.site
+    site.addresses["1 swanston street"] = {"display_name": "1, Swanston Street, Melbourne, City of Melbourne, Victoria, 3000, Australia", "lat": "-37.8176", "lon": "144.9675"}
+    asked = lambda: [q["q"] for _, path, q in site.asked if path == "/search"]
+    r = ptv("plan", "1 Swanston  Street", GWY, "--json")
+    assert r.json["from"] == {"name": "1 Swanston Street, Melbourne", "lat": -37.8176, "lon": 144.9675} and r.json["legs"][0]["walk"]
+    assert "asking" in r.err and asked() == [["1 Swanston Street"]]
+    # The second time it's already known.
+    assert ptv("plan", "1 swanston street", GWY, "--json").json["legs"] == r.json["legs"] and len(asked()) == 1
+    assert "no stop or address" in ptv("plan", "1 Nowhere Rd", GWY, code=1).err
+    assert "no stop called" in ptv("plan", "2 Nowhere Rd", GWY, "--no-geocode", code=1).err and len(asked()) == 2
+
+
+def test_a_stop_name_never_leaves_the_computer(ptv):
+    ptv("plan", RMD, "Nowhere at all", code=1)
+    ptv("plan", RMD, GWY)
+    assert [q["q"] for _, path, q in ptv.site.asked if path == "/search"] == [["Nowhere at all"]]
+
+
+def test_coordinates(plan):
+    page = plan("--", "-37.8795,145.1621", "-37.8240,144.9902").json
+    assert told(page) == ["08:10 Glen Waverley 08:37"] and "place_id" not in page["from"]
+    assert "no stop within 1000 metres" in plan("--", "-36.0,146.0", RMD, code=1).err
+
+
+def test_live_delays(live, news):
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, 180), (3, "11302", 240, 240)])
+    r = news(GWY, RMD)
+    [ride] = [leg for leg in r.json["legs"] if not leg["walk"]]
+    assert (ride["delay_seconds"], ride["estimated_depart"][11:16], ride["estimated_arrive"][11:16], ride["depart"][11:16]) == (180, "08:13", "08:41", "08:10")
+    assert "3 min late" in live("plan", GWY, RMD).out
+
+
+def test_a_cancelled_train(live, news):
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, state=3)
+    r = news(GWY, RMD)
+    assert told(r.json) == ["08:30 Glen Waverley 08:57"] and "The 08:10 trip won't make it. Its 08:10 train is cancelled." in r.err
+    # Leaving a few hours later, the live feed has nothing to say.
+    assert told(news(GWY, RMD, "--depart", "18:02").json) == ["18:10 Glen Waverley 18:37"]
+
+
+def test_a_train_that_skips_the_stop(live, news):
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, 0), (3, "11302", "skip", "skip")])
+    r = news(GWY, RMD)
+    assert told(r.json) == ["08:30 Glen Waverley 08:57"] and "won't stop where you need it" in r.err
+
+
+def test_a_missed_connection(live, news):
+    late = [(1, "5001", None, 240), (2, "5002", 240, None)]
+    live.site.live.trip("bus", "21-753--1-E-0819", TODAY, late)
+    r = news(*BUSES)
+    assert "The 08:19 trip won't make it. Its bus is 4 min late, so you'd miss the 08:44 bus." in r.err
+    assert told(r.json)[-1] != "08:44 693 09:13" and r.json["arrive"] > "2026-12-24T09:13"
+    # The next bus is late too, so the rider catches it after all.
+    live.site.live.trip("bus", "21-693--1-E-0844", TODAY, [(1, "5002", None, 240)])
+    assert told(news(*BUSES).json) == ["08:19 753 08:43", "08:44 693 09:13"]
+
+
+def test_too_late_for_the_deadline(live, news):
+    live.site.live.trip("metro", "02-GWY--1-U-0830", TODAY, [(1, "11501", None, 300)])
+    r = news(GWY, RMD, "--arrive-by", "09:00")
+    assert told(r.json) == ["08:10 Glen Waverley 08:37"] and "you'd arrive at 09:02" in r.err
+
+
+def test_buses_replacing_trains(live, news):
+    api = live.site.api
+    api.notice(601, "metro_train", "Glen Waverley Line: Buses replace trains", "Planned Works", [7])
+    api.notice(602, "metro_train", "Belgrave Line: Buses replace trains", "Planned Works", [2])
+    api.notice(603, "metro_train", "Glen Waverley Line: Works", "Planned Works", [7], start=7200)
+    r = news(GWY, RMD)
+    [ride] = [leg for leg in r.json["legs"] if not leg["walk"]]
+    assert (ride["replaced"], ride["disruption_ids"]) == (True, [601])
+    assert [d["id"] for d in r.json["disruptions"]] == [601]
+    out = live("plan", GWY, RMD).out
+    assert out.index("Buses replace trains on the Glen Waverley line") < out.index("08:10")
+
+
+def test_station_notices_are_counted_unless_asked_for(live):
+    live.site.api.notice(604, "metro_train", "Richmond Station: Car park closure", "Station Works", [7])
+    assert "1 other notice" in (out := live("plan", GWY, RMD).out) and "Car park" not in out
+    assert "Car park" in live("plan", GWY, RMD, "--notices").out
+    # Without a lift some riders can't make the trip.
+    live.site.api.notice(605, "metro_train", "Richmond Station: Lift outage", "Station Works", [7])
+    assert "Lift outage" in (out := live("plan", GWY, RMD).out) and "1 other notice" in out
+
+
+@pytest.mark.parametrize("broken", ["feeds", "api", "both"])
+def test_without_the_live_services_there_is_still_a_trip(live, news, broken):
+    if broken != "api":
+        live.site.live.down = {"metro", "bus"}
+    if broken != "feeds":
+        live.site.api.fail = 500
+    r = news(GWY, RMD)
+    assert told(r.json) == ["08:10 Glen Waverley 08:37"] and r.json["warnings"]
+
+
+def test_no_notice_is_no_news(ptv, plan):
+    r = ptv("plan", GWY, RMD, "--json")
+    assert "live times need an Open Data key" in r.err and "disruptions weren't checked" in r.err
+    assert plan(GWY, RMD).err == "" and "warnings" not in plan(GWY, RMD).json
+
+
+def test_choices(plan, ptv):
+    quick, direct = ["08:19 753 08:43", "08:44 693 09:13"], ["08:15 688 09:25"]
+    assert trips(plan(*BUSES)) == [quick, direct]
+    assert trips(plan(*BUSES, "--limit", "1")) == [quick]
+    # Setting out as late as possible, the direct bus loses: it leaves at 08:15 and not 08:19.
+    assert trips(plan(*BUSES, "--arrive-by", "09:30"))[0] == quick
+    r = plan(*BUSES, "--choice", "2")
+    assert told(r.json) == direct and trips(r) == [quick, direct] and r.json["transfers"] == 0
+    # In the afternoon the direct bus takes 52 minutes longer, which one easy change isn't worth.
+    assert trips(plan(*BUSES, "--depart", "14:02")) == [["14:19 753 14:43", "14:44 693 15:13"]]
+    out = ptv("plan", *BUSES, "--no-disruptions").out
+    assert out.index("1 change") < out.index("no changes") and "1 min to spare" in out
+
+
+def test_the_stops_on_the_way(ptv):
+    assert "08:24  East Malvern Station" in ptv("plan", GWY, RMD, "--stops", "--no-disruptions").out
+    assert "East Malvern" not in ptv("plan", GWY, RMD, "--no-disruptions").out

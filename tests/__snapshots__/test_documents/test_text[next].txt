@@ -1,0 +1,13 @@
+Next departures — Flinders Street Station, Melbourne (Train)
+
+IN      SCHEDULED   EST         PLAT  ROUTE          TOWARDS        STATUS
+1 min   08:00 AEDT  08:03 AEDT  1     Glen Waverley  Glen Waverley  +3 min late
+13 min  08:15 AEDT  -           9     Belgrave       Belgrave       scheduled
+38 min  08:40 AEDT  -           1     Glen Waverley  Glen Waverley  scheduled
+43 min  08:45 AEDT  -           2     Belgrave       Belgrave       scheduled
+58 min  09:00 AEDT  -           1     Glen Waverley  Glen Waverley  scheduled
+1h 13m  09:15 AEDT  -           2     Belgrave       Belgrave       scheduled
+1h 18m  09:20 AEDT  -           1     Glen Waverley  Glen Waverley  scheduled
+1h 38m  09:40 AEDT  -           1     Glen Waverley  Glen Waverley  scheduled
+1h 43m  09:45 AEDT  -           2     Belgrave       Belgrave       scheduled
+1h 58m  10:00 AEDT  -           1     Glen Waverley  Glen Waverley  scheduled

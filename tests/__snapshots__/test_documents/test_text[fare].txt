@@ -1,0 +1,5 @@
+Fare estimate, zones 1–2
+
+PASSENGER   2HR PEAK  2HR OFF-PEAK  DAILY PEAK  DAILY OFF-PEAK
+concession  $2.85     $2.85         $5.70       $5.70
+fullFare    $2.85     $2.85         $5.70       $5.70

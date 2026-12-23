@@ -1,0 +1,11 @@
+Ballarat-Wendouree - Melbourne via Melton (V/Line)
+Route ID: 1728
+
+Directions
+ID  NAME
+30  Melbourne
+
+Stops (towards Melbourne)
+SEQ  ID    STOP                     SUBURB
+1    1078  Glen Waverley Station    Glen Waverley
+2    1071  Flinders Street Station  Glen Waverley

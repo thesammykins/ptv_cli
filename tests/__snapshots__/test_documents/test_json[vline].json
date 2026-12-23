@@ -1,0 +1,47 @@
+{
+  "route": {
+    "route_type": 3,
+    "route_id": 1728,
+    "ptv_route_id": 1728,
+    "route_name": "Ballarat-Wendouree - Melbourne via Melton",
+    "route_number": "",
+    "route_gtfs_id": "1-BAT"
+  },
+  "directions": [
+    {
+      "direction_id": 30,
+      "ptv_direction_id": 30,
+      "direction_name": "Melbourne",
+      "route_direction_description": "Trains run to Melbourne.",
+      "route_id": 1728,
+      "ptv_route_id": 1728,
+      "route_type": 3
+    }
+  ],
+  "stops": {
+    "30": [
+      {
+        "stop_id": 1078,
+        "ptv_stop_id": 1078,
+        "stop_name": "Glen Waverley Station",
+        "stop_suburb": "Glen Waverley",
+        "route_type": 3,
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162064,
+        "stop_sequence": 1
+      },
+      {
+        "stop_id": 1071,
+        "ptv_stop_id": 1071,
+        "stop_name": "Flinders Street Station",
+        "stop_suburb": "Glen Waverley",
+        "route_type": 3,
+        "stop_latitude": -37.8795,
+        "stop_longitude": 145.162064,
+        "stop_sequence": 2
+      }
+    ]
+  },
+  "disruptions": [],
+  "time_zone": "Australia/Melbourne"
+}

@@ -1,0 +1,70 @@
+{
+  "disruptions": {
+    "ferry": [],
+    "general": [],
+    "interstate_train": [],
+    "metro_bus": [],
+    "metro_train": [
+      {
+        "disruption_id": 501,
+        "ptv_disruption_id": 501,
+        "title": "Belgrave Line: Buses replace trains",
+        "url": "http://ptv.vic.gov.au/live-travel-updates/501",
+        "description": "Belgrave Line: Buses replace trains. More soon.",
+        "disruption_status": "Current",
+        "disruption_type": "Planned Works",
+        "published_on": "2026-12-24T06:02:00+11:00",
+        "last_updated": "2026-12-24T06:03:40+11:00",
+        "from_date": "2026-12-24T07:02:00+11:00",
+        "to_date": "2026-12-25T08:02:00+11:00",
+        "routes": [
+          {
+            "route_type": 0,
+            "route_id": 2,
+            "ptv_route_id": 2,
+            "route_name": "Belgrave",
+            "route_number": ""
+          }
+        ],
+        "stops": []
+      },
+      {
+        "disruption_id": 502,
+        "ptv_disruption_id": 502,
+        "title": "Glen Waverley Line: Late trains",
+        "url": "http://ptv.vic.gov.au/live-travel-updates/502",
+        "description": "Glen Waverley Line: Late trains. More soon.",
+        "disruption_status": "Current",
+        "disruption_type": "Minor Delays",
+        "published_on": "2026-12-24T06:02:00+11:00",
+        "last_updated": "2026-12-24T06:03:40+11:00",
+        "from_date": "2026-12-24T07:02:00+11:00",
+        "to_date": "2026-12-25T08:02:00+11:00",
+        "routes": [
+          {
+            "route_type": 0,
+            "route_id": 7,
+            "ptv_route_id": 7,
+            "route_name": "Glen Waverley",
+            "route_number": ""
+          }
+        ],
+        "stops": []
+      }
+    ],
+    "metro_tram": [],
+    "night_bus": [],
+    "regional_bus": [],
+    "regional_coach": [],
+    "regional_train": [],
+    "school_bus": [],
+    "skybus": [],
+    "taxi": [],
+    "telebus": []
+  },
+  "status": {
+    "version": "3.0",
+    "health": 1
+  },
+  "time_zone": "Australia/Melbourne"
+}

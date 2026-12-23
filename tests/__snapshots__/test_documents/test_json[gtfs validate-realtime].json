@@ -1,0 +1,16 @@
+{
+  "feed": "metro-trip-updates",
+  "strategy": "feed-local trip_id + start_date -> validated namespaced static trip_id",
+  "total_updates": 3,
+  "joinable_updates": 3,
+  "matched_updates": 3,
+  "match_rate": 1.0,
+  "namespace_format": "{feedMode}:{source_trip_id}",
+  "matched_trip_ids": [
+    "2:02-GWY--1-D-0800",
+    "2:02-GWY--1-D-0820",
+    "2:02-GWY--1-U-0810"
+  ],
+  "unmatched_trip_ids": [],
+  "warnings": []
+}

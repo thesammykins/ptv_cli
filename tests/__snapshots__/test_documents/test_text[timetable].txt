@@ -1,0 +1,33 @@
+Scheduled departures — Flinders Street Station, Melbourne (2026-12-24)
+
+TIME        ROUTE          TOWARDS        TRIP_ID
+05:00 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0500
+05:15 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0515
+05:20 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0520
+05:40 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0540
+05:45 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0545
+06:00 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0600
+06:15 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0615
+06:20 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0620
+06:40 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0640
+06:45 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0645
+07:00 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0700
+07:15 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0715
+07:20 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0720
+07:40 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0740
+07:45 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0745
+08:00 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0800
+08:15 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0815
+08:20 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0820
+08:40 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0840
+08:45 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0845
+09:00 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0900
+09:15 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0915
+09:20 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0920
+09:40 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-0940
+09:45 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-0945
+10:00 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-1000
+10:15 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-1015
+10:20 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-1020
+10:40 AEDT  Glen Waverley  Glen Waverley  2:02-GWY--1-D-1040
+10:45 AEDT  Belgrave       Belgrave       2:02-BEG--1-D-1045

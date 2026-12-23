@@ -1,0 +1,14 @@
+ID              NUMBER           NAME                                 MODE
+1:vic-01-BAT    Ballarat         Ballarat - Melbourne                 V/Line Train
+2:vic-02-BEG    Belgrave         Belgrave Line                        Train
+2:vic-02-GWY    Glen Waverley    Glen Waverley Line                   Train
+2:vic-02-GWY-R  Replacement Bus  Glen Waverley Line                   Train
+3:vic-03-1      1                East Coburg - South Melbourne Beach  Tram
+3:vic-03-78     78               North Richmond - Balaclava           Tram
+4:vic-04-600    600              Southland - St Kilda                 Bus
+4:vic-04-688    688              Glen Waverley - Belgrave direct      Bus
+4:vic-04-693    693              Belgrave - Oakleigh                  Bus
+4:vic-04-753    753              Glen Waverley - Bayswater            Bus
+4:vic-04-tb     Telebus 1        Wheelers Hill on request             Bus
+
+11 routes

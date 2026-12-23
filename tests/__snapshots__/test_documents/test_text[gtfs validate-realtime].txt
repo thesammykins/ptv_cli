@@ -1,0 +1,2 @@
+metro-trip-updates: 3/3 matched (100.0%)
+Strategy: feed-local trip_id + start_date -> validated namespaced static trip_id
