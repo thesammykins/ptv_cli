@@ -71,15 +71,11 @@ pub enum Command {
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let a: Args = try { cli.parse_versioned<Args>("ptv", "ptv $VERSION", std.os.args())? } catch {
-            u => return match u.kind {
-                .Version | .Help { .. } | .Completion { .. } => {
-                    print("${u.message.trim_end()}\n") catch { Failed { .. } => return 1 }
-                    0
-                }
-                .Error { .. } => { std.sys.Stdio.eprintln(cli.show(move u)); 1 }
-            }
-        }
+        // `ptv -v` and `ptv help plan` have always worked, and the parser knows neither.
+        let given = std.os.args()
+        if given.len() == 1 && given[0] == "-v" { given = ["-V"] }
+        if !given.is_empty() && given[0] == "help" { given = given[1..].to_vec(); given.push("--help") }
+        let a: Args = try { cli.parse_versioned<Args>("ptv", "ptv $VERSION", given.clone())? } catch { u => return no_command(given, u) }
         try {
             match a.command {
                 .Lines { what } => lines(a.options, what)?
@@ -107,6 +103,22 @@ pub fn main() -> u8 {
             0
         } catch { Failed { why } => { note("error: $why"); 1 } }
     }
+}
+
+/// Answers `--help`, `--version` and command lines that name no command.
+fn no_command(given: [str], move u: cli.Usage) -> u8 needs { std.sys.Stdio } {
+    if u.kind is .Error { err } {
+        // `ptv gtfs` on its own asks what it can do.
+        if err is .MissingSubcommand { .. } {
+            let help = given.to_vec()
+            help.push("--help")
+            let _: Args = cli.parse_versioned<Args>("ptv", "ptv $VERSION", help) catch { page => return no_command([], page) }
+        }
+        note(cli.show(move u))
+        return 1
+    }
+    print("${u.message.trim_end()}\n") catch { Failed { .. } => return 1 }
+    0
 }
 
 /// The parser writes these scripts itself, for a hidden `--completions` option.

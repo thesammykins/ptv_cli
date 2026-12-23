@@ -178,12 +178,14 @@ fn vehicle(o: Options, a: VehicleArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
     let line: Option<ptv.api.Route> = if a.route is .Some(name) { .Some(one_api_line(api.ask<ptv.api.Routes>("/v3/routes", [])?.routes, "", name)?) } else { .None }
     let found: Option<VehiclePage> = .None
     if a.stop is .Some(stop) { found = at_stop(o, api, query, stop.trim(), line)? }
-    if found is .None && a.stop is .None && line is .Some(r) { found = on_routes(api, query, [r])? }
+    if found is .None && a.stop is .None && line is .Some(r) { found = on_routes(api, query, [r.clone()])? }
     if found is .None && a.scan_routes > 0 { found = on_routes(api, query, limited(api.ask<ptv.api.Routes>("/v3/routes", mode_query(API_MODES))?.routes, a.scan_routes))? }
     // A run at the stop would have matched already, and one anywhere else isn't what was seen.
-    if found is .None && (a.stop is .None || a.scan_routes > 0) { found = on_run(api, query)? }
+    if found is .None && (a.stop is .None || a.scan_routes > 0) { found = on_run(api, query, line)? }
     let page = found ?? VehiclePage { query: query.clone(), warnings: if a.stop is .Some(_) && a.scan_routes == 0 {
         ["PTV doesn't list this vehicle at that stop now or earlier; --scan-routes looks further"]
+    } else if line is .Some(_) {
+        ["PTV doesn't name this vehicle on that route; --stop looks at the departures from one stop"]
     } else {
         ["PTV can't look a vehicle up by its number; say where it was seen with --stop or --route"]
     } }
@@ -273,14 +275,15 @@ fn on_routes(api: Api, query: str, routes: [ptv.api.Route]) -> Option<VehiclePag
 /// These two numbers ask for each run's position and vehicle.
 const WITH_VEHICLES: [(str, str); 2] = [("expand", "1"), ("expand", "2")]
 
-/// PTV's run with this number.
-fn on_run(api: Api, query: str) -> Option<VehiclePage> needs { std.sys.Process } fails { Failed } {
+/// PTV's run with this number. One on another line isn't what was seen.
+fn on_run(api: Api, query: str, line: Option<ptv.api.Route>) -> Option<VehiclePage> needs { std.sys.Process } fails { Failed } {
     let path = "/v3/runs/"
     std.url.encode_component(mut path, query)
     let answer = api.send(path, WITH_VEHICLES)?
     if answer.status == 404 || answer.status == 400 { return .None }
     if answer.status != 200 { fail refusal(answer) }
     for run in read_answer<ptv.api.Runs>(answer)?.runs {
+        if line is .Some(r) && run.route_id != r.route_id { continue }
         if std.text.eq_fold(tidy(run.run_ref), query) { return .Some(from_run(query, "run_ref", ptv.api.Route { route_type: run.route_type, route_id: run.route_id }, run)) }
     }
     .None
@@ -288,8 +291,11 @@ fn on_run(api: Api, query: str) -> Option<VehiclePage> needs { std.sys.Process }
 
 /// Whether this is the vehicle's whole number, or one carriage of it.
 fn is_vehicle(v: Option<ptv.api.Vehicle>, query: str) -> bool {
-    let .Some(d) = v else { return false }
-    let id = d.id.trim()
+    if v is .Some(d) { is_named(d.id, query) } else { false }
+}
+
+fn is_named(name: str, query: str) -> bool {
+    let id = name.trim()
     !id.is_empty() && (std.text.eq_fold(id, query) || id.replace(",", "-").replace("/", "-").replace(" ", "-").split("-").any({ part => std.text.eq_fold(part, query) }))
 }
 
@@ -388,7 +394,7 @@ fn VehiclePage.add_live(mut p: VehiclePage, s: Settings) needs { std.sys.Env, st
         // Several vehicles can wear one label, so take the one heard from last.
         let latest: Option<u64> = .None
         for j in 0..l.now.vehicles.len() {
-            if !std.text.eq_fold(tidy(l.now.vehicles[j].label), label) { continue }
+            if !is_named(l.now.vehicles[j].label, label) { continue }
             if latest is .Some(k) && (l.now.vehicles[k].at ?? 0) >= (l.now.vehicles[j].at ?? 0) { continue }
             latest = .Some(j)
         }
@@ -421,13 +427,10 @@ fn vehicle_live(f: ptv.realtime.Feed, l: Live, v: ptv.realtime.Vehicle) -> Vehic
         observation_state: both_seen(l, v).name(), observed_at: observed.clone(), age_seconds: if v.at is .Some(at) { .Some(l.fetched - at) } else { .None }
         feed_state: seen(l.now.at, l.fetched).name(), feed_observed_at: if l.now.at is .Some(at) { utc(at) } else { "" }, feed_age_seconds: l.age().age_seconds
         position: if v.latitude is .None && v.longitude is .None { .None } else {
-            .Some(VehiclePlace { latitude: to_millionths(v.latitude), longitude: to_millionths(v.longitude), bearing: v.bearing, speed: v.speed, datetime_utc: observed, kind: "gtfs_realtime_vehicle_position" })
+            .Some(VehiclePlace { latitude: v.latitude, longitude: v.longitude, bearing: v.bearing, speed: v.speed, datetime_utc: observed, kind: "gtfs_realtime_vehicle_position" })
         }
     }
 }
-
-/// Live feeds send positions with about seven digits, and the rest is noise.
-fn to_millionths(n: Option<f64>) -> Option<f64> { if n is .Some(x) { .Some((x * 1_000_000.0).round() / 1_000_000.0) } else { .None } }
 
 fn VehiclePage.text(p: VehiclePage, zone: time.TimeZone) -> str {
     if p.matched_by == "none" { return "Vehicle ${clean(p.query)}\nStatus: not found\n" }
