@@ -2,6 +2,14 @@
 
 `ptv` is a Go CLI for Victorian public transport. It answers from a local SQLite copy of the Transport Victoria GTFS Schedule feed, and adds live data from GTFS Realtime and the PTV Timetable API v3 when their credentials are present.
 
+`ptv` is moving to Blood. `core/` holds the new feed reader and calendar. The Go code still ships, and it is the reference the Blood code is checked against until the Blood commands replace it.
+
+## Blood
+
+- `tools/install-blood.sh` installs the compiler that `workspace.blood` pins. `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD.
+- Run `blood check` and `blood lint` from the repository root. `blood guide` documents the language offline, and `blood map --sig 'csv.*'` lists a package's functions.
+- Blood has no compatibility promise before 1.0. Changing the pin means changing `workspace.blood`, `tools/install-blood.sh` and `package.lock` together.
+
 ## Build and check
 
 - `mise run check` runs gofmt check, `go build ./...`, `go vet ./...` and `go test ./...`. Go is pinned in `mise.toml`; `.agents/setup` installs it in an orb.

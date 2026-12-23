@@ -1,0 +1,9 @@
+Package {
+    name: "ptv"
+    deps: [
+        Dep { name: "csv", source: .Blood }
+        // The package can also load zone files from disk, so Blood asks for .Fs even though `ptv` never does.
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

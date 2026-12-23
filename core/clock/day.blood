@@ -1,0 +1,54 @@
+namespace ptv.clock
+
+const SECONDS_PER_DAY: i64 = 86_400
+
+/// A calendar day, counted from 1 January 1970.
+@derive(Copy, Eq, Ord, Show)
+pub struct Day {
+    pub n: i64
+}
+
+/// `.None` when the month or day does not exist, such as 31 April.
+pub fn Day.from_ymd(year: i64, month: i64, day: i64) -> Option<Day> {
+    if year < 1970 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let candidate = Day { n: days_from_civil(year, month, day) }
+    if candidate.ymd() == (year, month, day) { .Some(candidate) } else { .None }
+}
+
+/// Reads a GTFS date, `YYYYMMDD`.
+pub fn Day.parse(text: [u8]) -> Option<Day> {
+    if text.len() != 8 { return .None }
+    let n: i64 = 0
+    for c in text {
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_i64()
+    }
+    Day.from_ymd(n / 10_000, n / 100 % 100, n % 100)
+}
+
+pub fn Day.ymd(d: Day) -> (i64, i64, i64) {
+    let z = d.n + 719_468
+    let era = z / 146_097
+    let of_era = z - era * 146_097
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let shifted = (5 * of_year + 2) / 153
+    let day = of_year - (153 * shifted + 2) / 5 + 1
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
+    let year = year_of_era + era * 400 + (if month <= 2 { 1 } else { 0 })
+    (year, month, day)
+}
+
+pub fn Day.plus(d: Day, days: i64) -> Day { Day { n: d.n + days } }
+
+/// Monday is 0, matching the column order of `calendar.txt`.
+pub fn Day.weekday(d: Day) -> u64 { ((d.n + 3) % 7).to_u64() }
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let of_era = y - era * 400
+    let shifted = if month > 2 { month - 3 } else { month + 9 }
+    let of_year = (153 * shifted + 2) / 5 + day - 1
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}

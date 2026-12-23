@@ -1,0 +1,72 @@
+namespace ptv.feed
+
+/// The numbered folders Transport Victoria publishes. The number is part of every ID the planner uses.
+const MODES: [u64; 8] = [1, 2, 3, 4, 5, 6, 10, 11]
+
+const MIB: u64 = 1_048_576
+
+/// One mode's GTFS tables, still compressed.
+pub struct Folder {
+    pub mode: u64
+    priv archive: zip.Archive
+}
+
+/// Splits the published zip of zips into one folder per mode, in mode order.
+pub fn folders(raw: [u8]) -> Vec<Folder> fails { Refused } {
+    let limits = zip.Options {
+        max_entries: 100
+        max_archive_bytes: 512 * MIB
+        max_entry_bytes: 256 * MIB
+        max_inflated_bytes: 1_024 * MIB
+        max_inflate_bytes: 256 * MIB
+    }
+    let outer = zip.Archive.from_bytes_with(raw, limits) catch { _ => fail unreadable(0, "gtfs.zip") }
+    let found: Vec<Folder> = []
+    for mode in MODES {
+        let name = "$mode/google_transit.zip"
+        let matches: Vec<u64> = []
+        for i in 0..outer.entries().len() {
+            let path = outer.entries()[i].path
+            if path == name || path.ends_with("/$name") { matches.push(i) }
+        }
+        if matches.is_empty() { continue }
+        if matches.len() > 1 {
+            fail Refused { mode, table: name.clone(), line: 0, why: "appears more than once" }
+        }
+        let inner = outer.bytes_at(matches[0], limits) catch { _ => fail unreadable(mode, name) }
+        let archive = zip.Archive.from_bytes_with(inner, table_limits()) catch { _ => fail unreadable(mode, name) }
+        found.push(Folder { mode, archive })
+    }
+    if found.is_empty() {
+        fail Refused { mode: 0, table: "gtfs.zip", line: 0, why: "has no Transport Victoria folders" }
+    }
+    found
+}
+
+/// Opens a table, or `.None` when the publisher left the file out.
+pub fn Folder.table(f: Folder, name: str) -> Option<Table> fails { Refused } {
+    let .Some(i) = f.archive.find(name) else { return .None }
+    let data = f.archive.bytes_at(i, table_limits()) catch { _ => fail unreadable(f.mode, name) }
+    .Some(Table.open(f.mode, name, move data)?)
+}
+
+pub fn Folder.required(f: Folder, name: str) -> Table fails { Refused } {
+    let .Some(table) = f.table(name)? else {
+        fail Refused { mode: f.mode, table: name.clone(), line: 0, why: "is missing" }
+    }
+    table
+}
+
+fn table_limits() -> zip.Options {
+    zip.Options {
+        max_entries: 64
+        max_archive_bytes: 256 * MIB
+        max_entry_bytes: 2_048 * MIB
+        max_inflated_bytes: 8_192 * MIB
+        max_inflate_bytes: 2_048 * MIB
+    }
+}
+
+fn unreadable(mode: u64, name: str) -> Refused {
+    Refused { mode, table: name.clone(), line: 0, why: "is not a readable zip entry" }
+}

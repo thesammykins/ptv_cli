@@ -1,0 +1,117 @@
+namespace ptv.feed
+
+/// Why a published feed was refused. `line` counts from 1, and is 0 when the whole table is at fault.
+pub struct Refused {
+    pub mode: u64
+    pub table: str
+    pub line: u64
+    pub why: str
+}
+
+/// One CSV table, read a record at a time. Fields come back trimmed, and a column the
+/// publisher left out reads as empty, because GTFS treats the two the same way.
+pub struct Table {
+    priv mode: u64
+    priv name: str
+    priv data: Vec<u8>
+    priv columns: Map<str, u64>
+    priv cursor: csv.Cursor
+    priv record: csv.OwnedRecord
+    priv line: u64
+}
+
+pub fn Table.open(mode: u64, name: str, move data: Vec<u8>) -> Table fails { Refused } {
+    let start = csv.bom_len(data)
+    let t = Table {
+        mode
+        name: name.clone()
+        columns: Map.new()
+        cursor: csv.Cursor.new(start, 1)
+        record: csv.OwnedRecord.new()
+        line: 0
+        data
+    }
+    if !t.next()? { fail t.refused("has no header row") }
+    for i in 0..t.record.len() {
+        let column = std.bytes.to_str(t.record.field(i).trim_ascii()) catch { _ => fail t.refused("has a header that is not UTF-8") }
+        if column.is_empty() { continue }
+        if t.columns.contains(column) { fail t.refused("repeats the column $column") }
+        t.columns.insert(move column, i)
+    }
+    t
+}
+
+/// Moves to the next record that has any content. Returns false at the end of the table.
+pub fn Table.next(mut t: Table) -> bool fails { Refused } {
+    loop {
+        let row = t.cursor.next_record(t.data, csv.Options.rfc4180(), mut t.record) catch {
+            _ => fail t.refused("is not valid CSV after this line")
+        }
+        let .Some(found) = row else { return false }
+        t.line = found.line
+        let blank = found.fields == 0 || (found.fields == 1 && t.record.field(0).trim_ascii().is_empty())
+        if !blank { return true }
+    }
+}
+
+pub fn Table.column(t: Table, name: str) -> Option<u64> { t.columns.lookup_str(name) }
+
+pub fn Table.required(t: Table, name: str) -> Option<u64> fails { Refused } {
+    let found = t.column(name)
+    if found is .None { fail t.refused("has no $name column") }
+    found
+}
+
+pub fn Table.text(t: Table, column: Option<u64>) -> [u8] {
+    if column is .Some(i) && i < t.record.len() { t.record.field(i).trim_ascii() } else { t.record.field(0)[0..0] }
+}
+
+/// A whole number from 0 to `most`, or `absent` when the field is empty.
+pub fn Table.number(t: Table, column: Option<u64>, name: str, most: u64, absent: Option<u64>) -> u64 fails { Refused } {
+    let text = t.text(column)
+    if text.is_empty() {
+        let .Some(value) = absent else { fail t.refused("has no $name") }
+        return value
+    }
+    let value = whole_number(text)
+    if value is .Some(n) && n <= most { return n }
+    fail t.refused("has an invalid $name")
+}
+
+/// A finite number, or `.None` when the field is empty.
+pub fn Table.decimal(t: Table, column: Option<u64>, name: str) -> Option<f64> fails { Refused } {
+    let text = t.text(column)
+    if text.is_empty() { return .None }
+    let value = std.num.parse_f64_bytes(text) catch { _ => fail t.refused("has an invalid $name") }
+    if value.is_nan() || value.is_infinite() { fail t.refused("has an invalid $name") }
+    .Some(value)
+}
+
+pub fn Table.refused(t: Table, why: str) -> Refused {
+    Refused { mode: t.mode, table: t.name.clone(), line: t.line, why: why.clone() }
+}
+
+/// Latest time of day the planner accepts, counted from the start of the service day.
+pub const LAST_SECOND: u32 = 259_200
+
+/// Reads a GTFS time, `H:MM:SS`, whose hours run past 24 for trips that finish after midnight.
+pub fn seconds(text: [u8]) -> Option<u32> {
+    let n = text.len()
+    if n < 7 || n > 8 || text[n - 3] != ':' || text[n - 6] != ':' { return .None }
+    let .Some(h) = whole_number(text[0..n - 6]) else { return .None }
+    let .Some(m) = whole_number(text[n - 5..n - 3]) else { return .None }
+    let .Some(s) = whole_number(text[n - 2..n]) else { return .None }
+    if m > 59 || s > 59 { return .None }
+    let total = (h * 3_600 + m * 60 + s).to_u32()
+    if total > LAST_SECOND { .None } else { .Some(total) }
+}
+
+fn whole_number(text: [u8]) -> Option<u64> {
+    if text.is_empty() || text.len() > 9 { return .None }
+    let n: u64 = 0
+    for c in text {
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    .Some(n)
+}

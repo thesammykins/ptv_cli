@@ -1,0 +1,40 @@
+namespace ptv.clock
+
+/// Melbourne time, built in because Windows and Android have no zoneinfo directory to read.
+/// The rule has applied since 2008, which covers every feed the planner can load.
+pub fn melbourne() -> time.TimeZone fails { time.TzError } {
+    let b = std.bytes.Bytes.new()
+    // A TZif file holds the same block twice: once for version 1 readers, once for version 2.
+    for _block in 0u64..2 {
+        b.push_str("TZif2")
+        for _reserved in 0u64..15 { b.push_byte(0) }
+        // UT/local flags, standard/wall flags, leap seconds, transitions, types, name bytes.
+        b.push_u32_be(0)
+        b.push_u32_be(0)
+        b.push_u32_be(0)
+        b.push_u32_be(0)
+        b.push_u32_be(1)
+        b.push_u32_be(5)
+        b.push_u32_be(36_000)
+        b.push_byte(0)
+        b.push_byte(0)
+        b.push_str("AEST")
+        b.push_byte(0)
+    }
+    b.push_str("\nAEST-10AEDT,M10.1.0,M4.1.0/3\n")
+    time.TimeZone.parse(b)?
+}
+
+/// The instant GTFS times on `day` count from: local noon minus 12 hours.
+/// It is not midnight on the two days a year when the clocks change.
+pub fn service_start(zone: time.TimeZone, day: Day) -> i64 {
+    let local_noon = day.n * SECONDS_PER_DAY + SECONDS_PER_DAY / 2
+    // The clocks never change near noon, so standard time is close enough to find the offset.
+    let offset = zone.offset_at(local_noon - 36_000).offset_secs.to_i64()
+    local_noon - offset - SECONDS_PER_DAY / 2
+}
+
+/// The Melbourne calendar day that contains a Unix time.
+pub fn day_of(zone: time.TimeZone, unix: i64) -> Day {
+    Day { n: (unix + zone.offset_at(unix).offset_secs.to_i64()) / SECONDS_PER_DAY }
+}

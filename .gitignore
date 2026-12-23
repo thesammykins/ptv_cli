@@ -6,6 +6,9 @@
 /ptv
 *.exe
 
+# Blood compiler store
+.blood/
+
 # Local data / databases
 *.sqlite
 *.sqlite-*

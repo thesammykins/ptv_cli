@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Prepares a fresh Amp orb: the Go toolchain pinned in mise.toml, module
-# downloads, and a warm build cache. Idempotent; a warm run does no downloads.
+# Prepares a fresh Amp orb: the Blood compiler pinned in workspace.blood, the Go
+# toolchain pinned in mise.toml, module downloads, and a warm build cache.
+# Idempotent; a warm run does no downloads.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -21,6 +22,18 @@ done_step
 step "toolchain (mise.toml)"
 mise trust --quiet "$PWD/mise.toml"
 mise install --yes
+done_step
+
+step "blood"
+# Blood compiles through Clang 16 or later and links with LLD.
+if ! command -v clang >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq clang lld
+fi
+tools/install-blood.sh
+blood_line='export PATH="$HOME/.blood/bin:$PATH"'
+grep -Fqx "$blood_line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$blood_line" >>"$HOME/.profile"
+"$HOME/.blood/bin/blood" check
 done_step
 
 step "go modules"
