@@ -25,7 +25,7 @@ pub fn places(stops: [Stop], suburbs: ptv.suburbs.Suburbs) -> Vec<Place> {
     for i in 0..stops.len() {
         if stops[i].parent is .Some(p) { join(mut up, i, p) }
         // The modes share one set of IDs, so the same ID in two of them is the same stop.
-        let id = after_mode(stops[i].id)
+        let id = own_id(stops[i].id)
         if published.lookup(id) is .Some(same) { join(mut up, i, same) } else { published.insert(move id, i) }
         if stops[i].number is .Some(n) {
             if numbered.lookup(n) is .Some(same) { join(mut up, i, same) } else { numbered.insert(n, i) }
@@ -116,7 +116,8 @@ fn corner(name: str) -> str {
     std.text.join(streets, "/")
 }
 
-fn after_mode(id: str) -> str {
+/// A stop, route or trip ID as its own feed publishes it, without the mode in front.
+pub fn own_id(id: str) -> str {
     let colon = id.find(":") catch { NotFound => return id.clone() }
     id[colon + 1..id.len()].clone()
 }

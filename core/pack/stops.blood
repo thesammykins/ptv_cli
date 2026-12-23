@@ -15,6 +15,8 @@ pub struct Stop {
     /// joins the street only at its entrances and at platforms marked `stop_access=1`.
     pub street: bool
     pub wheelchair: Wheelchair
+    /// What the platform's own sign says, such as `5` or `Bay 7`, or empty.
+    pub platform: str
 }
 
 /// In the order of GTFS `wheelchair_boarding`.
@@ -50,6 +52,7 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
     let stop_access = t.column("stop_access")
     let stop_url = t.column("stop_url")
     let wheelchair_boarding = t.column("wheelchair_boarding")
+    let platform_code = t.column("platform_code")
     let s = Stops { ids: Map.new(), all: [], direct: [] }
     let parents: Vec<str> = []
     while t.next()? {
@@ -74,7 +77,7 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
             2 => .Not
             _ => .Unknown
         }
-        s.all.push(Stop { id: "${f.mode}:$key", number: stop_number(t.text(stop_url)), name: title, at, kind, parent: .None, street: false, wheelchair })
+        s.all.push(Stop { id: "${f.mode}:$key", number: stop_number(t.text(stop_url)), name: title, at, kind, parent: .None, street: false, wheelchair, platform: t.words(platform_code, "platform_code")? })
         s.ids.insert(move key, s.all.len() - 1)
         s.direct.push(access == 1)
         parents.push(move parent)
