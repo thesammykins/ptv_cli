@@ -56,6 +56,10 @@ def test_names_that_are_too_far_off(ptv, name):
     assert f'there\'s no stop called "{name}"' in ptv("timetable", name, code=1).err
 
 
+def test_a_corner_goes_by_both_its_streets(ptv):
+    assert "Bridge Rd/Church St" in ptv("timetable", "bridge church st").out
+
+
 def test_timetable(ptv):
     all_day = ptv("timetable", "Flinders Street Station", "--json").json["departures"]
     # 20 hours from 05:00 to 24:45, with five trains in each. Trains that end here aren't departures.

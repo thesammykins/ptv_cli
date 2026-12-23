@@ -53,7 +53,7 @@ def test_when(plan, args, ride):
 
 @pytest.mark.parametrize("args, why", [
     (["--depart", "08:00", "--arrive-by", "09:00"], "only one of"), (["--date", "2026-12-25"], "needs a time"), (["--depart", "25:00"], "25:00"), (["--depart", "2026-12-24 8.30"], "8.30"),
-    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "one trip"), (["--choice", "0"], "one trip"),
+    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "one trip"), (["--choice", "0"], "one trip"), (["--depart", ":30"], ":30"), (["--depart", "8:5"], "8:5"),
 ])
 def test_bad_times(plan, args, why):
     r = plan(GWY, RMD, *args, code=1)
@@ -102,7 +102,8 @@ def test_stops_where_you_phone_ahead(plan):
 
 def test_nowhere_to_go(ptv):
     assert "already at" in ptv("plan", GWY, GWY).out
-    assert ptv("plan", GWY, GWY, "--json").json["options"] == []
+    page = ptv("plan", GWY, GWY, "--json").json
+    assert (page["options"], page["legs"], page["transfers"]) == ([], [], 0)
     assert "say where" in ptv("plan", "", GWY, code=1).err
 
 
@@ -135,6 +136,12 @@ def test_coordinates(plan):
     page = plan("--", "-37.8795,145.1621", "-37.8240,144.9902").json
     assert told(page) == ["08:10 Glen Waverley 08:37"] and "place_id" not in page["from"]
     assert "no stop within 1000 metres" in plan("--", "-36.0,146.0", RMD, code=1).err
+
+
+def test_the_last_walk_is_one_step(ptv):
+    # 330 metres south of the station.
+    out = ptv("plan", "--no-disruptions", "--", GWY, "-37.8270,144.9902").out
+    assert [line.split()[0] for line in out.splitlines() if "alk" in line] == ["08:37"]
 
 
 def test_live_delays(live, news):
@@ -194,8 +201,8 @@ def test_station_notices_are_counted_unless_asked_for(live):
     assert "1 other notice" in (out := live("plan", GWY, RMD).out) and "Car park" not in out
     assert "Car park" in live("plan", GWY, RMD, "--notices").out
     # Without a lift some riders can't make the trip.
-    live.site.api.notice(605, "metro_train", "Richmond Station: Lift outage", "Station Works", [7])
-    assert "Lift outage" in (out := live("plan", GWY, RMD).out) and "1 other notice" in out
+    live.site.api.notice(605, "metro_train", "Richmond Station: No lift access", "Station Works", [7])
+    assert "No lift access" in (out := live("plan", GWY, RMD).out) and "1 other notice" in out
 
 
 @pytest.mark.parametrize("broken", ["feeds", "api", "both"])

@@ -16,3 +16,9 @@ test "a point is in its suburb, or the one next to it when it's just off shore" 
         assert found == name
     }
 }
+
+test "the distance to a shape is to the nearest part of its edge, not the nearest corner" {
+    let square = Shape { west: 0, south: 0, east: 10, north: 10, rings: [[(0, 0), (10, 0), (10, 10), (0, 10)]] }
+    let points: Vec<(f64, f64, f64)> = [(5.0, 5.0, 0.0), (5.0, -3.0, 3.0), (12.0, 4.0, 2.0), (6.0, 14.0, 4.0), (-7.0, 5.0, 7.0), (13.0, 14.0, 5.0)]
+    for (x, y, away) in points { assert square.distance(x, y) == away }
+}

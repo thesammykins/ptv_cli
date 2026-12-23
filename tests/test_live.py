@@ -4,6 +4,7 @@ import datetime as dt
 
 import pytest
 
+import world
 from conftest import TODAY
 
 GWY_0800, GWY_0820, GWY_0840 = (f"02-GWY--1-D-08{m}" for m in ("00", "20", "40"))
@@ -52,6 +53,18 @@ def test_next_looks_two_hours_ahead(ptv, minute, due):
     # The first train leaves at 05:10.
     page = ptv.at(3, minute)("next", "Glen Waverley Station", "--mode", "train", "--json").json
     assert [d["scheduled_departure"] for d in page["departures"]] == due
+
+
+def test_next_sees_tomorrows_first_services_before_midnight(ptv):
+    # The 05:12 bus leaves at 00:20 instead, which belongs to the next day's timetable.
+    def early(mode, files):
+        for due, now in (("05:12:00", "00:20:00"), ("05:17:00", "00:25:00")):
+            files["stop_times.txt"] = files["stop_times.txt"].replace(f'"26-600--1-S-0512","{due}","{due}"', f'"26-600--1-S-0512","{now}","{now}"')
+
+    ptv.site.feed = world.timetable(early)
+    ptv.at(23, 30)("gtfs", "update")
+    page = ptv("next", "Church St/Bay St", "--json").json
+    assert [(d["scheduled_departure"][8:16], d["service_date"]) for d in page["departures"]] == [("24T23:42", "20261224"), ("25T00:12", "20261224"), ("25T00:20", "20261225"), ("25T00:42", "20261224")]
 
 
 def test_a_delay_lasts_until_the_feed_says_otherwise(live):
