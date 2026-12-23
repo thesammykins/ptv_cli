@@ -66,3 +66,51 @@ fn worse(a: Option<LiveAge>, b: LiveAge) -> LiveAge {
     let rank = (order.find_index({ x => x == first.state }), first.age_seconds)
     if (order.find_index({ x => x == b.state }), b.age_seconds) > rank { b.clone() } else { first.clone() }
 }
+
+/// What the live feeds say about the trips in an answer.
+struct Radio {
+    lives: Vec<(str, Live)>
+    /// The age of the feed to trust least.
+    age: Option<LiveAge>
+    warnings: Vec<str>
+}
+
+/// The live feeds of one kind about these modes, each once.
+fn feeds_for(modes: [u64], kind: ptv.realtime.Kind) -> Vec<ptv.realtime.Feed> {
+    let out: Vec<ptv.realtime.Feed> = []
+    for m in feed_modes(modes) { if ptv.realtime.feed_for(m, kind) is .Some(f) && !out.any({ x => x.id == f.id }) { out.push(f) } }
+    out
+}
+
+/// Reads the answers to `live_question`, which come first in `answers` and in the order of `feeds`.
+fn Radio.of(feeds: [ptv.realtime.Feed], answers: [Result<Answer, Failed>]) -> Radio needs { std.sys.Clock } {
+    let r = Radio { lives: [], age: .None, warnings: [] }
+    for i in 0..feeds.len() {
+        let got: Option<Live> = try { .Some(hear(feeds[i], answered(answers[i])?)?) } catch { Failed { why } => { r.warnings.push("showing scheduled times only: $why"); .None } }
+        if move got is .Some(l) {
+            r.age = .Some(worse(r.age, l.age()))
+            r.lives.push((feeds[i].network.clone(), l))
+        }
+    }
+    r
+}
+
+/// Without a key there is nothing to hear, which only matters where a feed exists.
+fn Radio.off(feeds: [ptv.realtime.Feed]) -> Radio {
+    Radio { lives: [], age: .None, warnings: if feeds.is_empty() { [] } else { ["showing scheduled times only; live times need an Open Data key: run 'ptv auth opendata login'"] } }
+}
+
+struct News {
+    update: view ptv.realtime.TripUpdate
+    age: LiveAge
+}
+
+/// The news about a trip on one service day.
+fn Radio.about(r: Radio, t: ptv.pack.Timetable, mode: u64, trip: u64, day: ptv.clock.Day) -> Option<News> {
+    let .Some(f) = ptv.realtime.feed_for(mode, .TripUpdates) else { return .None }
+    for i in 0..r.lives.len() {
+        if r.lives[i].0 != f.network { continue }
+        if r.lives[i].1.now.trip(t, trip, compact(day)) is .Some(u) { return .Some(News { update: u, age: r.lives[i].1.age() }) }
+    }
+    .None
+}

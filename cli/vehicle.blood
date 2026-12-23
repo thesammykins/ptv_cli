@@ -1,0 +1,499 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct VehicleArgs {
+    @cli.Command(help: "hint: stop or station where the vehicle was seen", value_name: "STOP", last_wins: true)
+    stop: Option<str>
+    @cli.Command(help: "hint: route or line where the vehicle was seen", value_name: "LINE", last_wins: true)
+    route: Option<str>
+    @cli.Command(help: "without a stop, look through this many routes for the vehicle (at most 100)", default: "0", value_name: "INT", last_wins: true)
+    scan_routes: u64
+    @cli.Command(positional: true, value_name: "VEHICLE")
+    vehicle: str
+}
+
+@derive(std.Json)
+struct VehiclePage {
+    query: str
+    /// `none` when nothing matched.
+    matched_by: str = "none"
+    @std.Json(omit_empty: true)
+    public_label: str = ""
+    @std.Json(omit_empty: true)
+    vehicle_id: str = ""
+    @std.Json(omit_empty: true)
+    ptv_vehicle_descriptor_id: str = ""
+    @std.Json(omit_empty: true)
+    route_type: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    ptv_route_type: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    mode: str = ""
+    @std.Json(omit_empty: true)
+    route_id: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    ptv_route_id: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    route: str = ""
+    @std.Json(omit_empty: true)
+    run_ref: str = ""
+    @std.Json(omit_empty: true)
+    ptv_run_ref: str = ""
+    @std.Json(omit_empty: true)
+    destination: str = ""
+    @std.Json(omit_empty: true)
+    status: str = ""
+    /// `current`, or `last_spotted` when only earlier departures have it.
+    @std.Json(omit_empty: true)
+    service_state: str = ""
+    @std.Json(omit_empty: true)
+    position: Option<VehiclePlace> = .None
+    @std.Json(omit_empty: true)
+    vehicle_descriptor: Option<VehicleKind> = .None
+    @std.Json(omit_empty: true)
+    gtfs_realtime: Option<VehicleLive> = .None
+    @std.Json(omit_empty: true)
+    next_stop: Option<VehicleStop> = .None
+    @std.Json(omit_empty: true)
+    last_seen: Option<VehicleStop> = .None
+    @std.Json(omit_empty: true)
+    position_source: str = ""
+    @std.Json(omit_empty: true)
+    warnings: Vec<str> = []
+}
+
+@derive(std.Json)
+struct VehiclePlace {
+    @std.Json(omit_empty: true)
+    latitude: Option<f64>
+    @std.Json(omit_empty: true)
+    longitude: Option<f64>
+    @std.Json(omit_empty: true)
+    easting: Option<f64> = .None
+    @std.Json(omit_empty: true)
+    northing: Option<f64> = .None
+    @std.Json(omit_empty: true)
+    direction: str = ""
+    @std.Json(omit_empty: true)
+    bearing: Option<f64>
+    /// Metres a second.
+    @std.Json(omit_empty: true)
+    speed: Option<f64> = .None
+    @std.Json(omit_empty: true)
+    supplier: str = ""
+    @std.Json(omit_empty: true)
+    datetime_utc: str
+    @std.Json(omit_empty: true)
+    expiry_time: str = ""
+    kind: str
+}
+
+@derive(std.Json)
+struct VehicleKind {
+    operator: str
+    id: str
+    low_floor: Option<bool>
+    air_conditioned: Option<bool>
+    description: str
+    supplier: str
+    length: str
+}
+
+@derive(std.Json)
+struct VehicleLive {
+    source: str
+    @std.Json(omit_empty: true)
+    entity_id: str
+    @std.Json(omit_empty: true)
+    feed_entity_id: str
+    @std.Json(omit_empty: true)
+    trip_id: str
+    @std.Json(omit_empty: true)
+    static_gtfs_trip_id: str
+    @std.Json(omit_empty: true)
+    gtfs_trip_id: str
+    @std.Json(omit_empty: true)
+    route_id: str
+    @std.Json(omit_empty: true)
+    gtfs_route_id: str
+    @std.Json(omit_empty: true)
+    start_date: str
+    @std.Json(omit_empty: true)
+    start_time: str
+    @std.Json(omit_empty: true)
+    public_label: str
+    @std.Json(omit_empty: true)
+    license_plate: str
+    @std.Json(omit_empty: true)
+    stop_id: str
+    @std.Json(omit_empty: true)
+    gtfs_stop_id: str
+    @std.Json(omit_empty: true)
+    current_status: str
+    @std.Json(omit_empty: true)
+    occupancy_status: str
+    observation_state: str
+    @std.Json(omit_empty: true)
+    observed_at: str
+    @std.Json(omit_empty: true)
+    age_seconds: Option<i64>
+    feed_state: str
+    @std.Json(omit_empty: true)
+    feed_observed_at: str
+    @std.Json(omit_empty: true)
+    feed_age_seconds: Option<i64>
+    @std.Json(omit_empty: true)
+    position: Option<VehiclePlace>
+}
+
+@derive(std.Json)
+struct VehicleStop {
+    stop_id: i64
+    ptv_stop_id: i64
+    stop_name: str
+    @std.Json(omit_empty: true)
+    stop_latitude: Option<f64>
+    @std.Json(omit_empty: true)
+    stop_longitude: Option<f64>
+    @std.Json(omit_empty: true)
+    scheduled_departure_utc: str
+    @std.Json(omit_empty: true)
+    estimated_departure_utc: str
+    @std.Json(omit_empty: true)
+    departure_sequence: Option<i64>
+}
+
+const MOST_SCANNED: u64 = 100
+/// How many questions to have open at once.
+const SCAN_TOGETHER: u64 = 10
+const NEARBY_DEPARTURES: u64 = 20
+
+fn vehicle(o: Options, a: VehicleArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let query = a.vehicle.trim()
+    if query.is_empty() { fail Failed { why: "say which <VEHICLE>" } }
+    if a.scan_routes > MOST_SCANNED { fail Failed { why: "--scan-routes must be between 0 and $MOST_SCANNED" } }
+    let zone = melbourne()?
+    let s = Settings.load(o)?
+    let api = s.api()?
+    let line: Option<ptv.api.Route> = if a.route is .Some(name) { .Some(one_api_line(api.ask<ptv.api.Routes>("/v3/routes", [])?.routes, "", name)?) } else { .None }
+    let found: Option<VehiclePage> = .None
+    if a.stop is .Some(stop) { found = at_stop(o, api, query, stop.trim(), line)? }
+    if found is .None && a.stop is .None && line is .Some(r) { found = on_routes(api, query, [r])? }
+    if found is .None && a.scan_routes > 0 { found = on_routes(api, query, limited(api.ask<ptv.api.Routes>("/v3/routes", mode_query(API_MODES))?.routes, a.scan_routes))? }
+    // A run at the stop would have matched already, and one anywhere else isn't what was seen.
+    if found is .None && (a.stop is .None || a.scan_routes > 0) { found = on_run(api, query)? }
+    let page = found ?? VehiclePage { query: query.clone(), warnings: if a.stop is .Some(_) && a.scan_routes == 0 {
+        ["PTV doesn't list this vehicle at that stop now or earlier; --scan-routes looks further"]
+    } else {
+        ["PTV can't look a vehicle up by its number; say where it was seen with --stop or --route"]
+    } }
+    page.find_next_stop(api)
+    page.add_live(s)
+    for w in page.warnings { note(w) }
+    if o.json { print_json(page)? } else { print(page.text(zone))? }
+    // Scripts read the result above, and the exit code says that there was no vehicle in it.
+    if page.matched_by == "none" { fail Failed { why: "vehicle \"$query\" not found" } }
+}
+
+const API_MODES: [i64; 5] = [0, 1, 2, 3, 4]
+
+/// The vehicle among the departures from a stop. One that is on its way beats one that has been,
+/// and a vehicle's own number beats a run that happens to have the same one.
+fn at_stop(o: Options, api: Api, query: str, stop: str, line: Option<ptv.api.Route>) -> Option<VehiclePage> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let boards: Vec<(i64, i64)> = []
+    if digits(stop) is .Some(n) { for m in API_MODES { boards.push((m, n)) } } else {
+        let d = open(o)?
+        let (_, stops) = stops_at(d.t, stop, [])?
+        for s in stops {
+            let board = (route_type(ptv.lookup.mode_of(d.t.stops[s].id)).to_i64(), ptv_number(d.t.stops[s]).to_i64())
+            if board.1 > 0 && !boards.contains(board) { boards.push(board) }
+        }
+    }
+    if line is .Some(r) { boards = [b for b in boards if b.0 == r.route_type] }
+    let only = if line is .Some(r) { "/route/${r.route_id}" } else { "" }
+    let asks: Vec<Ask> = []
+    for back in [false, true] {
+        for b in boards {
+            let ask: Vec<(str, str)> = [("max_results", "$NEARBY_DEPARTURES"), ("expand", "1"), ("expand", "2"), ("expand", "3"), ("expand", "4"), ("expand", "6"), ("expand", "7")]
+            if back { ask.push(("look_backwards", "true")) }
+            asks.push(api.question("/v3/departures/route_type/${b.0}/stop/${b.1}$only", ask))
+        }
+    }
+    let best: Option<(u64, VehiclePage)> = .None
+    let answers = fetch_all(asks)
+    for i in 0..answers.len() {
+        let back = i >= boards.len()
+        let got = answered(answers[i])?
+        // PTV has no page for a stop in a mode that doesn't call there.
+        if got.status == 404 || got.status == 400 { continue }
+        let board = api_answer<ptv.api.Departures>(answers[i])?
+        let here: Vec<(i64, u64, u64)> = []
+        for x in 0..board.runs.len() {
+            let r = board.runs.values_view()[x]
+            let rank: u64 = if is_vehicle(r.vehicle_descriptor, query) { 0 } else if std.text.eq_fold(tidy(r.run_ref), query) { 2 } else { continue }
+            let leaves = board.departures.find_index({ y => y.run_ref == r.run_ref })
+            let at: Option<i64> = if leaves is .Some(y) { leaving_at(board.departures[y]) } else { .None }
+            here.push((at ?? 0, rank + (if back { 1 } else { 0 }), x))
+        }
+        here.sort_by { x, y => x.1.cmp(y.1).then(if back { y.0.cmp(x.0) } else { x.0.cmp(y.0) }) }
+        if here.is_empty() { continue }
+        let (_, rank, x) = here[0]
+        if best is .Some(b) && b.0 <= rank { continue }
+        let run = board.runs.values_view()[x]
+        let route = board.routes.lookup("${run.route_id}") ?? ptv.api.Route { route_type: run.route_type }
+        let page = from_run(query, "${if back { "stop_departure_history" } else { "stop_departure" }}.${if rank < 2 { "vehicle_descriptor.id" } else { "run_ref" }}", route, run)
+        let seen = board.departures.find_index({ y => y.run_ref == run.run_ref })
+        let spot: Option<VehicleStop> = if seen is .Some(y) { .Some(vehicle_stop(board.departures[y], board.stops)) } else { .None }
+        if back {
+            page.service_state = "last_spotted"
+            page.last_seen = spot
+            page.warnings.push("it was here earlier and isn't due back yet")
+        } else { page.next_stop = spot }
+        best = .Some((rank, page))
+    }
+    if best is .Some(b) { .Some(b.1.clone()) } else { .None }
+}
+
+/// The vehicle among everything now running on some routes.
+fn on_routes(api: Api, query: str, routes: [ptv.api.Route]) -> Option<VehiclePage> needs { std.sys.Process } fails { Failed } {
+    let from = 0u64
+    while from < routes.len() {
+        let some = routes[from..std.num.min(from + SCAN_TOGETHER, routes.len())]
+        let asks = [api.question("/v3/runs/route/${r.route_id}/route_type/${r.route_type}", WITH_VEHICLES) for r in some]
+        let answers = fetch_all(asks)
+        for i in 0..some.len() {
+            if answered(answers[i])?.status == 404 { continue }
+            for run in api_answer<ptv.api.Runs>(answers[i])?.runs { if is_vehicle(run.vehicle_descriptor, query) { return .Some(from_run(query, "vehicle_descriptor.id", some[i], run)) } }
+        }
+        from += SCAN_TOGETHER
+    }
+    .None
+}
+
+/// These two numbers ask for each run's position and vehicle.
+const WITH_VEHICLES: [(str, str); 2] = [("expand", "1"), ("expand", "2")]
+
+/// PTV's run with this number.
+fn on_run(api: Api, query: str) -> Option<VehiclePage> needs { std.sys.Process } fails { Failed } {
+    let path = "/v3/runs/"
+    std.url.encode_component(mut path, query)
+    let answer = api.send(path, WITH_VEHICLES)?
+    if answer.status == 404 || answer.status == 400 { return .None }
+    if answer.status != 200 { fail refusal(answer) }
+    for run in read_answer<ptv.api.Runs>(answer)?.runs {
+        if std.text.eq_fold(tidy(run.run_ref), query) { return .Some(from_run(query, "run_ref", ptv.api.Route { route_type: run.route_type, route_id: run.route_id }, run)) }
+    }
+    .None
+}
+
+/// Whether this is the vehicle's whole number, or one carriage of it.
+fn is_vehicle(v: Option<ptv.api.Vehicle>, query: str) -> bool {
+    let .Some(d) = v else { return false }
+    let id = d.id.trim()
+    !id.is_empty() && (std.text.eq_fold(id, query) || id.replace(",", "-").replace("/", "-").replace(" ", "-").split("-").any({ part => std.text.eq_fold(part, query) }))
+}
+
+fn from_run(query: str, matched_by: str, route: ptv.api.Route, run: ptv.api.Run) -> VehiclePage {
+    let p = VehiclePage { query: query.clone(), matched_by: matched_by.clone(), service_state: "current" }
+    let (number, name) = (tidy(route.route_number), tidy(route.route_name))
+    p.route_type = .Some(route.route_type)
+    p.ptv_route_type = .Some(route.route_type)
+    p.mode = api_mode_name(route.route_type)
+    p.route_id = .Some(run.route_id)
+    p.ptv_route_id = .Some(run.route_id)
+    p.route = if number.is_empty() && name.is_empty() { "${run.route_id}" } else { "$number $name".trim() }
+    p.run_ref = tidy(run.run_ref)
+    p.ptv_run_ref = tidy(run.run_ref)
+    p.destination = tidy(run.destination_name)
+    p.status = tidy(run.status)
+    if matched_by.ends_with("run_ref") { p.warnings.push("this is a run that PTV numbers ${p.run_ref}, not a vehicle") }
+    if run.vehicle_descriptor is .Some(d) {
+        p.vehicle_descriptor = .Some(VehicleKind {
+            operator: tidy(d.operator), id: tidy(d.id), low_floor: d.low_floor, air_conditioned: d.air_conditioned, description: tidy(d.description), supplier: tidy(d.supplier), length: tidy(d.length)
+        })
+        p.public_label = tidy(d.id)
+        p.vehicle_id = tidy(d.id)
+        p.ptv_vehicle_descriptor_id = tidy(d.id)
+    }
+    if run.vehicle_position is .Some(at) {
+        p.position = .Some(VehiclePlace {
+            latitude: at.latitude, longitude: at.longitude, easting: at.easting, northing: at.northing, direction: tidy(at.direction), bearing: at.bearing, supplier: tidy(at.supplier)
+            datetime_utc: tidy(at.datetime_utc), expiry_time: tidy(at.expiry_time)
+            kind: if at.latitude is .Some(_) && at.longitude is .Some(_) { "gps" } else if at.easting is .Some(_) && at.northing is .Some(_) { "grid" } else { "unknown" }
+        })
+        p.position_source = "ptv vehicle_position"
+    }
+    p
+}
+
+fn leaving_at(d: ptv.api.Departure) -> Option<i64> {
+    if read_time(d.estimated_departure_utc ?? "") is .Some(at) { return .Some(at) }
+    read_time(d.scheduled_departure_utc ?? "")
+}
+
+fn vehicle_stop(d: ptv.api.Departure, stops: Map<str, ptv.api.Stop>) -> VehicleStop {
+    let known = stops.get_view("${d.stop_id}")
+    let name = if known is .Some(s) { tidy(s.stop_name) } else { "" }
+    VehicleStop {
+        stop_id: d.stop_id, ptv_stop_id: d.stop_id, stop_name: if name.is_empty() { "Stop ${d.stop_id}" } else { name }
+        stop_latitude: if known is .Some(s) { .Some(s.stop_latitude) } else { .None }, stop_longitude: if known is .Some(s) { .Some(s.stop_longitude) } else { .None }
+        scheduled_departure_utc: (d.scheduled_departure_utc ?? "").clone(), estimated_departure_utc: (d.estimated_departure_utc ?? "").clone()
+        departure_sequence: if d.departure_sequence == 0 { .None } else { .Some(d.departure_sequence) }
+    }
+}
+
+/// How long after a departure a vehicle could still be at the stop.
+const LINGER: i64 = 120
+
+/// Works out the next stop from the run's timetable.
+fn VehiclePage.find_next_stop(mut p: VehiclePage, api: Api) needs { std.sys.Clock, std.sys.Process } {
+    let .Some(mode) = p.route_type else { return () }
+    if p.run_ref.is_empty() { return () }
+    let path = "/v3/pattern/run/"
+    std.url.encode_component(mut path, p.run_ref)
+    // After midnight PTV takes a run's number to mean tonight's run, so ask about last night's too.
+    let asks = [api.question("$path/route_type/$mode", [("expand", "1"), ("date_utc", utc(at))]) for at in [now(), now() - DAY]]
+    let soonest: Option<(i64, VehicleStop)> = .None
+    let heard = false
+    for got in fetch_all(asks) {
+        let run = try { api_answer<ptv.api.Pattern>(got)? } catch { Failed { .. } => continue }
+        heard = true
+        for x in run.departures {
+            let at = leaving_at(x) ?? continue
+            if at < now() - LINGER || (soonest is .Some(s) && s.0 <= at) { continue }
+            soonest = .Some((at, vehicle_stop(x, run.stops)))
+        }
+    }
+    if !heard { p.warnings.push("its next stop is unknown, because PTV didn't answer") }
+    let .Some(next) = soonest else { return () }
+    if p.next_stop is .None { p.next_stop = .Some(next.1.clone()) }
+    if p.position is .None { p.position_source = "next stop estimate" }
+}
+
+/// Adds the vehicle's place in a live feed, found by the label that riders can see.
+fn VehiclePage.add_live(mut p: VehiclePage, s: Settings) needs { std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let lost = p.matched_by == "none"
+    let label = if lost { p.query.clone() } else { p.public_label.clone() }
+    if label.is_empty() { p.warnings.push("PTV doesn't say which vehicle is on this run, so its live position is unknown"); return () }
+    let modes: Vec<u64> = match p.route_type { .Some(0) => [2], .Some(1) => [3], .Some(2) => [4], .Some(3) => [1], .Some(_) => return (), .None => [2, 3, 4, 1] }
+    let .Some(key) = s.open_data() else {
+        if lost { p.warnings.push("live vehicle positions need an Open Data key; run 'ptv auth opendata login'") }
+        return ()
+    }
+    let feeds = feeds_for(modes, .VehiclePositions)
+    let asks = [live_question(key, f) for f in feeds]
+    let answers = fetch_all(asks)
+    for i in 0..feeds.len() {
+        let l = try { hear(feeds[i], answered(answers[i])?)? } catch { Failed { why } => { p.warnings.push("live vehicle positions are missing: $why"); continue } }
+        // Several vehicles can wear one label, so take the one heard from last.
+        let latest: Option<u64> = .None
+        for j in 0..l.now.vehicles.len() {
+            if !std.text.eq_fold(tidy(l.now.vehicles[j].label), label) { continue }
+            if latest is .Some(k) && (l.now.vehicles[k].at ?? 0) >= (l.now.vehicles[j].at ?? 0) { continue }
+            latest = .Some(j)
+        }
+        let .Some(j) = latest else { continue }
+        let v = l.now.vehicles[j]
+        p.gtfs_realtime = .Some(vehicle_live(feeds[i], l, v))
+        if p.public_label.is_empty() { p.public_label = tidy(v.label) }
+        if lost {
+            let mode: i64 = match feeds[i].network { "metro" => 0, "tram" => 1, "bus" => 2, _ => 3 }
+            p.matched_by = "gtfs_realtime.public_label"
+            p.route_type = .Some(mode)
+            p.mode = api_mode_name(mode)
+            p.service_state = both_seen(l, v).name()
+            p.status = v.status.clone()
+            p.warnings = []
+        }
+        return ()
+    }
+}
+
+/// How far to trust a vehicle's place, which can be older than the feed it is in.
+fn both_seen(l: Live, v: ptv.realtime.Vehicle) -> Seen { std.num.max(seen(l.now.at, l.fetched), seen(v.at, l.fetched)) }
+
+fn vehicle_live(f: ptv.realtime.Feed, l: Live, v: ptv.realtime.Vehicle) -> VehicleLive {
+    let observed = if v.at is .Some(at) { utc(at) } else { "" }
+    VehicleLive {
+        source: f.title.clone(), entity_id: v.entity.clone(), feed_entity_id: v.entity.clone(), trip_id: v.trip.id.clone(), static_gtfs_trip_id: v.trip.id.clone(), gtfs_trip_id: v.trip.id.clone()
+        route_id: v.trip.route.clone(), gtfs_route_id: v.trip.route.clone(), start_date: v.trip.date.clone(), start_time: v.trip.start_time.clone(), public_label: tidy(v.label), license_plate: tidy(v.plate)
+        stop_id: v.stop.clone(), gtfs_stop_id: v.stop.clone(), current_status: v.status.clone(), occupancy_status: v.occupancy.clone()
+        observation_state: both_seen(l, v).name(), observed_at: observed.clone(), age_seconds: if v.at is .Some(at) { .Some(l.fetched - at) } else { .None }
+        feed_state: seen(l.now.at, l.fetched).name(), feed_observed_at: if l.now.at is .Some(at) { utc(at) } else { "" }, feed_age_seconds: l.age().age_seconds
+        position: if v.latitude is .None && v.longitude is .None { .None } else {
+            .Some(VehiclePlace { latitude: to_millionths(v.latitude), longitude: to_millionths(v.longitude), bearing: v.bearing, speed: v.speed, datetime_utc: observed, kind: "gtfs_realtime_vehicle_position" })
+        }
+    }
+}
+
+/// Live feeds send positions with about seven digits, and the rest is noise.
+fn to_millionths(n: Option<f64>) -> Option<f64> { if n is .Some(x) { .Some((x * 1_000_000.0).round() / 1_000_000.0) } else { .None } }
+
+fn VehiclePage.text(p: VehiclePage, zone: time.TimeZone) -> str {
+    if p.matched_by == "none" { return "Vehicle ${clean(p.query)}\nStatus: not found\n" }
+    let out = "Vehicle ${clean(if p.public_label.is_empty() { p.query } else { p.public_label })}\n"
+    out.push("${fact("Mode", p.mode)}${fact("Matched by", p.matched_by)}${fact("Route", p.route)}${fact("Towards", p.destination)}${fact("Run ref", p.run_ref)}")
+    out.push("${fact("Service state", p.service_state.replace("_", " "))}${fact("Status", p.status)}")
+    if p.vehicle_descriptor is .Some(d) { out.push("${fact("Operator", d.operator)}${fact("Vehicle", d.description)}${fact("Low floor", yes_or_no(d.low_floor))}${fact("Air conditioned", yes_or_no(d.air_conditioned))}") }
+    if p.position is .Some(at) {
+        out.push("${at.lines(zone, "")}${fact("Source", p.position_source)}")
+    } else if !p.position_source.is_empty() { out.push("Position: unavailable (${p.position_source})\n") }
+    if p.gtfs_realtime is .Some(l) {
+        out.push("GTFS Realtime\n${fact("  Source", l.source)}${fact("  Public label", l.public_label)}${fact("  Feed entity ID", l.entity_id)}${fact("  Licence plate", l.license_plate)}")
+        out.push("${fact("  Static GTFS trip ID", l.trip_id)}${fact("  GTFS route ID", l.route_id)}${fact("  Current stop ID", l.stop_id)}${fact("  Status", l.current_status)}${fact("  Occupancy", l.occupancy_status)}")
+        out.push("${fact("  Observation state", l.observation_state)}${fact("  Observed at", when(zone, l.observed_at))}${fact("  Observation age", span(l.age_seconds))}")
+        out.push("${fact("  Feed state", l.feed_state)}${fact("  Feed observed at", when(zone, l.feed_observed_at))}${fact("  Feed age", span(l.feed_age_seconds))}")
+        if l.position is .Some(at) { out.push(at.lines(zone, "  ")) }
+    }
+    out.push("${spot_line(zone, "Next stop", p.next_stop)}${spot_line(zone, "Last spotted", p.last_seen)}")
+    out
+}
+
+fn VehiclePlace.lines(at: VehiclePlace, zone: time.TimeZone, gap: str) -> str {
+    let out = match (at.latitude, at.longitude, at.easting, at.northing) {
+        (.Some(y), .Some(x), _, _) => "${gap}Position: ${places(y, 6)}, ${places(x, 6)}\n"
+        (_, _, .Some(x), .Some(y)) => "${gap}Position: easting ${places(x, 2)}, northing ${places(y, 2)}\n"
+        _ => "${gap}Position: unavailable\n"
+    }
+    out.push(fact("${gap}Direction", at.direction))
+    if at.bearing is .Some(b) { out.push("${gap}Bearing: ${places(b, 0)}\n") }
+    if at.speed is .Some(v) { out.push("${gap}Speed: ${places(v, 1)} m/s\n") }
+    if gap.is_empty() { out.push(fact("Position time", when(zone, at.datetime_utc))) }
+    out
+}
+
+fn fact(label: str, text: str) -> str { if text.is_empty() { "" } else { "$label: ${clean(text)}\n" } }
+
+fn yes_or_no(it: Option<bool>) -> str { if it is .Some(yes) { "$yes" } else { "" } }
+
+/// Such as `2026-12-24 00:53:47`, in Melbourne.
+fn when(zone: time.TimeZone, text: str) -> str {
+    let .Some(at) = read_time(text) else { return text.clone() }
+    let local = stamp(zone, at)
+    "${local[..10]} ${local[11..19]}"
+}
+
+/// Such as `47s` or `1m3s`.
+fn span(seconds: Option<i64>) -> str {
+    let .Some(n) = seconds else { return "" }
+    if n < 0 { return "${-n}s in the future" }
+    let hours = if n >= HOUR { "${n / HOUR}h" } else { "" }
+    "$hours${if n >= 60 { "${n / 60 % 60}m" } else { "" }}${n % 60}s"
+}
+
+fn spot_line(zone: time.TimeZone, label: str, s: Option<VehicleStop>) -> str {
+    let .Some(x) = s else { return "" }
+    let when = if read_time(x.estimated_departure_utc) is .Some(at) { " (est ${clock(zone, at)})" } else if read_time(x.scheduled_departure_utc) is .Some(at) { " (scheduled ${clock(zone, at)})" } else { "" }
+    "$label: ${clean(x.stop_name)}$when\n"
+}
+
+/// A number with this many decimal places.
+fn places(n: f64, count: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..count { scale *= 10 }
+    let whole = (n.abs() * scale.to_f64()).round().to_u64()
+    let sign = if n < 0.0 && whole > 0 { "-" } else { "" }
+    if count == 0 { return "$sign$whole" }
+    let part = "${whole % scale}"
+    "$sign${whole / scale}.${std.text.repeat("0", count - part.len())}$part"
+}

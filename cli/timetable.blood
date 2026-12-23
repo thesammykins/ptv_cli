@@ -61,10 +61,36 @@ fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Fs, st
     let calls = limited(ptv.lookup.departures(d.t, stops, day, routes), o.limit)
     let start = ptv.clock.service_start(zone, day)
     let rows = [departure(d.t, zone, day, start, c) for c in calls]
-    if o.json { return print_json(Timetable { departures: rows, service_date: compact(day), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] })? }
+    let page = Timetable { departures: rows, service_date: compact(day), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
+    // Live feeds only know trips that are running or about to.
+    let away = day.n - ptv.clock.day_of(zone, now()).n
+    if away >= -1 && away <= 1 { page.add_live(o, d.t, zone, calls, day, start)? }
+    for w in page.warnings { note(w) }
+    if o.json { return print_json(page)? }
     let table = Table.of(["TIME", "ROUTE", "TOWARDS", "TRIP_ID"])
-    for r in rows { table.row([clock(zone, start + r.departure_sec.to_i64()), r.route_short_name.clone(), r.headsign.clone(), r.trip_id.clone()]) }
+    for r in page.departures { table.row([clock(zone, start + r.departure_sec.to_i64()), r.route_short_name.clone(), r.headsign.clone(), r.trip_id.clone()]) }
     print("Scheduled departures — ${clean(title)} (${dashed(day)})\n\n${table.show()}")?
+}
+
+fn Timetable.add_live(mut p: Timetable, o: Options, t: ptv.pack.Timetable, zone: time.TimeZone, calls: [ptv.lookup.Call], day: ptv.clock.Day, start: i64)
+needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let .Some(key) = Settings.load(o)?.open_data() else { return () }
+    let modes = [r.feed_mode for r in p.departures]
+    let feeds = feeds_for(modes, .TripUpdates)
+    let asks = [live_question(key, f) for f in feeds]
+    let radio = Radio.of(feeds, fetch_all(asks))
+    p.warnings = radio.warnings.clone()
+    for i in 0..calls.len() {
+        let .Some(news) = radio.about(t, p.departures[i].feed_mode, calls[i].trip, day) else { continue }
+        p.data_source = "gtfs_static+opendata_realtime"
+        p.freshness.opendata_realtime = radio.age.clone()
+        p.departures[i].schedule_relationship = .Some(news.update.trip.state.name())
+        if news.update.trip.state is .Canceled | .Deleted { continue }
+        let x = news.update.expected(t, calls[i].trip, start)[calls[i].index]
+        if x.state is .Skipped { p.departures[i].schedule_relationship = .Some(x.state.name()) }
+        p.departures[i].delay_seconds = x.delay
+        if x.at is .Some(at) { p.departures[i].estimated_departure_time = .Some(stamp(zone, at)) }
+    }
 }
 
 /// Every route with this name, because the stop already says which of them is meant.

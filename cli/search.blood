@@ -18,6 +18,8 @@ struct SearchPage {
     @std.Json(omit_empty: true)
     source_notice: Option<Notice>
     freshness: Freshness
+    @std.Json(omit_empty: true)
+    warnings: Vec<str>
 }
 
 fn search(o: Options, a: SearchArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
@@ -26,22 +28,24 @@ fn search(o: Options, a: SearchArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.
     let d = open(o)?
     let suburbs = ptv.lookup.suburbs(d.t)
     let part = std.text.lower(term)
-    let sold = saved_outlets(term)
+    let sold = find_outlets(Settings.load(o)?, term, api_modes(modes))?
+    let saved = sold.status is .None && !sold.outlets.is_empty()
     let page = SearchPage {
         stops: [stop_row(d.t, suburbs, s, .None) for s in ptv.lookup.search(d.t, term, modes)]
         routes: [line_row(d.t.routes[r]) for r in ptv.lookup.routes(d.t, modes) if {
             let r = d.t.routes[r]
             [r.short_name.clone(), r.long_name.clone(), r.id.clone()].any({ x => std.text.lower(x).contains(part) })
         }]
-        data_source: if sold.is_empty() { "gtfs_static" } else { "gtfs_static+v3_static_outlets" }
-        source_notice: if sold.is_empty() { .None } else { .Some(Notice {}) }
-        outlets: sold, status: Status {}, freshness: d.fresh.clone()
+        data_source: if sold.outlets.is_empty() { "gtfs_static" } else if saved { "gtfs_static+v3_static_outlets" } else { "gtfs_static+v3_outlets" }
+        source_notice: if saved { .Some(Notice {}) } else { .None }
+        outlets: sold.outlets.clone(), status: Status {}, freshness: d.fresh.clone(), warnings: sold.warnings.clone()
     }
     if o.limit > 0 {
         page.stops.truncate(o.limit)
         page.routes.truncate(o.limit - page.stops.len())
         page.outlets.truncate(o.limit - page.stops.len() - page.routes.len())
     }
+    for w in page.warnings { note(w) }
     if o.json { return print_json(page)? }
     let sections: Vec<str> = []
     if !page.stops.is_empty() {

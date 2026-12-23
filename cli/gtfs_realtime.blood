@@ -1,0 +1,156 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct RealtimeArgs {
+    @cli.Command(help: "fetch every known GTFS Realtime feed")
+    all: bool
+    @cli.Command(positional: true, value_name: "FEED")
+    feed: Option<str>
+}
+
+@derive(std.Json)
+struct FeedList { feeds: Vec<FeedRow> }
+
+@derive(std.Json)
+struct FeedRow {
+    id: str
+    mode: str
+    kind: str
+    title: str
+    url: str
+    authentication: FeedKey
+}
+
+@derive(std.Json)
+struct FeedKey {
+    header: str
+    required: bool
+}
+
+@derive(std.Json)
+struct FeedReports { feeds: Vec<FeedReport> }
+
+@derive(std.Json)
+struct FeedReport {
+    id: str
+    mode: str
+    kind: str
+    title: str
+    url: str
+    authentication: FeedKey
+    ok: bool
+    @std.Json(omit_empty: true)
+    error: str = ""
+    @std.Json(omit_empty: true)
+    gtfs_realtime_version: str = ""
+    @std.Json(omit_empty: true)
+    incrementality: str = ""
+    @std.Json(omit_empty: true)
+    feed_timestamp_utc: str = ""
+    entity_count: u64 = 0
+    trip_update_count: u64 = 0
+    vehicle_count: u64 = 0
+    alert_count: u64 = 0
+    deleted_count: u64 = 0
+    @std.Json(omit_empty: true)
+    sample_public_label: str = ""
+    @std.Json(omit_empty: true)
+    sample_static_gtfs_trip_id: str = ""
+}
+
+@derive(std.Json)
+struct RealtimeCheck {
+    feed: str
+    strategy: str = "feed-local trip_id + start_date -> validated namespaced static trip_id"
+    total_updates: u64 = 0
+    joinable_updates: u64 = 0
+    matched_updates: u64 = 0
+    match_rate: f64 = 0.0
+    namespace_format: str = "{feedMode}:{source_trip_id}"
+    matched_trip_ids: Vec<str> = []
+    unmatched_trip_ids: Vec<str> = []
+    warnings: Vec<str> = []
+}
+
+fn gtfs_realtime(o: Options, a: RealtimeArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    if a.feed is .None && !a.all {
+        let rows = [feed_row(f) for f in ptv.realtime.FEEDS]
+        if o.json { return print_json(FeedList { feeds: rows })? }
+        let table = Table.of(["ID", "MODE", "KIND", "URL"])
+        for r in rows { table.row([r.id.clone(), r.mode.clone(), r.kind.clone(), r.url.clone()]) }
+        return print(table.show())?
+    }
+    let feeds = [f.clone() for f in ptv.realtime.FEEDS if a.all || a.feed is .Some(id) && id == f.id]
+    if feeds.is_empty() { fail Failed { why: "there's no live feed called \"${a.feed ?? ""}\"; run 'ptv gtfs realtime' to list them" } }
+    let key = Settings.load(o)?.live_key()?
+    let asks = [live_question(key, f) for f in feeds]
+    let answers = fetch_all(asks)
+    let rows: Vec<FeedReport> = []
+    for i in 0..feeds.len() { rows.push(feed_report(feeds[i], answers[i])) }
+    if o.json { return print_json(FeedReports { feeds: rows })? }
+    let table = Table.of(["ID", "OK", "TIMESTAMP", "ENTITIES", "TRIPS", "VEHICLES", "ALERTS", "SAMPLE", "ERROR"])
+    for r in rows {
+        table.row([
+            r.id.clone(), "${r.ok}", r.feed_timestamp_utc.clone(), "${r.entity_count}", "${r.trip_update_count}", "${r.vehicle_count}", "${r.alert_count}", r.sample_public_label.clone(), r.error.clone()
+        ])
+    }
+    print(table.show())?
+}
+
+/// The Open Data key, for commands that can't answer without it.
+fn Settings.live_key(s: Settings) -> str needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let .Some(key) = s.open_data() else { fail Failed { why: "live feeds need an Open Data key; run 'ptv auth opendata login' or set PTV_OPENDATA_KEY_ID" } }
+    key
+}
+
+/// `train` rather than the operator's name.
+fn feed_mode(f: ptv.realtime.Feed) -> str { if f.network == "metro" { "train" } else { f.network.clone() } }
+
+fn feed_row(f: ptv.realtime.Feed) -> FeedRow {
+    FeedRow { id: f.id.clone(), mode: feed_mode(f), kind: f.kind.name(), title: f.title.clone(), url: f.url(), authentication: FeedKey { header: ptv.realtime.KEY_HEADER.clone(), required: true } }
+}
+
+fn feed_report(f: ptv.realtime.Feed, got: Result<Answer, Failed>) -> FeedReport needs { std.sys.Clock } {
+    let r = feed_row(f)
+    let out = FeedReport { id: r.id.clone(), mode: r.mode.clone(), kind: r.kind.clone(), title: r.title.clone(), url: r.url.clone(), authentication: FeedKey { header: r.authentication.header.clone(), required: true }, ok: false }
+    let l = try { hear(f, answered(got)?)? } catch { Failed { why } => { out.error = why.clone(); return out } }
+    out.ok = true
+    out.gtfs_realtime_version = tidy(l.now.version)
+    out.incrementality = if l.now.full { "FULL_DATASET" } else { "DIFFERENTIAL" }
+    if l.now.at is .Some(at) { out.feed_timestamp_utc = utc(at) }
+    out.entity_count = l.now.entities
+    out.deleted_count = l.now.deleted
+    out.trip_update_count = l.now.trips.len()
+    out.vehicle_count = l.now.vehicles.len()
+    out.alert_count = l.now.alerts.len()
+    for v in l.now.vehicles { if !v.label.is_empty() { out.sample_public_label = tidy(v.label); out.sample_static_gtfs_trip_id = v.trip.id.clone(); break } }
+    out
+}
+
+const SAMPLES: u64 = 10
+
+/// Counts how many live trips the timetable knows, which shows whether the two still share IDs.
+fn validate_realtime(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let s = Settings.load(o)?
+    let key = s.live_key()?
+    let t = read_pack(s.data_dir()?)?
+    let .Some(feed) = ptv.realtime.feed_for(2, .TripUpdates) else { fail Failed { why: "there's no live feed for trains" } }
+    let l = live(key, feed)?
+    let r = RealtimeCheck { feed: feed.id.clone() }
+    for u in l.now.trips {
+        r.total_updates += 1
+        if u.trip.id.is_empty() || u.trip.date.is_empty() { continue }
+        r.joinable_updates += 1
+        let id = "2:${u.trip.id}"
+        let known = if ptv.lookup.trip_called(t, id) is .Some(x) && ptv.clock.Day.parse(u.trip.date) is .Some(day) && ptv.lookup.covered(t, day) is .Some(n) { t.runs(t.trip_service[x].to_u64(), n) } else { false }
+        if known {
+            r.matched_updates += 1
+            if r.matched_trip_ids.len() < SAMPLES { r.matched_trip_ids.push(id) }
+        } else if r.unmatched_trip_ids.len() < SAMPLES { r.unmatched_trip_ids.push(u.trip.id.clone()) }
+    }
+    if r.total_updates > 0 { r.match_rate = r.matched_updates.to_f64() / r.total_updates.to_f64() }
+    if r.match_rate < 0.95 { r.warnings.push("the timetable knows fewer than 95% of the live trips") }
+    for w in r.warnings { note(w) }
+    if o.json { return print_json(r)? }
+    print("${r.feed}: ${r.matched_updates}/${r.total_updates} matched (${tenths(r.match_rate * 100.0)}%)\nStrategy: ${r.strategy}\n")?
+}

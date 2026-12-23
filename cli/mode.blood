@@ -71,8 +71,8 @@ fn mode_lines(o: Options, m: Mode) needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     print("${table.show()}\n${rows.len()} ${api_mode_name(m.number())} routes\n")?
 }
 
-/// The one line with this number, name or ID, or with this in its name.
-fn one_api_line(all: [ptv.api.Route], m: Mode, text: str) -> ptv.api.Route fails { Failed } {
+/// The one line with this number, name or ID, or with this in its name. `mode` only goes in messages.
+fn one_api_line(all: [ptv.api.Route], mode: str, text: str) -> ptv.api.Route fails { Failed } {
     let part = std.text.lower(text)
     let found: Vec<ptv.api.Route> = []
     for by in 0u64..4 {
@@ -88,16 +88,16 @@ fn one_api_line(all: [ptv.api.Route], m: Mode, text: str) -> ptv.api.Route fails
         if !found.is_empty() { break }
     }
     if found.len() == 1 { return found[0].clone() }
-    let mode = api_mode_name(m.number())
-    if found.is_empty() { fail Failed { why: "there's no $mode route called \"$text\"" } }
+    let kind = "$mode route".trim()
+    if found.is_empty() { fail Failed { why: "there's no $kind called \"$text\"" } }
     let table = Table { rows: [["  ${r.route_id}", tidy(r.route_number), tidy(r.route_name)] for r in limited(found, MOST_CHOICES)] }
     let more = if found.len() > MOST_CHOICES { "  and ${found.len() - MOST_CHOICES} more\n" } else { "" }
-    fail Failed { why: "which $mode route \"$text\"? Use its ID.\n${table.show()}$more".trim_end() }
+    fail Failed { why: "which $kind \"$text\"? Use its ID.\n${table.show()}$more".trim_end() }
 }
 
 fn mode_line(o: Options, m: Mode, name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
     let api = Settings.load(o)?.api()?
-    let line = one_api_line(api_lines(api, m)?.routes, m, name)?
+    let line = one_api_line(api_lines(api, m)?.routes, api_mode_name(m.number()), name)?
     let first = fetch_all([api.question("/v3/directions/route/${line.route_id}", []), api.question("/v3/disruptions/route/${line.route_id}", [])])
     let ways = api_answer<ptv.api.Directions>(first[0])?.directions
     ways.sort_by { a, b => a.direction_id.cmp(b.direction_id).then(tidy(a.direction_name).cmp(tidy(b.direction_name))) }
@@ -163,7 +163,7 @@ fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Optio
     let mode = m.number()
     // PTV's own number needs no looking up. A name could be several stops, so the timetable settles it.
     let (title, numbers): (str, Vec<i64>) = if digits(name) is .Some(n) { ("Stop $n", [n]) } else { numbered_stops(o, m, name)? }
-    let only = if route is .Some(r) { "/route/${one_api_line(api_lines(api, m)?.routes, m, r)?.route_id}" } else { "" }
+    let only = if route is .Some(r) { "/route/${one_api_line(api_lines(api, m)?.routes, api_mode_name(mode), r)?.route_id}" } else { "" }
     let most = if o.limit > 0 { o.limit } else { USUAL_DEPARTURES }
     let query = [("max_results", "$most"), ("expand", "1"), ("expand", "2"), ("expand", "3"), ("expand", "4"), ("expand", "5")]
     let asks = [api.question("/v3/departures/route_type/$mode/stop/$n$only", query) for n in numbers]

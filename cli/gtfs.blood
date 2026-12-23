@@ -1,6 +1,6 @@
 namespace ptvcli
 
-@derive(cli.Command, Copy)
+@derive(cli.Command)
 pub enum GtfsCommand {
     @cli.Command(help: "Check the upstream feed for a newer GTFS dataset")
     Check {
@@ -11,6 +11,10 @@ pub enum GtfsCommand {
     Status
     @cli.Command(help: "Download and ingest the latest PTV GTFS feed")
     Update { how: UpdateArgs }
+    @cli.Command(help: "Inspect Transport Victoria GTFS Realtime feeds")
+    Realtime { of: RealtimeArgs }
+    @cli.Command(help: "Check that live trips match the timetable's")
+    ValidateRealtime
 }
 
 @derive(cli.Command, Copy)
@@ -104,6 +108,8 @@ fn gtfs(o: Options, what: GtfsCommand) needs { std.sys.Stdio, std.sys.Fs, std.sy
         .Check { force } => gtfs_check(o, force)?
         .Status => gtfs_status(o)?
         .Update { how } => gtfs_update(o, how)?
+        .Realtime { of } => gtfs_realtime(o, of)?
+        .ValidateRealtime => validate_realtime(o)?
     }
 }
 

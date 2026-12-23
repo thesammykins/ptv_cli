@@ -42,13 +42,57 @@ struct Notice {
     non_endorsement: str = "ptv is an independent project and is not affiliated with or endorsed by Public Transport Victoria."
 }
 
-fn outlets(o: Options, a: OutletArgs) needs { std.sys.Stdio } fails { Failed } {
+fn outlets(o: Options, a: OutletArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let sold = find_outlets(Settings.load(o)?, std.text.join(a.term, " "), [])?
+    let saved = sold.status is .None
     let list = OutletList {
-        outlets: limited(saved_outlets(std.text.join(a.term, " ")), o.limit), status: Status { version: "static-v3-snapshot", health: 1 }
-        data_source: "v3_static_snapshot", snapshot_generated_at: .Some(OUTLETS_AT.clone()), source_notice: .Some(Notice {}), warnings: []
+        outlets: limited(sold.outlets, o.limit), status: sold.status ?? Status { version: "static-v3-snapshot", health: 1 }, warnings: sold.warnings.clone()
+        data_source: if saved { "v3_static_snapshot" } else { "ptv_api_v3" }, snapshot_generated_at: if saved { .Some(OUTLETS_AT.clone()) } else { .None }, source_notice: if saved { .Some(Notice {}) } else { .None }
     }
+    for w in list.warnings { note(w) }
     if o.json { return print_json(list)? }
     print(outlet_table(list.outlets).show())?
+}
+
+struct Sold {
+    outlets: Vec<Outlet>
+    /// The API's status, or `.None` when these are the bundled outlets.
+    status: Option<Status>
+    warnings: Vec<str>
+}
+
+/// Outlets that match, from the Timetable API when there are credentials for it, or else from the
+/// copy that comes with `ptv`. No text means all of them.
+fn find_outlets(s: Settings, term: str, modes: [i64]) -> Sold needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let text = term.trim()
+    let missing: Vec<str> = []
+    if s.api_if_set()? is .Some(api) {
+        let got: Option<(Vec<ptv.api.Outlet>, ptv.api.Status)> = try {
+            if text.is_empty() {
+                let all = api.ask<ptv.api.Outlets>("/v3/outlets", [])?
+                .Some((all.outlets.clone(), all.status.clone()))
+            } else {
+                let all = api.ask<ptv.api.Found>(search_path(text), mode_query(modes))?
+                .Some((all.outlets.clone(), all.status.clone()))
+            }
+        } catch { Failed { why } => { missing.push("showing the outlets that came with ptv: $why"); .None } }
+        if got is .Some((all, status)) {
+            let found = [Outlet {
+                outlet_name: tidy(x.outlet_name), outlet_business: tidy(x.outlet_business), outlet_suburb: tidy(x.outlet_suburb), outlet_latitude: x.outlet_latitude, outlet_longitude: x.outlet_longitude
+                outlet_distance: if x.outlet_distance == 0.0 { .None } else { .Some(x.outlet_distance) }
+            } for x in all]
+            found.sort_by { a, b => a.outlet_suburb.cmp(b.outlet_suburb).then(a.outlet_name.cmp(b.outlet_name)).then(a.outlet_business.cmp(b.outlet_business)) }
+            return Sold { outlets: found, status: .Some(api_status(status)), warnings: [] }
+        }
+    }
+    Sold { outlets: saved_outlets(text), status: .None, warnings: missing }
+}
+
+/// A slash in the text breaks PTV's signature, and many stop names have one.
+fn search_path(text: str) -> str {
+    let path = "/v3/search/"
+    std.url.encode_component(mut path, tidy(text.replace("/", " ")))
+    path
 }
 
 fn outlet_table(all: [Outlet]) -> Table {

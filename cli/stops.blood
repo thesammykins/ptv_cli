@@ -128,7 +128,7 @@ fn one_place(t: ptv.pack.Timetable, name: str, modes: [u64]) -> u64 fails { Fail
 }
 
 /// The stops at one place, with what to call it. A stop's own ID means that stop alone, or its
-/// whole station.
+/// whole station. So does its PTV number, unless that is also the number of the place.
 fn stops_at(t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) fails { Failed } {
     if name.contains(":") {
         for s in 0..t.stops.len() {
@@ -138,5 +138,7 @@ fn stops_at(t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) f
         }
     }
     let p = one_place(t, name, modes)?
-    (ptv.place.title(t, p), [s for s in t.places[p].stops if ptv.lookup.wanted(modes, ptv.lookup.mode_of(t.stops[s].id))])
+    let here = [s for s in t.places[p].stops if ptv.lookup.wanted(modes, ptv.lookup.mode_of(t.stops[s].id))]
+    let numbered = [s for s in here if name.trim() == "${ptv_number(t.stops[s])}"]
+    (ptv.place.title(t, p), if numbered.is_empty() || name.trim() == "${t.places[p].id}" { here } else { numbered })
 }

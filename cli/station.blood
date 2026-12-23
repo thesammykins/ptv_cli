@@ -1,0 +1,299 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct StationArgs {
+    @cli.Command(help: "filter by mode", value_name: "MODE", last_wins: true)
+    mode: Option<str>
+    @cli.Command(positional: true, value_name: "STOP")
+    stop: Vec<str>
+}
+
+@derive(std.Json)
+struct StationPage {
+    stop: Station
+    disruptions: Map<str, Disruption>
+    status: Status
+    time_zone: str = "Australia/Melbourne"
+    data_source: str
+    freshness: Freshness
+    @std.Json(omit_empty: true)
+    warnings: Vec<str>
+}
+
+@derive(std.Json)
+struct Station {
+    stop_id: i64
+    ptv_stop_id: i64
+    stop_name: str
+    route_type: i64
+    @std.Json(omit_empty: true)
+    station_type: str
+    @std.Json(omit_empty: true)
+    station_description: str
+    stop_latitude: f64
+    stop_longitude: f64
+    @std.Json(omit_empty: true)
+    stop_landmark: str
+    @std.Json(omit_empty: true)
+    stop_amenities: Option<ptv.api.Amenities>
+    @std.Json(omit_empty: true)
+    stop_accessibility: Option<Access>
+    /// The hours that staff are there, such as `monday_am_from`.
+    @std.Json(omit_empty: true)
+    stop_staffing: Map<str, str>
+    routes: Vec<ApiLine>
+    @std.Json(omit_empty: true)
+    disruption_ids: Vec<i64>
+    @std.Json(omit_empty: true)
+    ptv_disruption_ids: Vec<i64>
+    gtfs_stop_id: str
+    /// 0 a stop, 1 a station.
+    @std.Json(omit_empty: true)
+    location_type: Option<u64>
+    /// 1 step-free, 2 not.
+    @std.Json(omit_empty: true)
+    wheelchair_boarding: Option<u64>
+    @std.Json(omit_empty: true)
+    transfers: Vec<StationWalk>
+    @std.Json(omit_empty: true)
+    pathways: Vec<StationWalkway>
+}
+
+@derive(std.Json)
+struct Access {
+    @std.Json(omit_empty: true)
+    lighting: Option<bool>
+    @std.Json(omit_empty: true)
+    platform_number: Option<i64>
+    @std.Json(omit_empty: true)
+    audio_customer_information: Option<bool>
+    @std.Json(omit_empty: true)
+    escalator: Option<bool>
+    @std.Json(omit_empty: true)
+    hearing_loop: Option<bool>
+    @std.Json(omit_empty: true)
+    lift: Option<bool>
+    @std.Json(omit_empty: true)
+    stairs: Option<bool>
+    @std.Json(omit_empty: true)
+    stop_accessible: Option<bool>
+    @std.Json(omit_empty: true)
+    tactile_ground_surface_indicator: Option<bool>
+    @std.Json(omit_empty: true)
+    waiting_room: Option<bool>
+    @std.Json(omit_empty: true)
+    wheelchair: Map<str, bool>
+}
+
+/// A walk to a stop close by, worked out from how far apart the two are.
+@derive(std.Json)
+struct StationWalk {
+    from_stop_id: str
+    to_stop_id: str
+    transfer_type: u64 = 2
+    min_transfer_time: u32
+    source: str = "proximity"
+}
+
+/// A walkway that the publisher mapped inside the station.
+@derive(std.Json)
+struct StationWalkway {
+    pathway_id: str
+    from_stop_id: str
+    to_stop_id: str
+    pathway_mode: u64
+    is_bidirectional: bool
+    @std.Json(omit_empty: true)
+    length: Option<f64>
+    @std.Json(omit_empty: true)
+    traversal_time: Option<u32>
+    @std.Json(omit_empty: true)
+    signposted_as: str
+    @std.Json(omit_empty: true)
+    reversed_signposted_as: str
+}
+
+fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let modes = if a.mode is .Some(m) { read_modes([m.clone()])? } else { [] }
+    let name = words(a.stop, "STOP")?
+    let zone = melbourne()?
+    let d = open(o)?
+    let (title, stops) = stops_at(d.t, name, modes)?
+    let page = StationPage {
+        stop: station_from_timetable(d.t, name, title, stops), disruptions: Map.new(), status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
+    }
+    if Settings.load(o)?.api_if_set()? is .Some(api) {
+        // The API has a page for each mode at a station, and each names that mode's lines.
+        let pages: Vec<(i64, i64)> = []
+        for s in ptv.lookup.shown(d.t, stops) {
+            let one = (route_type(ptv.lookup.mode_of(d.t.stops[s].id)).to_i64(), ptv_number(d.t.stops[s]).to_i64())
+            if one.1 > 0 && !pages.contains(one) { pages.push(one) }
+        }
+        let query = [("stop_amenities", "true"), ("stop_accessibility", "true"), ("stop_staffing", "true"), ("stop_disruptions", "true")]
+        let asks = [api.question("/v3/stops/${p.1}/route_type/${p.0}", query) for p in pages]
+        let heard = false
+        for got in fetch_all(asks) {
+            let more = try { api_answer<ptv.api.StopPage>(got)? } catch { Failed { why } => { page.warnings.push("facilities are missing: $why"); continue } }
+            page.add(zone, d.t, more)
+            heard = true
+        }
+        if heard { page.data_source = "gtfs_static+v3_facilities"; page.warnings = [] }
+    } else {
+        page.warnings.push("facilities need Timetable API credentials; run 'ptv auth login'")
+    }
+    for w in page.warnings { note(w) }
+    if o.json { return print_json(page)? }
+    print(station_text(page))?
+}
+
+/// The station and everything that calls there. A corner has a number for each side, so the one
+/// that was asked for by its number comes first.
+fn station_from_timetable(t: ptv.pack.Timetable, asked: str, title: str, stops: [u64]) -> Station {
+    let rows = ptv.lookup.shown(t, stops)
+    let main = rows[rows.find_index({ s => "${ptv_number(t.stops[s])}" == asked.trim() }) ?? 0]
+    let s = t.stops[main]
+    let here: Set<u64> = Set.new()
+    for x in stops { here.insert(x) }
+    let at = s.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
+    let mapped: Set<(u64, u64)> = Set.new()
+    for w in t.walkways { mapped.insert((w.from, w.to)); if w.both_ways { mapped.insert((w.to, w.from)) } }
+    let transfers: Vec<StationWalk> = []
+    for from in 0..t.stops.len() {
+        for i in t.walks_from[from].to_u64()..t.walks_from[from + 1].to_u64() {
+            let to = t.walk_to[i].to_u64()
+            if (!here.contains(from) && !here.contains(to)) || mapped.contains((from, to)) { continue }
+            transfers.push(StationWalk { from_stop_id: t.stops[from].id.clone(), to_stop_id: t.stops[to].id.clone(), min_transfer_time: t.walk_seconds[i] })
+        }
+    }
+    Station {
+        stop_id: ptv_number(s).to_i64(), ptv_stop_id: ptv_number(s).to_i64(), stop_name: title.clone(), route_type: route_type(ptv.lookup.mode_of(s.id)).to_i64()
+        station_type: "", station_description: "", stop_latitude: at.lat, stop_longitude: at.lon, stop_landmark: "", stop_amenities: .None, stop_accessibility: .None, stop_staffing: Map.new()
+        routes: [timetable_line(t.routes[r]) for r in ptv.lookup.routes_at(t, stops)], disruption_ids: [], ptv_disruption_ids: [], gtfs_stop_id: s.id.clone()
+        location_type: if s.kind is .Station { .Some(1) } else { .None }
+        wheelchair_boarding: match s.wheelchair { .Unknown => .None, .StepFree => .Some(1), .Not => .Some(2) }
+        transfers
+        pathways: [StationWalkway {
+            pathway_id: w.id.clone(), from_stop_id: t.stops[w.from].id.clone(), to_stop_id: t.stops[w.to].id.clone(), pathway_mode: w.kind, is_bidirectional: w.both_ways
+            length: w.metres, traversal_time: w.seconds, signposted_as: w.sign.clone(), reversed_signposted_as: w.sign_back.clone()
+        } for w in t.walkways if here.contains(w.from) || here.contains(w.to)]
+    }
+}
+
+/// Takes in one of the API's pages about the station. The first page that has something keeps it.
+fn StationPage.add(mut p: StationPage, zone: time.TimeZone, t: ptv.pack.Timetable, more: ptv.api.StopPage) {
+    let s = more.stop
+    if p.stop.station_type.is_empty() { p.stop.station_type = tidy(s.station_type) }
+    if p.stop.station_description.is_empty() { p.stop.station_description = tidy(s.station_description) }
+    if p.stop.stop_landmark.is_empty() { p.stop.stop_landmark = tidy(s.stop_landmark) }
+    if p.stop.stop_amenities is .None && s.stop_amenities is .Some(a) {
+        let parking = tidy(a.car_parking)
+        if a.toilet is .Some(_) || a.taxi_rank is .Some(_) || a.cctv is .Some(_) || !parking.is_empty() {
+            p.stop.stop_amenities = .Some(ptv.api.Amenities { toilet: a.toilet, taxi_rank: a.taxi_rank, car_parking: parking, cctv: a.cctv })
+        }
+    }
+    if p.stop.stop_accessibility is .None && s.stop_accessibility is .Some(a) {
+        let wheelchair: Map<str, bool> = Map.new()
+        for (label, key, theirs) in WHEELCHAIR { if a.wheelchair.lookup(theirs) is .Some(has) { wheelchair.insert(key.clone(), has) } }
+        let access = Access {
+            lighting: a.lighting, platform_number: a.platform_number, audio_customer_information: a.audio_customer_information, escalator: a.escalator, hearing_loop: a.hearing_loop, lift: a.lift
+            stairs: a.stairs, stop_accessible: a.stop_accessible, tactile_ground_surface_indicator: a.tactile_ground_surface_indicator, waiting_room: a.waiting_room, wheelchair
+        }
+        if !access.lines().is_empty() { p.stop.stop_accessibility = .Some(access) }
+    }
+    if p.stop.stop_staffing.is_empty() {
+        for (short, long) in DAYS {
+            for part in ["am_from", "am_to", "pm_from", "pm_to"] {
+                // PTV's own name for Wednesday evenings has a capital.
+                let hours = tidy(s.stop_staffing.lookup("${short}_$part") ?? s.stop_staffing.lookup("${short}_${part.replace("_to", "_To")}") ?? "")
+                if !hours.is_empty() { p.stop.stop_staffing.insert("${long}_$part", hours) }
+            }
+        }
+        for part in ["from", "to", "additional_text"] {
+            let hours = tidy(s.stop_staffing.lookup("ph_$part") ?? "")
+            if !hours.is_empty() { p.stop.stop_staffing.insert("public_holiday_$part", hours) }
+        }
+    }
+    for r in s.routes {
+        for i in 0..p.stop.routes.len() {
+            if p.stop.routes[i].ptv_route_id != 0 { continue }
+            let known = t.routes.find_index({ x => x.id == p.stop.routes[i].route_gtfs_id }) ?? continue
+            if same_line(r, t.routes[known]) { p.stop.routes[i].route_id = r.route_id; p.stop.routes[i].ptv_route_id = r.route_id }
+        }
+    }
+    for n in s.disruption_ids { if !p.stop.disruption_ids.contains(n) { p.stop.disruption_ids.push(n); p.stop.ptv_disruption_ids.push(n) } }
+    for i in 0..more.disruptions.len() { p.disruptions.insert(more.disruptions.keys_view()[i].clone(), disruption(zone, more.disruptions.values_view()[i])) }
+    p.status = api_status(more.status)
+}
+
+const DAYS: [(str, str); 7] = [("mon", "monday"), ("tue", "tuesday"), ("wed", "wednesday"), ("thu", "thursday"), ("fri", "friday"), ("sat", "saturday"), ("sun", "sunday")]
+
+/// What to call each thing for wheelchair users, in the output and in the API.
+const WHEELCHAIR: [(str, str, str); 11] = [
+    ("Accessible ramp", "accessible_ramp", "accessible_ramp"), ("Parking", "parking", "parking"), ("Telephone", "telephone", "telephone"), ("Toilet", "toilet", "toilet")
+    ("Low ticket counter", "low_ticket_counter", "low_ticket_counter"), ("Manoeuvring space", "manoeuvring", "manouvering"), ("Raised platform", "raised_platform", "raised_platform")
+    ("Ramp", "ramp", "ramp"), ("Secondary path", "secondary_path", "secondary_path"), ("Raised platform shelter", "raised_platform_shelter", "raised_platform_shelther"), ("Steep ramp", "steep_ramp", "steep_ramp")
+]
+
+fn station_text(p: StationPage) -> str {
+    let s = p.stop
+    let out = "${clean(s.stop_name)}\nStop ID: ${s.stop_id}   Mode: ${api_mode_name(s.route_type)}\n"
+    if !s.station_type.is_empty() { out.push("Type: ${s.station_type}\n") }
+    if !s.station_description.is_empty() { out.push("${s.station_description}\n") }
+    if !s.stop_landmark.is_empty() { out.push("Landmark: ${s.stop_landmark}\n") }
+    if s.stop_amenities is .Some(a) {
+        out.push("\nAmenities\n${has("Toilet", a.toilet)}${has("Taxi rank", a.taxi_rank)}")
+        if !a.car_parking.is_empty() { out.push("  Car parking: ${a.car_parking}\n") }
+        out.push(has("CCTV", a.cctv))
+    }
+    if s.stop_accessibility is .Some(a) { out.push("\nAccessibility\n${a.lines()}") }
+    if !s.stop_staffing.is_empty() {
+        out.push("\nStaffing\n")
+        for (_, day) in DAYS { for half in ["am", "pm"] { out.push(hours("${std.text.upper(day[..1])}${day[1..]} ${std.text.upper(half)}", s.stop_staffing, "${day}_${half}_")) } }
+        out.push(hours("Public holiday", s.stop_staffing, "public_holiday_"))
+        if s.stop_staffing.lookup("public_holiday_additional_text") is .Some(more) { out.push("  Public holiday note: $more\n") }
+    }
+    if !p.disruptions.is_empty() {
+        out.push("\nDisruptions\n")
+        let keys = p.disruptions.keys()
+        keys.sort()
+        for k in keys {
+            let x = p.disruptions.get_view(k) ?? continue
+            let gap = if x.disruption_status.is_empty() || x.disruption_type.is_empty() { "" } else { ", " }
+            let kinds = "${x.disruption_status}$gap${x.disruption_type}"
+            out.push("  ${x.title}${if kinds.is_empty() { "" } else { " ($kinds)" }}\n")
+            out.push("${detail("Description", x.description)}${detail("From", x.from_date)}${detail("To", x.to_date)}")
+            out.push("${detail("Published", x.published_on)}${detail("Updated", x.last_updated)}${detail("URL", x.url)}")
+        }
+    }
+    if !s.routes.is_empty() {
+        let table = Table.of(["ID", "NUMBER", "NAME", "MODE"])
+        for r in s.routes { table.row(["${r.route_id}", r.route_number.clone(), r.route_name.clone(), api_mode_name(r.route_type)]) }
+        out.push("\nRoutes serving this stop\n${table.show()}")
+    }
+    out
+}
+
+/// The parts of a station that the API says it does or doesn't have.
+fn Access.lines(a: Access) -> str {
+    let out = has("Accessible stop", a.stop_accessible)
+    if a.platform_number is .Some(n) { out.push("  Platform: $n\n") }
+    out.push("${has("Lighting", a.lighting)}${has("Audio customer information", a.audio_customer_information)}${has("Escalator", a.escalator)}${has("Hearing loop", a.hearing_loop)}${has("Lift", a.lift)}")
+    out.push("${has("Stairs", a.stairs)}${has("Tactile ground surface indicator", a.tactile_ground_surface_indicator)}${has("Waiting room", a.waiting_room)}")
+    if a.wheelchair.is_empty() { return out }
+    out.push("  Wheelchair facilities\n")
+    for (label, key, _) in WHEELCHAIR { out.push(has("  $label", a.wheelchair.lookup(key))) }
+    out
+}
+
+fn detail(label: str, text: str) -> str { if text.is_empty() { "" } else { "    $label: $text\n" } }
+
+fn has(label: str, it: Option<bool>) -> str { if it is .Some(yes) { "  $label: ${if yes { "Yes" } else { "No" }}\n" } else { "" } }
+
+fn hours(label: str, all: Map<str, str>, key: str) -> str {
+    match (all.lookup("${key}from"), all.lookup("${key}to")) {
+        (.Some(a), .Some(b)) => "  $label: $a-$b\n"
+        (.Some(a), .None) => "  $label: from $a\n"
+        (.None, .Some(b)) => "  $label: until $b\n"
+        (.None, .None) => ""
+    }
+}

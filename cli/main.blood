@@ -30,10 +30,18 @@ pub enum Command {
     Search { of: SearchArgs }
     @cli.Command(help: "List or search myki ticket outlets")
     Outlets { of: OutletArgs }
+    @cli.Command(help: "Show facilities and platforms for a station/stop")
+    Station { of: StationArgs }
+    @cli.Command(help: "Show how soon the next services depart a stop (real-time)")
+    Next { of: NextArgs }
     @cli.Command(help: "Show scheduled departures for a stop")
     Timetable { of: TimetableArgs }
     @cli.Command(help: "Show a scheduled trip stopping pattern")
     Trip { of: TripArgs }
+    @cli.Command(help: "Track a scheduled trip with Open Data realtime updates")
+    Track { of: TrackArgs }
+    @cli.Command(help: "Find the best available live information for a vehicle", alias: "vehicles")
+    Vehicle { of: VehicleArgs }
     @cli.Command(help: "View current and planned service disruptions")
     Disruptions { of: DisruptionArgs }
     @cli.Command(help: "Estimate a myki fare by zone")
@@ -69,8 +77,12 @@ pub fn main() -> u8 {
                 .Stops { what } => stops(a.options, what)?
                 .Search { of } => search(a.options, of)?
                 .Outlets { of } => outlets(a.options, of)?
+                .Station { of } => station(a.options, of)?
+                .Next { of } => next(a.options, of)?
                 .Timetable { of } => timetable(a.options, of)?
                 .Trip { of } => trip(a.options, of)?
+                .Track { of } => track(a.options, of)?
+                .Vehicle { of } => vehicle(a.options, of)?
                 .Disruptions { of } => disruptions(a.options, of)?
                 .Fare { of } => fare(a.options, of)?
                 .Train { what } => by_mode(a.options, .Train, what)?
