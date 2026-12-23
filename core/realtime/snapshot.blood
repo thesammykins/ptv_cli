@@ -1,0 +1,333 @@
+namespace ptv.realtime
+
+// Field numbers come from https://gtfs.org/documentation/realtime/proto. Unknown ones are skipped.
+
+/// Everything one feed said at one moment. Times are Unix seconds.
+pub struct Snapshot {
+    pub version: str
+    pub full: bool
+    pub at: Option<i64>
+    pub entities: u64
+    pub trips: Vec<TripUpdate>
+    pub vehicles: Vec<Vehicle>
+    pub alerts: Vec<Alert>
+}
+
+/// How one trip is running. Its ID is the static feed's, without the mode in front.
+pub struct TripUpdate {
+    pub trip: Trip
+    pub calls: Vec<CallUpdate>
+}
+
+pub struct Trip {
+    pub id: str
+    pub route: str
+    /// The service day it belongs to, as `YYYYMMDD`.
+    pub date: str
+    pub start_time: str
+    pub state: TripState
+}
+
+@derive(Copy, Eq)
+pub enum TripState { Scheduled, Added, Unscheduled, Canceled, Replacement, Duplicated, Deleted, New }
+
+pub fn TripState.name(s: TripState) -> str {
+    match s {
+        .Scheduled => "SCHEDULED", .Added => "ADDED", .Unscheduled => "UNSCHEDULED", .Canceled => "CANCELED"
+        .Replacement => "REPLACEMENT", .Duplicated => "DUPLICATED", .Deleted => "DELETED", .New => "NEW"
+    }
+}
+
+/// What changes at one stop. Either the stop or its place along the trip can be left out.
+pub struct CallUpdate {
+    pub stop: str
+    pub sequence: Option<u64>
+    pub arrives: Event
+    pub departs: Event
+    pub state: CallState
+}
+
+/// A feed can give a time, how many seconds late that is, or both.
+@derive(Copy)
+pub struct Event {
+    pub at: Option<i64>
+    pub delay: Option<i64>
+}
+
+@derive(Copy, Eq)
+pub enum CallState { Scheduled, Skipped, NoData, Unscheduled }
+
+pub fn CallState.name(s: CallState) -> str { match s { .Scheduled => "SCHEDULED", .Skipped => "SKIPPED", .NoData => "NO_DATA", .Unscheduled => "UNSCHEDULED" } }
+
+pub struct Vehicle {
+    pub entity: str
+    pub trip: Trip
+    /// What is painted on it. The feed's own ID for the vehicle is internal, so it isn't read.
+    pub label: str
+    pub plate: str
+    pub stop: str
+    /// `INCOMING_AT`, `STOPPED_AT` or `IN_TRANSIT_TO`, or empty.
+    pub status: str
+    pub occupancy: str
+    pub at: Option<i64>
+    pub latitude: Option<f64>
+    pub longitude: Option<f64>
+    pub bearing: Option<f64>
+    /// Metres a second.
+    pub speed: Option<f64>
+}
+
+pub struct Alert {
+    pub entity: str
+    pub cause: str
+    pub effect: str
+    pub periods: Vec<Period>
+    pub affects: Vec<Affected>
+    pub title: str
+    pub description: str
+    pub url: str
+}
+
+@derive(Copy)
+pub struct Period {
+    pub start: Option<i64>
+    pub end: Option<i64>
+}
+
+/// Static feed IDs without the mode in front. Any of them can be empty.
+pub struct Affected {
+    pub route: str
+    pub stop: str
+    pub trip: str
+}
+
+/// Reads a GTFS Realtime feed.
+pub fn read(bytes: [u8]) -> Snapshot fails { Broken } {
+    let s = Snapshot { version: "", full: true, at: .None, entities: 0, trips: [], vehicles: [], alerts: [] }
+    let r = std.bytes.Reader.new(bytes)
+    let headed = false
+    while next_field(mut r)? is .Some(f) {
+        match f.number {
+            1 => { header(f.value.inside()?, mut s)?; headed = true }
+            2 => entity(f.value.inside()?, mut s)?
+            _ => {}
+        }
+    }
+    // An empty message and most short pieces of text also pass for protobuf.
+    if !headed { fail Broken {} }
+    s
+}
+
+fn header(r: std.bytes.Reader, mut s: Snapshot) fails { Broken } {
+    let rest = r
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => s.version = f.value.text()?
+            2 => s.full = f.value.number()? == 0
+            3 => s.at = moment(f.value)?
+            _ => {}
+        }
+    }
+}
+
+/// Feeds write 0 when they don't know a time.
+fn moment(v: Value) -> Option<i64> fails { Broken } {
+    let at = v.signed()?
+    if at > 0 { .Some(at) } else { .None }
+}
+
+fn entity(r: std.bytes.Reader, mut s: Snapshot) fails { Broken } {
+    s.entities += 1
+    let names = r
+    let id = ""
+    while next_field(mut names)? is .Some(f) {
+        if f.number == 1 { id = f.value.text()? }
+        if f.number == 2 && f.value.number()? != 0 { return () }
+    }
+    let rest = r
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            3 => s.trips.push(trip_update(f.value.inside()?)?)
+            4 => s.vehicles.push(vehicle(f.value.inside()?, id)?)
+            5 => s.alerts.push(alert(f.value.inside()?, id)?)
+            _ => {}
+        }
+    }
+}
+
+fn trip_update(r: std.bytes.Reader) -> TripUpdate fails { Broken } {
+    let rest = r
+    let u = TripUpdate { trip: no_trip(), calls: [] }
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => u.trip = trip(f.value.inside()?)?
+            2 => u.calls.push(call_update(f.value.inside()?)?)
+            _ => {}
+        }
+    }
+    u
+}
+
+fn no_trip() -> Trip { Trip { id: "", route: "", date: "", start_time: "", state: .Scheduled } }
+
+fn trip(r: std.bytes.Reader) -> Trip fails { Broken } {
+    let rest = r
+    let t = no_trip()
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => t.id = f.value.text()?
+            2 => t.start_time = f.value.text()?
+            3 => t.date = f.value.text()?
+            4 => t.state = match f.value.number()? { 1 => .Added, 2 => .Unscheduled, 3 => .Canceled, 5 => .Replacement, 6 => .Duplicated, 7 => .Deleted, 8 => .New, _ => .Scheduled }
+            5 => t.route = f.value.text()?
+            _ => {}
+        }
+    }
+    t
+}
+
+fn call_update(r: std.bytes.Reader) -> CallUpdate fails { Broken } {
+    let rest = r
+    let c = CallUpdate { stop: "", sequence: .None, arrives: no_event(), departs: no_event(), state: .Scheduled }
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => c.sequence = .Some(f.value.number()?)
+            2 => c.arrives = event(f.value.inside()?)?
+            3 => c.departs = event(f.value.inside()?)?
+            4 => c.stop = f.value.text()?
+            5 => c.state = match f.value.number()? { 1 => .Skipped, 2 => .NoData, 3 => .Unscheduled, _ => .Scheduled }
+            _ => {}
+        }
+    }
+    c
+}
+
+fn no_event() -> Event { Event { at: .None, delay: .None } }
+
+fn event(r: std.bytes.Reader) -> Event fails { Broken } {
+    let rest = r
+    let e = no_event()
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => e.delay = .Some(f.value.signed()?)
+            2 => e.at = moment(f.value)?
+            _ => {}
+        }
+    }
+    e
+}
+
+fn vehicle(r: std.bytes.Reader, entity: str) -> Vehicle fails { Broken } {
+    let rest = r
+    let v = Vehicle {
+        entity: entity.clone(), trip: no_trip(), label: "", plate: "", stop: "", status: "", occupancy: "", at: .None
+        latitude: .None, longitude: .None, bearing: .None, speed: .None
+    }
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => v.trip = trip(f.value.inside()?)?
+            2 => {
+                let position = f.value.inside()?
+                while next_field(mut position)? is .Some(p) {
+                    match p.number {
+                        1 => v.latitude = .Some(p.value.float()?)
+                        2 => v.longitude = .Some(p.value.float()?)
+                        3 => v.bearing = .Some(p.value.float()?)
+                        5 => v.speed = .Some(p.value.float()?)
+                        _ => {}
+                    }
+                }
+            }
+            4 => v.status = one_of(["INCOMING_AT", "STOPPED_AT", "IN_TRANSIT_TO"], f.value.number()?)
+            5 => v.at = moment(f.value)?
+            7 => v.stop = f.value.text()?
+            8 => {
+                let painted = f.value.inside()?
+                while next_field(mut painted)? is .Some(p) {
+                    match p.number {
+                        2 => v.label = p.value.text()?
+                        3 => v.plate = p.value.text()?
+                        _ => {}
+                    }
+                }
+            }
+            9 => v.occupancy = one_of([
+                "EMPTY", "MANY_SEATS_AVAILABLE", "FEW_SEATS_AVAILABLE", "STANDING_ROOM_ONLY", "CRUSHED_STANDING_ROOM_ONLY"
+                "FULL", "NOT_ACCEPTING_PASSENGERS", "NO_DATA_AVAILABLE", "NOT_BOARDABLE"
+            ], f.value.number()?)
+            _ => {}
+        }
+    }
+    v
+}
+
+fn one_of(names: [str], n: u64) -> str { if n < names.len() { names[n].clone() } else { "" } }
+
+fn alert(r: std.bytes.Reader, entity: str) -> Alert fails { Broken } {
+    let rest = r
+    let a = Alert { entity: entity.clone(), cause: "UNKNOWN_CAUSE", effect: "UNKNOWN_EFFECT", periods: [], affects: [], title: "", description: "", url: "" }
+    while next_field(mut rest)? is .Some(f) {
+        match f.number {
+            1 => {
+                let p = Period { start: .None, end: .None }
+                let period = f.value.inside()?
+                while next_field(mut period)? is .Some(x) {
+                    match x.number {
+                        1 => p.start = moment(x.value)?
+                        2 => p.end = moment(x.value)?
+                        _ => {}
+                    }
+                }
+                a.periods.push(p)
+            }
+            5 => {
+                let who = Affected { route: "", stop: "", trip: "" }
+                let selector = f.value.inside()?
+                while next_field(mut selector)? is .Some(x) {
+                    match x.number {
+                        2 => who.route = x.value.text()?
+                        4 => who.trip = trip(x.value.inside()?)?.id
+                        5 => who.stop = x.value.text()?
+                        _ => {}
+                    }
+                }
+                a.affects.push(who)
+            }
+            6 => a.cause = one_of([
+                "", "UNKNOWN_CAUSE", "OTHER_CAUSE", "TECHNICAL_PROBLEM", "STRIKE", "DEMONSTRATION", "ACCIDENT", "HOLIDAY", "WEATHER"
+                "MAINTENANCE", "CONSTRUCTION", "POLICE_ACTIVITY", "MEDICAL_EMERGENCY"
+            ], f.value.number()?)
+            7 => a.effect = one_of([
+                "", "NO_SERVICE", "REDUCED_SERVICE", "SIGNIFICANT_DELAYS", "DETOUR", "ADDITIONAL_SERVICE", "MODIFIED_SERVICE", "OTHER_EFFECT"
+                "UNKNOWN_EFFECT", "STOP_MOVED", "NO_EFFECT", "ACCESSIBILITY_ISSUE"
+            ], f.value.number()?)
+            8 => a.url = english(f.value.inside()?)?
+            10 => a.title = english(f.value.inside()?)?
+            11 => a.description = english(f.value.inside()?)?
+            _ => {}
+        }
+    }
+    a
+}
+
+/// The English translation, or the first one when none says it is English.
+fn english(r: std.bytes.Reader) -> str fails { Broken } {
+    let rest = r
+    let first = ""
+    while next_field(mut rest)? is .Some(f) {
+        if f.number != 1 { continue }
+        let (text, language) = ("", "")
+        let translation = f.value.inside()?
+        while next_field(mut translation)? is .Some(x) {
+            match x.number {
+                1 => text = x.value.text()?
+                2 => language = std.text.lower(x.value.text()?)
+                _ => {}
+            }
+        }
+        if text.trim().is_empty() { continue }
+        if language == "en" || language == "en-us" { return text }
+        if first.is_empty() { first = text }
+    }
+    first
+}

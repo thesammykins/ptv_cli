@@ -1,0 +1,57 @@
+namespace ptv.realtime
+
+/// The feed isn't a protobuf message, or stops halfway through one.
+@derive(Copy)
+pub struct Broken {}
+
+/// One field of a protobuf message, as https://protobuf.dev/programming-guides/encoding describes.
+@derive(Copy)
+struct Field {
+    number: u64
+    value: Value
+}
+
+@derive(Copy)
+enum Value {
+    /// A whole number, a yes or no, or a choice from a list.
+    Number(u64)
+    Float(f32)
+    /// Text, or a message inside this one.
+    Bytes([u8])
+    /// A kind that no GTFS Realtime field we read uses.
+    Other
+}
+
+fn next_field(mut r: std.bytes.Reader) -> Option<Field> fails { Broken } {
+    if r.is_empty() { return .None }
+    let tag = varint(mut r)?
+    let value = match tag & 7 {
+        0 => Value.Number(varint(mut r)?)
+        1 => { let _ = r.skip(8) else { fail Broken {} }; Value.Other }
+        2 => { let .Some(b) = r.take(varint(mut r)?) else { fail Broken {} }; Value.Bytes(b) }
+        5 => { let .Some(x) = r.u32_le() else { fail Broken {} }; Value.Float(std.f32.from_bits(x)) }
+        _ => fail Broken {}
+    }
+    .Some(Field { number: tag >> 3, value })
+}
+
+fn varint(mut r: std.bytes.Reader) -> u64 fails { Broken } {
+    let n: u64 = 0
+    for i in 0u64..10 {
+        let .Some(b) = r.u8() else { fail Broken {} }
+        n = n | (b & 127).to_u64() << i * 7
+        if b < 128 { return n }
+    }
+    fail Broken {}
+}
+
+fn Value.number(v: Value) -> u64 fails { Broken } { if v is .Number(n) { n } else { fail Broken {} } }
+
+/// A number that can be below zero. Protobuf writes those as the same bits in a `u64`.
+fn Value.signed(v: Value) -> i64 fails { Broken } { v.number()?.to_i64() }
+
+fn Value.float(v: Value) -> f64 fails { Broken } { if v is .Float(x) { x.to_f64() } else { fail Broken {} } }
+
+fn Value.text(v: Value) -> str fails { Broken } { if v is .Bytes(b) { std.text.from_utf8_lossy(b) } else { fail Broken {} } }
+
+fn Value.inside(v: Value) -> std.bytes.Reader fails { Broken } { if v is .Bytes(b) { std.bytes.Reader.new(b) } else { fail Broken {} } }

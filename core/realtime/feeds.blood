@@ -1,0 +1,43 @@
+namespace ptv.realtime
+
+@derive(Copy, Eq)
+pub enum Kind { TripUpdates, VehiclePositions, ServiceAlerts }
+
+pub fn Kind.name(k: Kind) -> str { match k { .TripUpdates => "trip_updates", .VehiclePositions => "vehicle_positions", .ServiceAlerts => "service_alerts" } }
+
+/// One of Transport Victoria's live feeds.
+pub struct Feed {
+    /// Such as `metro-trip-updates`.
+    pub id: str
+    /// `metro`, `tram`, `bus` or `vline`.
+    pub network: str
+    pub kind: Kind
+    pub title: str
+}
+
+const SITE: str = "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/"
+
+/// The header that carries the key. The gateway refuses the names its own documents give.
+pub const KEY_HEADER: str = "KeyID"
+
+pub const FEEDS: [Feed; 10] = [
+    Feed { id: "metro-trip-updates", network: "metro", kind: .TripUpdates, title: "Metro Train trip updates" }
+    Feed { id: "metro-vehicle-positions", network: "metro", kind: .VehiclePositions, title: "Metro Train vehicle positions" }
+    Feed { id: "metro-service-alerts", network: "metro", kind: .ServiceAlerts, title: "Metro Train service alerts" }
+    Feed { id: "tram-trip-updates", network: "tram", kind: .TripUpdates, title: "Yarra Trams trip updates" }
+    Feed { id: "tram-vehicle-positions", network: "tram", kind: .VehiclePositions, title: "Yarra Trams vehicle positions" }
+    Feed { id: "tram-service-alerts", network: "tram", kind: .ServiceAlerts, title: "Yarra Trams service alerts" }
+    Feed { id: "bus-trip-updates", network: "bus", kind: .TripUpdates, title: "Metro and regional bus trip updates" }
+    Feed { id: "bus-vehicle-positions", network: "bus", kind: .VehiclePositions, title: "Metro and regional bus vehicle positions" }
+    Feed { id: "vline-trip-updates", network: "vline", kind: .TripUpdates, title: "V/Line train trip updates" }
+    Feed { id: "vline-vehicle-positions", network: "vline", kind: .VehiclePositions, title: "V/Line train vehicle positions" }
+]
+
+pub fn Feed.url(f: Feed) -> str { "$SITE${f.network}/${f.id[f.network.len() + 1..]}" }
+
+/// The live feed about this static feed's trips, stops and routes. SkyBus and The Overland have none.
+pub fn feed_for(mode: u64, kind: Kind) -> Option<Feed> {
+    let network = match mode { 1 | 5 => "vline", 2 => "metro", 3 => "tram", 4 | 6 => "bus", _ => return .None }
+    for f in FEEDS { if f.network == network && f.kind == kind { return .Some(f.clone()) } }
+    .None
+}
