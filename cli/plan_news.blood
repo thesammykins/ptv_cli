@@ -140,7 +140,7 @@ fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: pt
                 if !x.cancelled {
                     let all = news.update.expected(t, r.trip, ptv.clock.service_start(zone, r.day))
                     x.on = all[r.on].delay
-                    x.off = all[r.off].delay
+                    x.off = all[r.off].arrival_delay
                     x.skips = (all[r.on].state is .Skipped && !r.stay) || all[r.off].state is .Skipped
                 }
             }

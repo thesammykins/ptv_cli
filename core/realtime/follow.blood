@@ -7,6 +7,8 @@ pub struct Expected {
     pub at: Option<i64>
     /// Seconds late, or early when below zero.
     pub delay: Option<i64>
+    /// Seconds late getting there. A train that waits at the stop can arrive on time and leave late.
+    pub arrival_delay: Option<i64>
     pub state: CallState
 }
 
@@ -30,21 +32,26 @@ pub fn TripUpdate.expected(u: TripUpdate, t: ptv.pack.Timetable, trip: u64, star
     for c in calls {
         let here = u.calls.find_index({ x => x.is_for(t, c) })
         state = if here is .Some(i) { u.calls[i].state } else if state is .NoData { .NoData } else { .Scheduled }
-        if state is .Skipped { out.push(Expected { at: .None, delay: .None, state }); continue }
-        if state is .NoData { delay = .None; out.push(Expected { at: .None, delay, state }); continue }
+        if state is .Skipped { out.push(Expected { at: .None, delay: .None, arrival_delay: .None, state }); continue }
+        if state is .NoData { delay = .None; out.push(Expected { at: .None, delay, arrival_delay: .None, state }); continue }
         let at: Option<i64> = .None
+        let arriving: Option<i64> = .None
         if here is .Some(i) {
             let x = u.calls[i]
             let leaving = x.departs.at is .Some(_) || x.departs.delay is .Some(_)
             let (event, due) = if leaving { (x.departs, start + c.departs.to_i64()) } else { (x.arrives, start + c.arrives.to_i64()) }
-            if event.delay is .Some(d) { delay = .Some(d) } else if event.at is .Some(n) { delay = .Some(n - due) }
+            if event.late(due) is .Some(d) { delay = .Some(d) }
+            arriving = x.arrives.late(start + c.arrives.to_i64())
             if leaving || c.index + 1 == calls.len() { at = event.at }
         }
         if at is .None && delay is .Some(d) { at = .Some(start + c.departs.to_i64() + d) }
-        out.push(Expected { at, delay, state })
+        out.push(Expected { at, delay, arrival_delay: if arriving is .Some(_) { arriving } else { delay }, state })
     }
     out
 }
+
+/// Seconds after `due`. When a feed's time and delay disagree, its rules say to go by the time.
+fn Event.late(e: Event, due: i64) -> Option<i64> { if e.at is .Some(n) { .Some(n - due) } else { e.delay } }
 
 fn CallUpdate.is_for(x: CallUpdate, t: ptv.pack.Timetable, c: ptv.lookup.Call) -> bool {
     if x.sequence is .None && x.stop.is_empty() { return false }
