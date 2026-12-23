@@ -45,8 +45,12 @@ struct Rider {
     before: u32
 }
 
-/// The longest walk to suggest, counting everything between two rides, when any other trip exists.
+/// The longest walk to suggest, counting everything between two rides, when another trip will do.
 const LONGEST_WALK: i32 = 900
+
+/// The longest walk to suggest when it gets the rider there much sooner, and how much sooner that is.
+const LONGER_WALK: i32 = 1_800
+const WORTH_A_LONGER_WALK: i32 = 1_800
 
 /// How much sooner a trip must be for each extra ride before the simpler trip isn't worth showing.
 const WORTH_A_RIDE: i32 = 1_800
@@ -83,34 +87,47 @@ struct Search {
     /// Seconds from each stop to the goal, or `NEVER`.
     goal: Vec<i32>
     best: Reached
+    /// The goal's best time after each round, when only looking for that.
+    soonest: Vec<i32>
     /// The least walking by anyone who stayed on board into each run.
     stayed: Map<u32, i32>
 }
 
 /// The journeys worth choosing between, fewest rides first. Each later one gets there sooner, or
-/// leaves later when the rider said when to arrive.
+/// leaves later when the rider said when to arrive. The last may have a longer walk than the others.
 pub fn plan(t: ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> Vec<Journey> fails { NotCovered } {
     let v = View.new(t, zone, q)?
-    let found = v.search(q, LONGEST_WALK)
-    if found.is_empty() { v.search(q, NEVER) } else { found }
+    let quick = v.quick(q, LONGEST_WALK, NEVER)
+    if quick.best.at == NEVER { return v.search(q, v.quick(q, NEVER, NEVER)) }
+    // Nobody should wait hours to be spared a minute's walk.
+    let much_sooner = quick.best.at - WORTH_A_LONGER_WALK - 1
+    let found = v.search(q, move quick)
+    if much_sooner < 0 { return found }
+    let more = v.search(q, v.quick(q, LONGER_WALK, much_sooner))
+    if !more.is_empty() { found.push(more[more.len() - 1].clone()) }
+    found
 }
 
-fn View.search(v: View, q: Query, limit: i32) -> Vec<Journey> {
-    // Looking for the soonest arrival alone is quick, and says how late is too late in each
-    // round of the slower search that weighs walking.
+/// Looks for the soonest arrival alone. That is quick, and says how late is too late in each round
+/// of the slower search that weighs walking. Arrivals after `latest` don't count.
+fn View.quick(v: View, q: Query, limit: i32, latest: i32) -> Search {
     let quick = Search.new(v, q, limit, false)
-    let soonest: Vec<i32> = []
-    let first = NEVER
+    quick.latest = latest
     loop {
         quick.walk(v)
-        soonest.push(quick.best.at)
-        if first == NEVER { first = quick.best.at }
-        if quick.boarding.is_empty() { break }
+        quick.soonest.push(quick.best.at)
+        if quick.boarding.is_empty() { return quick }
         quick.ride(v)
     }
+}
+
+fn View.search(v: View, q: Query, move quick: Search) -> Vec<Journey> {
+    let soonest = std.mem.take(mut quick.soonest)
+    let first = NEVER
+    for at in soonest { if first == NEVER { first = at } }
     if first == NEVER { return [] }
 
-    let s = Search.new(v, q, limit, true)
+    let s = Search.new(v, q, quick.limit, true)
     s.strolls = std.mem.take(mut quick.strolls)
     s.strolls_at = std.mem.take(mut quick.strolls_at)
     let found: Vec<Journey> = []
@@ -153,7 +170,7 @@ fn Search.new(v: View, q: Query, limit: i32, weighs_walking: bool) -> Search {
     let s = Search {
         limit, weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
         fresh: [], boarding: [], since: 0, strolls: [], strolls_at: [(0, 0) for _ in 0..stops], least: [NEVER for _ in 0..stops]
-        goal: [NEVER for _ in 0..stops], best: Reached { at: NEVER, walked: NEVER, last: NONE, label: NONE }, stayed: Map.new()
+        goal: [NEVER for _ in 0..stops], best: Reached { at: NEVER, walked: NEVER, last: NONE, label: NONE }, soonest: [], stayed: Map.new()
     }
     for a in to { s.goal[a.stop] = std.num.min(s.goal[a.stop], a.seconds.to_i32()) }
     for a in from {
