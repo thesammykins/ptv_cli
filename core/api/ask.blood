@@ -1,0 +1,65 @@
+namespace ptv.api
+
+/// What PTV gives each developer: an ID that goes in every address, and a secret that signs it.
+pub struct Key {
+    pub id: str
+    pub secret: str
+}
+
+pub const SITE: str = "https://timetableapi.ptv.vic.gov.au"
+
+/// The address that asks the Timetable API one question. `path` starts with `/v3/`. Anyone who
+/// sees the address can ask the same question again, so don't show it or log it.
+pub fn address(site: str, key: Key, path: str, query: [(str, str)]) -> str {
+    let ask = "$path?"
+    for (name, value) in query {
+        std.url.encode_component(mut ask, name)
+        ask.push("=")
+        std.url.encode_component(mut ask, value)
+        ask.push("&")
+    }
+    ask.push("devid=")
+    std.url.encode_component(mut ask, key.id)
+    let signature = std.bytes.Bytes.new()
+    for b in std.crypto.hmac_sha1(key.secret, ask) { signature.push_hex(b.to_u64(), 2, .Upper) }
+    "${std.text.trim_matches(site, "/")}$ask&signature=${std.text.from_utf8_lossy(signature.view_of())}"
+}
+
+/// Reads an answer. PTV sends `null` for things it doesn't know, so those are left out and each
+/// field keeps the value its type starts with.
+pub fn read<T: std.Json>(body: [u8]) -> T fails { std.json.Bad } {
+    let known = std.bytes.Bytes.new()
+    drop_nulls(std.json.Cursor.new(body), mut known)?
+    std.json.decode_bytes<T>(known.view_of())?
+}
+
+fn drop_nulls(c: std.json.Cursor, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let rest = c
+    let first = true
+    match c.kind()? {
+        .Object => {
+            out.push_str("{")
+            while rest.next_field()? is .Some(f) {
+                if f.value.kind()? is .Null { continue }
+                if !first { out.push_str(",") }
+                first = false
+                out.push_str("\"")
+                out.push_bytes(f.key_raw)
+                out.push_str("\"")
+                out.push_str(":")
+                drop_nulls(f.value, mut out)?
+            }
+            out.push_str("}")
+        }
+        .Array => {
+            out.push_str("[")
+            while rest.next_elem()? is .Some(x) {
+                if !first { out.push_str(",") }
+                first = false
+                drop_nulls(x, mut out)?
+            }
+            out.push_str("]")
+        }
+        _ => out.push_bytes(c.raw()?)
+    }
+}

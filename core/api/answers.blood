@@ -1,0 +1,243 @@
+namespace ptv.api
+
+// What the Timetable API answers, under its own names and only as far as `ptv` uses it. A field
+// that PTV leaves out keeps the value written here. Modes are 0 train, 1 tram, 2 bus, 3 V/Line
+// and 4 night bus.
+
+@derive(std.Json)
+pub struct Status {
+    pub version: str = ""
+    pub health: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Problem { pub message: str = "" }
+
+@derive(std.Json)
+pub struct Modes {
+    pub route_types: Vec<Mode> = []
+    pub status: Status = Status {}
+}
+
+@derive(std.Json)
+pub struct Mode {
+    pub route_type_name: str = ""
+    pub route_type: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Routes {
+    pub routes: Vec<Route> = []
+    pub status: Status = Status {}
+}
+
+@derive(std.Json)
+pub struct Route {
+    pub route_type: i64 = 0
+    pub route_id: i64 = 0
+    pub route_name: str = ""
+    pub route_number: str = ""
+    pub route_gtfs_id: str = ""
+    /// Set on the routes a disruption names, when it affects one direction.
+    pub direction: Option<Direction> = .None
+}
+
+@derive(std.Json)
+pub struct Directions { pub directions: Vec<Direction> = [] }
+
+@derive(std.Json)
+pub struct Direction {
+    pub direction_id: i64 = 0
+    pub direction_name: str = ""
+    pub route_direction_description: str = ""
+    pub route_id: i64 = 0
+    pub route_type: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Stops { pub stops: Vec<Stop> = [] }
+
+@derive(std.Json)
+pub struct Stop {
+    pub stop_id: i64 = 0
+    pub stop_name: str = ""
+    pub stop_suburb: str = ""
+    pub route_type: i64 = 0
+    pub stop_latitude: f64 = 0.0
+    pub stop_longitude: f64 = 0.0
+    pub stop_landmark: str = ""
+    pub stop_distance: f64 = 0.0
+    /// Where the stop comes along the route, or 0 where PTV doesn't say.
+    pub stop_sequence: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Departures {
+    pub departures: Vec<Departure> = []
+    pub stops: Map<str, Stop> = Map.new()
+    pub routes: Map<str, Route> = Map.new()
+    pub runs: Map<str, Run> = Map.new()
+    pub directions: Map<str, Direction> = Map.new()
+    pub disruptions: Map<str, Disruption> = Map.new()
+    pub status: Status = Status {}
+}
+
+/// A run's stops in order, from `/v3/pattern`.
+@derive(std.Json)
+pub struct Pattern {
+    pub departures: Vec<Departure> = []
+    pub stops: Map<str, Stop> = Map.new()
+}
+
+@derive(std.Json)
+pub struct Departure {
+    pub stop_id: i64 = 0
+    pub route_id: i64 = 0
+    pub run_id: i64 = 0
+    /// Names a run in this API alone. It isn't a GTFS trip ID.
+    pub run_ref: str = ""
+    pub direction_id: i64 = 0
+    pub disruption_ids: Vec<i64> = []
+    pub scheduled_departure_utc: Option<str> = .None
+    pub estimated_departure_utc: Option<str> = .None
+    pub at_platform: bool = false
+    pub platform_number: str = ""
+    pub flags: str = ""
+    pub departure_sequence: i64 = 0
+    pub departure_note: str = ""
+}
+
+@derive(std.Json)
+pub struct Runs { pub runs: Vec<Run> = [] }
+
+@derive(std.Json)
+pub struct Run {
+    pub run_id: i64 = 0
+    pub run_ref: str = ""
+    pub route_id: i64 = 0
+    pub route_type: i64 = 0
+    pub final_stop_id: i64 = 0
+    pub destination_name: str = ""
+    pub status: str = ""
+    pub direction_id: i64 = 0
+    pub run_sequence: i64 = 0
+    pub express_stop_count: i64 = 0
+    pub run_note: str = ""
+    pub vehicle_position: Option<Position> = .None
+    pub vehicle_descriptor: Option<Vehicle> = .None
+}
+
+@derive(std.Json)
+pub struct Position {
+    pub latitude: Option<f64> = .None
+    pub longitude: Option<f64> = .None
+    pub easting: Option<f64> = .None
+    pub northing: Option<f64> = .None
+    pub direction: str = ""
+    pub bearing: Option<f64> = .None
+    pub supplier: str = ""
+    pub datetime_utc: str = ""
+    pub expiry_time: str = ""
+}
+
+@derive(std.Json)
+pub struct Vehicle {
+    pub operator: str = ""
+    /// Every carriage of a train, such as `113M-114M-1357T-1422T-243M-244M`, or a tram's number.
+    pub id: str = ""
+    pub low_floor: Option<bool> = .None
+    pub air_conditioned: Option<bool> = .None
+    pub description: str = ""
+    pub supplier: str = ""
+    pub length: str = ""
+}
+
+/// Disruptions under PTV's own names for each mode, such as `metro_train`.
+@derive(std.Json)
+pub struct Disruptions {
+    pub disruptions: Map<str, Vec<Disruption>> = Map.new()
+    pub status: Status = Status {}
+}
+
+@derive(std.Json)
+pub struct Disruption {
+    pub disruption_id: i64 = 0
+    pub title: str = ""
+    pub url: str = ""
+    pub description: str = ""
+    pub disruption_status: str = ""
+    pub disruption_type: str = ""
+    pub published_on: str = ""
+    pub last_updated: str = ""
+    pub from_date: str = ""
+    pub to_date: str = ""
+    pub routes: Vec<Route> = []
+    pub stops: Vec<Stop> = []
+}
+
+@derive(std.Json)
+pub struct Found {
+    pub stops: Vec<Stop> = []
+    pub routes: Vec<Route> = []
+    pub outlets: Vec<Outlet> = []
+    pub status: Status = Status {}
+}
+
+@derive(std.Json)
+pub struct Outlet {
+    pub outlet_name: str = ""
+    pub outlet_business: str = ""
+    pub outlet_suburb: str = ""
+    pub outlet_latitude: f64 = 0.0
+    pub outlet_longitude: f64 = 0.0
+    pub outlet_distance: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Fares {
+    @std.Json(rename: "FareEstimateResultStatus")
+    pub status: FareStatus = FareStatus {}
+    @std.Json(rename: "FareEstimateResult")
+    pub result: FareResult = FareResult {}
+}
+
+@derive(std.Json)
+pub struct FareStatus {
+    @std.Json(rename: "StatusCode")
+    pub code: i64 = 0
+    @std.Json(rename: "Message")
+    pub message: str = ""
+}
+
+@derive(std.Json)
+pub struct FareResult {
+    @std.Json(rename: "ZoneInfo")
+    pub zones: Zones = Zones {}
+    @std.Json(rename: "PassengerFares")
+    pub fares: Vec<Fare> = []
+}
+
+@derive(std.Json)
+pub struct Zones {
+    @std.Json(rename: "MinZone")
+    pub first: i64 = 0
+    @std.Json(rename: "MaxZone")
+    pub last: i64 = 0
+    @std.Json(rename: "UniqueZones")
+    pub all: Vec<i64> = []
+}
+
+/// What one kind of passenger pays, in dollars.
+@derive(std.Json)
+pub struct Fare {
+    @std.Json(rename: "PassengerType")
+    pub passenger: str = ""
+    @std.Json(rename: "Fare2HourPeak")
+    pub two_hours: f64 = 0.0
+    @std.Json(rename: "Fare2HourOffPeak")
+    pub two_hours_off_peak: f64 = 0.0
+    @std.Json(rename: "FareDailyPeak")
+    pub day: f64 = 0.0
+    @std.Json(rename: "FareDailyOffPeak")
+    pub day_off_peak: f64 = 0.0
+}
