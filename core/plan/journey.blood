@@ -1,0 +1,100 @@
+namespace ptv.plan
+
+/// A stop where a trip can start or end, and how long the rider walks to or from it.
+@derive(Copy)
+pub struct Access {
+    pub stop: u64
+    pub seconds: u32
+}
+
+/// Unix time.
+@derive(Copy)
+pub enum When { LeaveAt(i64), ArriveBy(i64) }
+
+pub struct Query {
+    pub from: Vec<Access>
+    pub to: Vec<Access>
+    pub when: When
+    /// Whether the rider will phone ahead or signal the driver, at stops that need it.
+    pub on_request: bool
+}
+
+pub struct Journey {
+    pub depart: i64
+    pub arrive: i64
+    /// Times the rider gets off one vehicle and onto another.
+    pub changes: u64
+    pub legs: Vec<Leg>
+}
+
+@derive(Copy)
+pub enum Leg { Walk(Walk), Ride(Ride) }
+
+/// `.None` is the rider's own starting point or destination.
+@derive(Copy)
+pub struct Walk {
+    pub from: Option<u64>
+    pub to: Option<u64>
+    pub depart: i64
+    pub arrive: i64
+}
+
+@derive(Copy)
+pub struct Ride {
+    pub trip: u64
+    pub day: ptv.clock.Day
+    /// Where the rider gets on and off, counted along the trip's own calls.
+    pub on: u64
+    pub off: u64
+    pub depart: i64
+    pub arrive: i64
+    /// The rider is already on board, because the previous trip becomes this one.
+    pub stay: bool
+}
+
+/// The timetable has nothing for the day asked about.
+@derive(Copy)
+pub struct NotCovered {
+    pub first: ptv.clock.Day
+    pub last: ptv.clock.Day
+}
+
+/// Makes a journey of legs in order. Walks that follow one another become one. The rider sets
+/// out just in time for the first ride and walks straight on from each later one, so any
+/// waiting is where the next ride leaves.
+fn Journey.of(legs: [Leg], asked: i64) -> Journey {
+    let j = Journey { depart: asked, arrive: asked, changes: 0, legs: [] }
+    let rides: u64 = 0
+    for leg in legs {
+        let count = j.legs.len()
+        match leg {
+            .Walk(w) => {
+                let walk = w
+                if count > 0 {
+                    match j.legs[count - 1] {
+                        .Walk(before) => {
+                            walk.from = before.from
+                            walk.depart = before.depart
+                        }
+                        .Ride(r) => walk.depart = r.arrive
+                    }
+                    walk.arrive = j.arrive + (w.arrive - w.depart)
+                }
+                if count > 0 && j.legs[count - 1] is .Walk(_) { j.legs[count - 1] = .Walk(walk) } else { j.legs.push(.Walk(walk)) }
+                j.arrive = walk.arrive
+            }
+            .Ride(r) => {
+                if count == 1 && j.legs[0] is .Walk(w) {
+                    j.legs[0] = .Walk(Walk { depart: r.depart - (w.arrive - w.depart), arrive: r.depart, ..w })
+                }
+                if !r.stay { rides += 1 }
+                j.legs.push(.Ride(r))
+                j.arrive = r.arrive
+            }
+        }
+    }
+    if j.legs.is_empty() { return j }
+    j.depart = match j.legs[0] { .Walk(w) => w.depart, .Ride(r) => r.depart }
+    if rides > 0 { j.changes = rides - 1 }
+    j
+}

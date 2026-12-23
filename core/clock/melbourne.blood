@@ -34,6 +34,12 @@ pub fn service_start(zone: time.TimeZone, day: Day) -> i64 {
     local_noon - offset - SECONDS_PER_DAY / 2
 }
 
+/// The instant a calendar day begins. The clocks change at 2 am or 3 am, so 1 am has the same offset.
+pub fn midnight(zone: time.TimeZone, day: Day) -> i64 {
+    let local = day.n * SECONDS_PER_DAY
+    local - zone.offset_at(local - 36_000).offset_secs.to_i64()
+}
+
 /// The Melbourne calendar day that contains a Unix time.
 pub fn day_of(zone: time.TimeZone, unix: i64) -> Day {
     Day { n: (unix + zone.offset_at(unix).offset_secs.to_i64()) / SECONDS_PER_DAY }

@@ -1,0 +1,287 @@
+namespace ptv.plan
+
+/// How long after the time asked for a rider can still board, or before it when working back.
+const HORIZON: i32 = 129_600
+
+const NEVER: i32 = 2_147_483_647
+const NONE: u32 = 4_294_967_295
+
+/// One trip on one day. `start` is in seconds after the time asked for.
+@derive(Copy)
+struct Run {
+    start: i32
+    profile: u32
+    trip: u32
+    day: u32
+}
+
+/// The runs near the time asked for, seen in the direction the search travels. An arrive-by
+/// search travels backwards from the destination: calls come in reverse order, times count
+/// back from the time asked for, and getting off a trip becomes getting on.
+struct View {
+    t: view ptv.pack.Timetable
+    asked: i64
+    reverse: bool
+    on_request: bool
+    runs: Vec<Run>
+    /// Runs of one pattern in an order where none overtakes the one before it.
+    /// `chains` holds where each group ends, and starts with a zero.
+    chains: Vec<u32>
+    chains_from: Vec<u32>
+    /// The patterns that call at each stop, and the position of that call.
+    visits_from: Vec<u32>
+    visits: Vec<(u32, u32)>
+    walks_from: Vec<u32>
+    walks: Vec<(u32, u32)>
+    /// The runs each run becomes while its riders stay on board.
+    becomes: Map<u32, Vec<u32>>
+    rules: Rules
+}
+
+fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View from { t } fails { NotCovered } {
+    let reverse = q.when is .ArriveBy(_)
+    let asked = match q.when { .LeaveAt(at) => at, .ArriveBy(at) => at }
+    let first = ptv.clock.Day { n: t.first_day }
+    let last = first.plus(t.days.to_i64() - 1)
+    let today = ptv.clock.day_of(zone, asked)
+    let v = View {
+        t, asked, reverse, on_request: q.on_request
+        runs: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
+        rules: Rules.new(t, reverse)
+    }
+    v.add_runs(t, zone)
+    if today < first || today > last {
+        // Services that run past midnight can still answer for the day after the last one.
+        // Trips on some other day are no answer for this one.
+        let edge = if reverse { asked - ptv.clock.midnight(zone, today) } else { ptv.clock.midnight(zone, today.plus(1)) - asked }
+        if !(v.runs.any { r => v.depart(r, 0).to_i64() <= edge }) { fail NotCovered { first, last } }
+    }
+    v.index_visits(t)
+    v.index_walks(t)
+    v.index_links(t)
+    v
+}
+
+/// Keeps each run that is under way at some point within the horizon.
+fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone) {
+    let low: i64 = if v.reverse { -HORIZON.to_i64() } else { 0 }
+    let high = low + HORIZON.to_i64()
+    let words = t.day_words()
+    let services = t.service_days.len() / words
+    // Each day in reach and its start, and a bit per service for each of those days it runs on.
+    let days: Vec<(u32, i64)> = []
+    let running: Vec<u64> = [0 for _ in 0..services]
+    let day = ptv.clock.day_of(zone, v.asked + low - ptv.feed.LAST_SECOND.to_i64())
+    while ptv.clock.service_start(zone, day) <= v.asked + high {
+        let n = day.n - t.first_day
+        if n >= 0 && n < t.days.to_i64() {
+            for s in 0..services { if t.runs(s, n.to_u64()) { running[s] |= 1 << days.len() } }
+            days.push((n.to_u32(), ptv.clock.service_start(zone, day) - v.asked))
+        }
+        day = day.plus(1)
+    }
+    let alone = v.rules.trips.clone()
+    for l in t.links {
+        if l.stay { alone.insert(if v.reverse { l.to_trip } else { l.from_trip }) }
+    }
+    let found: Vec<Run> = []
+    for p in 0..t.pattern_route.len() {
+        found.clear()
+        for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+            let on = running[t.trip_service[x].to_u64()]
+            if on == 0 { continue }
+            let profile = t.trip_profile[x]
+            let length = t.times[t.times_from[profile.to_u64() + 1].to_u64() - 1].to_i64()
+            for d in 0..days.len() {
+                if on >> d & 1 == 0 { continue }
+                let start = days[d].1 + t.trip_start[x].to_i64()
+                if start > high || start + length < low { continue }
+                found.push(Run { start: start.to_i32(), profile, trip: x.to_u32(), day: days[d].0 })
+            }
+        }
+        v.add_chains(mut found, alone)
+        v.chains_from.push((v.chains.len() - 1).to_u32())
+    }
+}
+
+/// Splits one pattern's runs into groups where a later run never overtakes an earlier one,
+/// so the first run a rider can catch is always the best in its group. A trip that becomes
+/// another one, or that a rule names, can be worth waiting for, so it has a group to itself.
+fn View.add_chains(mut v: View, mut found: Vec<Run>, alone: Set<u64>) {
+    let reverse = v.reverse
+    found.sort_unstable_by { a, b =>
+        let order = if a.start != b.start { a.start.cmp(b.start) } else if a.profile != b.profile { a.profile.cmp(b.profile) } else { a.trip.cmp(b.trip) }
+        if reverse { order.reverse() } else { order }
+    }
+    let groups: Vec<Vec<Run>> = []
+    for r in found {
+        if alone.contains(r.trip.to_u64()) {
+            v.runs.push(r)
+            v.chains.push(v.runs.len().to_u32())
+            continue
+        }
+        let home = groups.len()
+        for g in 0..groups.len() {
+            if v.follows(groups[g][groups[g].len() - 1], r) {
+                home = g
+                break
+            }
+        }
+        if home == groups.len() { groups.push([]) }
+        groups[home].push(r)
+    }
+    for g in groups {
+        for r in g { v.runs.push(r) }
+        v.chains.push(v.runs.len().to_u32())
+    }
+}
+
+fn View.follows(v: View, a: Run, b: Run) -> bool {
+    if a.profile == b.profile { return true }
+    for i in 0..v.calls_in(a) {
+        if v.arrive(b, i) < v.arrive(a, i) || v.depart(b, i) < v.depart(a, i) { return false }
+    }
+    true
+}
+
+fn View.calls_in(v: View, r: Run) -> u64 {
+    (v.t.times_from[r.profile.to_u64() + 1] - v.t.times_from[r.profile.to_u64()]).to_u64() / 2
+}
+
+/// When a run reaches its `i`th call, in seconds travelled from the time asked for.
+@inline
+fn View.arrive(v: View, r: Run, i: u64) -> i32 {
+    if v.reverse {
+        -(r.start + v.t.times[v.t.times_from[r.profile.to_u64() + 1].to_u64() - 1 - 2 * i].to_i32())
+    } else {
+        r.start + v.t.times[v.t.times_from[r.profile.to_u64()].to_u64() + 2 * i].to_i32()
+    }
+}
+
+/// When a run leaves its `i`th call.
+@inline
+fn View.depart(v: View, r: Run, i: u64) -> i32 {
+    if v.reverse {
+        -(r.start + v.t.times[v.t.times_from[r.profile.to_u64() + 1].to_u64() - 2 - 2 * i].to_i32())
+    } else {
+        r.start + v.t.times[v.t.times_from[r.profile.to_u64()].to_u64() + 2 * i + 1].to_i32()
+    }
+}
+
+/// A pattern's `i`th call: the stop, and whether the search can board or leave a trip there.
+@inline
+fn View.call(v: View, pattern: u64, i: u64) -> (u64, bool, bool) {
+    let c = if v.reverse { v.t.calls[v.t.calls_from[pattern + 1].to_u64() - 1 - i] } else { v.t.calls[v.t.calls_from[pattern].to_u64() + i] }
+    let pickup = v.allows(c >> 2 & 3)
+    let drop_off = v.allows(c & 3)
+    if v.reverse { ((c >> 4).to_u64(), drop_off, pickup) } else { ((c >> 4).to_u64(), pickup, drop_off) }
+}
+
+/// GTFS policies: 0 is a regular stop, 1 is never, and 2 and 3 need the rider to ask.
+@inline
+fn View.allows(v: View, policy: u32) -> bool { policy == 0 || (policy > 1 && v.on_request) }
+
+fn View.index_visits(mut v: View, t: ptv.pack.Timetable) {
+    let count: Vec<u32> = [0 for _ in 0..t.stops.len() + 1]
+    for p in 0..t.pattern_route.len() {
+        if v.chains_from[p] == v.chains_from[p + 1] { continue }
+        for c in t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64() { count[(t.calls[c] >> 4).to_u64() + 1] += 1 }
+    }
+    for s in 0..t.stops.len() { count[s + 1] += count[s] }
+    v.visits = [(0, 0) for _ in 0..count[t.stops.len()]]
+    let next = count.clone()
+    for p in 0..t.pattern_route.len() {
+        if v.chains_from[p] == v.chains_from[p + 1] { continue }
+        let calls = (t.calls_from[p + 1] - t.calls_from[p]).to_u64()
+        for i in 0..calls {
+            let stop = v.call(p, i).0
+            v.visits[next[stop].to_u64()] = (p.to_u32(), i.to_u32())
+            next[stop] += 1
+        }
+    }
+    v.visits_from = count
+}
+
+fn View.index_walks(mut v: View, t: ptv.pack.Timetable) {
+    if !v.reverse {
+        v.walks_from = t.walks_from.clone()
+        v.walks = [(t.walk_to[w], t.walk_seconds[w]) for w in 0..t.walk_to.len()]
+        return
+    }
+    let count: Vec<u32> = [0 for _ in 0..t.stops.len() + 1]
+    for to in t.walk_to { count[to.to_u64() + 1] += 1 }
+    for s in 0..t.stops.len() { count[s + 1] += count[s] }
+    v.walks = [(0, 0) for _ in t.walk_to]
+    let next = count.clone()
+    for s in 0..t.stops.len() {
+        for w in t.walks_from[s].to_u64()..t.walks_from[s + 1].to_u64() {
+            let to = t.walk_to[w].to_u64()
+            v.walks[next[to].to_u64()] = (s.to_u32(), t.walk_seconds[w])
+            next[to] += 1
+        }
+    }
+    v.walks_from = count
+}
+
+/// Matches each link between trips to the runs it joins: for each day the first trip
+/// runs, the second trip's next departure after it arrives.
+fn View.index_links(mut v: View, t: ptv.pack.Timetable) {
+    if t.links.is_empty() { return }
+    let linked: Map<u32, Vec<u32>> = Map.new()
+    for l in t.links {
+        linked.ensure(l.from_trip.to_u32(), [])
+        linked.ensure(l.to_trip.to_u32(), [])
+    }
+    for i in 0..v.runs.len() {
+        if linked.index_of_opt(v.runs[i].trip) is .Some(at) { linked.push_at(at, i.to_u32()) }
+    }
+    let joined: Map<(u32, u32), bool> = Map.new()
+    for l in t.links {
+        let .Some(before) = linked.get_view(l.from_trip.to_u32()) else { continue }
+        let .Some(after) = linked.get_view(l.to_trip.to_u32()) else { continue }
+        if before.is_empty() || after.is_empty() { continue }
+        if l.from_stop is .Some(s) && s != last_stop(t, l.from_trip) { continue }
+        if l.to_stop is .Some(s) && s != first_stop(t, l.to_trip) { continue }
+        for a in before.view_of() {
+            let ends = v.runs[a.to_u64()].start + last_arrival(t, v.runs[a.to_u64()])
+            let next: Option<u32> = .None
+            let soonest = NEVER
+            for b in after.view_of() {
+                let leaves = v.runs[b.to_u64()].start + first_departure(t, v.runs[b.to_u64()])
+                if a != b && leaves >= ends && leaves < soonest {
+                    soonest = leaves
+                    next = .Some(b)
+                }
+            }
+            let .Some(b) = next else { continue }
+            // One link that forbids staying on outweighs any that allow it.
+            joined.insert((a, b), l.stay && (joined.lookup((a, b)) ?? true))
+        }
+    }
+    for pair in joined.entries() {
+        if !pair.1 { continue }
+        let (a, b) = pair.0
+        if v.reverse { v.becomes.push_entry(b, a) } else { v.becomes.push_entry(a, b) }
+    }
+}
+
+/// The pattern a trip follows.
+pub fn pattern_of(t: ptv.pack.Timetable, trip: u64) -> u64 {
+    std.slice.partition_point(t.trips_from, { from => from.to_u64() <= trip }) - 1
+}
+
+fn first_stop(t: ptv.pack.Timetable, trip: u64) -> u64 {
+    (t.calls[t.calls_from[pattern_of(t, trip)].to_u64()] >> 4).to_u64()
+}
+
+fn last_stop(t: ptv.pack.Timetable, trip: u64) -> u64 {
+    (t.calls[t.calls_from[pattern_of(t, trip) + 1].to_u64() - 1] >> 4).to_u64()
+}
+
+fn first_departure(t: ptv.pack.Timetable, r: Run) -> i32 {
+    t.times[t.times_from[r.profile.to_u64()].to_u64() + 1].to_i32()
+}
+
+fn last_arrival(t: ptv.pack.Timetable, r: Run) -> i32 {
+    t.times[t.times_from[r.profile.to_u64() + 1].to_u64() - 2].to_i32()
+}

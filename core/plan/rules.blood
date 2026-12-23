@@ -1,0 +1,81 @@
+namespace ptv.plan
+
+/// The published rules for changing services, seen in the direction the search travels.
+struct Rules {
+    /// Rules by the stop where the rider gets off and the stop where they board.
+    between: Map<(u64, u64), Vec<ptv.pack.Rule>>
+    from_stops: Set<u64>
+    /// The trips a rule names as the one the rider got off.
+    trips: Set<u64>
+}
+
+/// The last ride, as far as the rules care about it.
+@derive(Copy, Eq, Hash)
+struct Alighted {
+    stop: u64
+    route: u64
+    /// Set only when a rule names the trip.
+    trip: Option<u64>
+}
+
+fn Rules.new(t: ptv.pack.Timetable, reverse: bool) -> Rules {
+    let rules = Rules { between: Map.new(), from_stops: Set.new(), trips: Set.new() }
+    for r in t.rules {
+        let rule = if reverse {
+            ptv.pack.Rule {
+                from_stop: r.to_stop, to_stop: r.from_stop
+                from_route: r.to_route, to_route: r.from_route
+                from_trip: r.to_trip, to_trip: r.from_trip
+                change: r.change
+            }
+        } else {
+            r.clone()
+        }
+        rules.from_stops.insert(rule.from_stop)
+        if rule.from_trip is .Some(trip) { rules.trips.insert(trip) }
+        rules.between.push_entry((rule.from_stop, rule.to_stop), move rule)
+    }
+    rules
+}
+
+/// What a rider has to wait for before boarding a trip. The most specific rule decides, in the
+/// order GTFS gives. Of rules just as specific, the strictest one does.
+fn Rules.change(rules: Rules, last: Alighted, stop: u64, route: u64, trip: u64) -> ptv.pack.Change {
+    let best: ptv.pack.Change = .Allowed
+    let .Some(between) = rules.between.get_view((last.stop, stop)) else { return best }
+    let closest: u64 = 0
+    for r in between.view_of() {
+        let matches = (r.from_route is .None || r.from_route == .Some(last.route))
+            && (r.to_route is .None || r.to_route == .Some(route))
+            && (r.from_trip is .None || r.from_trip == last.trip)
+            && (r.to_trip is .None || r.to_trip == .Some(trip))
+        if !matches { continue }
+        let rank = precedence(r)
+        if rank > closest || (rank == closest && strictness(r.change) > strictness(best)) {
+            best = r.change
+            closest = rank
+        }
+    }
+    best
+}
+
+fn precedence(r: ptv.pack.Rule) -> u64 {
+    let from_trip = r.from_trip is .Some(_)
+    let to_trip = r.to_trip is .Some(_)
+    let from_route = r.from_route is .Some(_)
+    let to_route = r.to_route is .Some(_)
+    if from_trip && to_trip { return 6 }
+    if (from_trip && to_route) || (from_route && to_trip) { return 5 }
+    if from_trip || to_trip { return 4 }
+    if from_route && to_route { return 3 }
+    if from_route || to_route { return 2 }
+    1
+}
+
+fn strictness(c: ptv.pack.Change) -> u64 {
+    match c {
+        .Allowed => 0
+        .Minimum(seconds) => 1 + seconds.to_u64()
+        .Forbidden => std.u64.MAX
+    }
+}
