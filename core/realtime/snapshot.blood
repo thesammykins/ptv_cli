@@ -232,10 +232,10 @@ fn vehicle(r: std.bytes.Reader, entity: str) -> Vehicle fails { Broken } {
                 let position = f.value.inside()?
                 while next_field(mut position)? is .Some(p) {
                     match p.number {
-                        1 => v.latitude = .Some(p.value.float()?)
-                        2 => v.longitude = .Some(p.value.float()?)
-                        3 => v.bearing = .Some(p.value.float()?)
-                        5 => v.speed = .Some(p.value.float()?)
+                        1 => v.latitude = p.value.float()?
+                        2 => v.longitude = p.value.float()?
+                        3 => v.bearing = p.value.float()?
+                        5 => v.speed = p.value.float()?
                         _ => {}
                     }
                 }

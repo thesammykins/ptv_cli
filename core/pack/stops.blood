@@ -60,7 +60,7 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
         if s.ids.contains(key) { fail t.refused("repeats stop_id $key") }
         let kind = kind_of(t.number(location_type, "location_type", 4, .Some(0))?)
         let parent = t.words(parent_station, "parent_station")?
-        let title = t.words(name, "stop_name")?
+        let title = t.prose(name, "stop_name")?
         // The tram feed leaves most entrances unnamed. They take their station's name below.
         let may_lack_name = kind is .Junction | .BoardingArea || (kind is .Entrance && !parent.is_empty())
         if title.is_empty() && !may_lack_name { fail t.refused("has no stop_name") }

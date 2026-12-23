@@ -22,18 +22,7 @@ fn clean(text: str) -> str {
     out
 }
 
-/// One line of text with single spaces. PTV's own text has stray line breaks and hard spaces.
-fn tidy(text: str) -> str {
-    let out = ""
-    let gap = false
-    for c in text.chars() {
-        if c <= 32 || (c >= 127 && c <= 160) { gap = !out.is_empty(); continue }
-        if gap { out.push(" ") }
-        gap = false
-        std.text.push_char(mut out, c)
-    }
-    out
-}
+fn tidy(text: str) -> str { ptv.feed.tidy(text) }
 
 /// Rows in columns two spaces apart.
 struct Table { rows: Vec<Vec<str>> }

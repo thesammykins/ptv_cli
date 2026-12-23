@@ -50,7 +50,12 @@ fn Value.number(v: Value) -> u64 fails { Broken } { if v is .Number(n) { n } els
 /// A number that can be below zero. Protobuf writes those as the same bits in a `u64`.
 fn Value.signed(v: Value) -> i64 fails { Broken } { v.number()?.to_i64() }
 
-fn Value.float(v: Value) -> f64 fails { Broken } { if v is .Float(x) { x.to_f64() } else { fail Broken {} } }
+/// The number as the feed's makers wrote it, such as -37.8221, where the nearest `f64` is
+/// -37.82210159301758. `.None` when it isn't a number at all.
+fn Value.float(v: Value) -> Option<f64> fails { Broken } {
+    let .Float(x) = v else { fail Broken {} }
+    if x.is_nan() || x.is_infinite() { .None } else { .Some(std.num.parse_f64("$x") ?? x.to_f64()) }
+}
 
 fn Value.text(v: Value) -> str fails { Broken } { if v is .Bytes(b) { std.text.from_utf8_lossy(b) } else { fail Broken {} } }
 

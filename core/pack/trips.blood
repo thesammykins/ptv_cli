@@ -26,8 +26,8 @@ pub fn read_routes(f: ptv.feed.Folder) -> Routes fails { ptv.feed.Refused } {
         r.all.push(Route {
             id: "${f.mode}:$key"
             mode: f.mode
-            short_name: t.words(short, "route_short_name")?
-            long_name: t.words(long, "route_long_name")?
+            short_name: t.prose(short, "route_short_name")?
+            long_name: t.prose(long, "route_long_name")?
         })
         r.ids.insert(move key, r.all.len() - 1)
     }
@@ -74,7 +74,7 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
         let .Some(route) = routes.ids.lookup_bytes(t.text(route_id)) else { fail t.refused("names a route_id that routes.txt lacks") }
         let .Some(service) = services.ids.lookup_bytes(t.text(service_id)) else { fail t.refused("names a service_id with no calendar") }
         let sign = trips.signs.ensure(Sign {
-            headsign: t.words(headsign, "trip_headsign")?
+            headsign: t.prose(headsign, "trip_headsign")?
             direction: t.number(direction_id, "direction_id", 1, .Some(0))?
         }, trips.signs.len())
         let block = t.words(block_id, "block_id")?

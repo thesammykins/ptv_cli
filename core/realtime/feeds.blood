@@ -13,6 +13,7 @@ pub struct Feed {
     pub network: str
     pub kind: Kind
     pub title: str
+    pub description: str
 }
 
 const SITE: str = "https://api.opendata.transport.vic.gov.au/opendata/public-transport/gtfs/realtime/v1/"
@@ -21,16 +22,16 @@ const SITE: str = "https://api.opendata.transport.vic.gov.au/opendata/public-tra
 pub const KEY_HEADER: str = "KeyID"
 
 pub const FEEDS: [Feed; 10] = [
-    Feed { id: "metro-trip-updates", network: "metro", kind: .TripUpdates, title: "Metro Train trip updates" }
-    Feed { id: "metro-vehicle-positions", network: "metro", kind: .VehiclePositions, title: "Metro Train vehicle positions" }
-    Feed { id: "metro-service-alerts", network: "metro", kind: .ServiceAlerts, title: "Metro Train service alerts" }
-    Feed { id: "tram-trip-updates", network: "tram", kind: .TripUpdates, title: "Yarra Trams trip updates" }
-    Feed { id: "tram-vehicle-positions", network: "tram", kind: .VehiclePositions, title: "Yarra Trams vehicle positions" }
-    Feed { id: "tram-service-alerts", network: "tram", kind: .ServiceAlerts, title: "Yarra Trams service alerts" }
-    Feed { id: "bus-trip-updates", network: "bus", kind: .TripUpdates, title: "Metro and regional bus trip updates" }
-    Feed { id: "bus-vehicle-positions", network: "bus", kind: .VehiclePositions, title: "Metro and regional bus vehicle positions" }
-    Feed { id: "vline-trip-updates", network: "vline", kind: .TripUpdates, title: "V/Line train trip updates" }
-    Feed { id: "vline-vehicle-positions", network: "vline", kind: .VehiclePositions, title: "V/Line train vehicle positions" }
+    Feed { id: "metro-trip-updates", network: "metro", kind: .TripUpdates, title: "Metro Train trip updates", description: "Real-time arrival, departure and delay information for metropolitan train trips." }
+    Feed { id: "metro-vehicle-positions", network: "metro", kind: .VehiclePositions, title: "Metro Train vehicle positions", description: "Live location and occupancy information for metropolitan train services." }
+    Feed { id: "metro-service-alerts", network: "metro", kind: .ServiceAlerts, title: "Metro Train service alerts", description: "Disruptions affecting metropolitan train stations, routes or the network." }
+    Feed { id: "tram-trip-updates", network: "tram", kind: .TripUpdates, title: "Yarra Trams trip updates", description: "Real-time arrival, departure and delay information for tram trips." }
+    Feed { id: "tram-vehicle-positions", network: "tram", kind: .VehiclePositions, title: "Yarra Trams vehicle positions", description: "Live location information for tram services." }
+    Feed { id: "tram-service-alerts", network: "tram", kind: .ServiceAlerts, title: "Yarra Trams service alerts", description: "Disruptions affecting tram stops, routes or the network." }
+    Feed { id: "bus-trip-updates", network: "bus", kind: .TripUpdates, title: "Metro and regional bus trip updates", description: "Real-time arrival, departure and delay information for metro bus trips." }
+    Feed { id: "bus-vehicle-positions", network: "bus", kind: .VehiclePositions, title: "Metro and regional bus vehicle positions", description: "Live location and occupancy information for metro and regional bus services." }
+    Feed { id: "vline-trip-updates", network: "vline", kind: .TripUpdates, title: "V/Line train trip updates", description: "Real-time arrival, departure and delay information for V/Line train trips." }
+    Feed { id: "vline-vehicle-positions", network: "vline", kind: .VehiclePositions, title: "V/Line train vehicle positions", description: "Live location and occupancy information for V/Line train services." }
 ]
 
 pub fn Feed.url(f: Feed) -> str { "$SITE${f.network}/${f.id[f.network.len() + 1..]}" }

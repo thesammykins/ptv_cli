@@ -38,7 +38,7 @@ struct Report {
     age_basis: str
     age_hours: f64
     actual_bytes: u64
-    stale_after_days: f64
+    stale_after_days: i64
     @std.Json(omit_empty: true)
     feed_etag: str
     @std.Json(omit_empty: true)
@@ -169,7 +169,7 @@ fn report(t: ptv.pack.Timetable, c: FeedCheck, at: i64, days: i64, asked: bool, 
         state: age.name(), reason, source_url: origin(c.source_url), dataset_source_url: origin(t.feed.url), requested_service_date: compact(today)
         coverage: coverage(t), coverage_state: if inside { "covered" } else { "outside" }
         publication_time: said(published), ingested_at: .Some(utc(t.feed.built_at)), age_basis: basis, age_hours: hours, actual_bytes: t.feed.bytes
-        stale_after_days: days.to_f64(), feed_etag: t.feed.etag.clone(), feed_last_modified: t.feed.last_modified.clone()
+        stale_after_days: days, feed_etag: t.feed.etag.clone(), feed_last_modified: t.feed.last_modified.clone()
         remote_etag: c.remote_etag.clone(), remote_last_modified: c.remote_last_modified.clone(), remote_content_length: c.remote_bytes
         last_attempt_at: said(c.last_attempt), last_success_at: said(c.last_success), next_automatic_attempt_at: said(c.next_attempt)
         failure_count: c.failures, check_performed: asked, check_skipped: skipped.clone(), check_error: c.error.clone(), has_data: true

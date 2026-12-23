@@ -79,6 +79,9 @@ pub fn Table.words(t: Table, column: Option<u64>, name: str) -> str fails { Refu
     std.bytes.to_str(t.text(column)) catch { _ => fail t.refused("has a $name that is not UTF-8") }
 }
 
+/// Text for people to read, such as a stop's name. Hundreds of names in the feed have stray spaces.
+pub fn Table.prose(t: Table, column: Option<u64>, name: str) -> str fails { Refused } { tidy(t.words(column, name)?) }
+
 pub fn Table.day(t: Table, column: Option<u64>, name: str) -> ptv.clock.Day fails { Refused } {
     let .Some(day) = ptv.clock.Day.parse(t.text(column)) else { fail t.refused("has an invalid $name") }
     day
@@ -132,4 +135,17 @@ fn whole_number(text: [u8]) -> Option<u64> {
         n = n * 10 + (c - '0').to_u64()
     }
     .Some(n)
+}
+
+/// One line of text with single spaces. PTV's own text has stray line breaks and hard spaces.
+pub fn tidy(text: str) -> str {
+    let out = ""
+    let gap = false
+    for c in text.chars() {
+        if c <= 32 || (c >= 127 && c <= 160) { gap = !out.is_empty(); continue }
+        if gap { out.push(" ") }
+        gap = false
+        std.text.push_char(mut out, c)
+    }
+    out
 }

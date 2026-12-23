@@ -239,8 +239,8 @@ fn alert(t: ptv.pack.Timetable, zone: time.TimeZone, mode: u64, a: ptv.realtime.
             let known = t.routes.find_index({ r => r.id == route })
             x.routes.push(DisruptedLine {
                 route_type: route_type(mode).to_i64(), route_id: 0, ptv_route_id: 0, direction: .None
-                route_name: if known is .Some(i) { t.routes[i].long_name.clone() } else { e.route.clone() }
-                route_number: if known is .Some(i) { t.routes[i].short_name.clone() } else { "" }, gtfs_route_id: route
+                route_name: if known is .Some(i) { tidy(t.routes[i].long_name) } else { e.route.clone() }
+                route_number: if known is .Some(i) { tidy(t.routes[i].short_name) } else { "" }, gtfs_route_id: route
             })
         }
         let stop = "$mode:${e.stop}"
@@ -249,7 +249,7 @@ fn alert(t: ptv.pack.Timetable, zone: time.TimeZone, mode: u64, a: ptv.realtime.
             let number: i64 = if known is .Some(i) { ptv_number(t.stops[i]).to_i64() } else { 0 }
             x.stops.push(DisruptedStop {
                 route_type: route_type(mode).to_i64(), stop_id: number, ptv_stop_id: number
-                stop_name: if known is .Some(i) { t.stops[i].name.clone() } else { e.stop.clone() }, gtfs_stop_id: stop
+                stop_name: if known is .Some(i) { tidy(t.stops[i].name) } else { e.stop.clone() }, gtfs_stop_id: stop
             })
         }
     }

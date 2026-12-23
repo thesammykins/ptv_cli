@@ -19,6 +19,7 @@ struct FeedRow {
     title: str
     url: str
     authentication: FeedKey
+    description: str
 }
 
 @derive(std.Json)
@@ -38,6 +39,7 @@ struct FeedReport {
     title: str
     url: str
     authentication: FeedKey
+    description: str
     ok: bool
     @std.Json(omit_empty: true)
     error: str = ""
@@ -107,16 +109,16 @@ fn Settings.live_key(s: Settings) -> str needs { std.sys.Env, std.sys.Process } 
 fn feed_mode(f: ptv.realtime.Feed) -> str { if f.network == "metro" { "train" } else { f.network.clone() } }
 
 fn feed_row(f: ptv.realtime.Feed) -> FeedRow {
-    FeedRow { id: f.id.clone(), mode: feed_mode(f), kind: f.kind.name(), title: f.title.clone(), url: f.url(), authentication: FeedKey { header: ptv.realtime.KEY_HEADER.clone(), required: true } }
+    FeedRow { id: f.id.clone(), mode: feed_mode(f), kind: f.kind.name(), title: f.title.clone(), url: f.url(), authentication: FeedKey { header: ptv.realtime.KEY_HEADER.clone(), required: true }, description: f.description.clone() }
 }
 
 fn feed_report(f: ptv.realtime.Feed, got: Result<Answer, Failed>) -> FeedReport needs { std.sys.Clock } {
     let r = feed_row(f)
-    let out = FeedReport { id: r.id.clone(), mode: r.mode.clone(), kind: r.kind.clone(), title: r.title.clone(), url: r.url.clone(), authentication: FeedKey { header: r.authentication.header.clone(), required: true }, ok: false }
+    let out = FeedReport { id: r.id.clone(), mode: r.mode.clone(), kind: r.kind.clone(), title: r.title.clone(), url: r.url.clone(), authentication: FeedKey { header: r.authentication.header.clone(), required: true }, description: r.description.clone(), ok: false }
     let l = try { hear(f, answered(got)?)? } catch { Failed { why } => { out.error = why.clone(); return out } }
     out.ok = true
     out.gtfs_realtime_version = tidy(l.now.version)
-    out.incrementality = if l.now.full { "FULL_DATASET" } else { "DIFFERENTIAL" }
+    out.incrementality = if l.now.full { "full_dataset" } else { "differential" }
     if l.now.at is .Some(at) { out.feed_timestamp_utc = utc(at) }
     out.entity_count = l.now.entities
     out.deleted_count = l.now.deleted

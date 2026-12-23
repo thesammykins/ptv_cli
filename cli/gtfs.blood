@@ -82,6 +82,9 @@ struct Provenance {
     etag: str
     @std.Json(omit_empty: true)
     last_modified: str
+    /// The size the server gave for the file.
+    @std.Json(omit_empty: true)
+    declared_bytes: Option<u64>
     actual_bytes: u64
     @std.Json(omit_empty: true)
     publication_time: Option<str>
@@ -189,7 +192,7 @@ fn build_timetable(o: Options, dir: str, url: str, how: UpdateArgs) needs { std.
     let raw = std.sys.Fs.read(part) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't read the download" } }
     if f.bytes is .Some(n) && n != raw.len() { fail Failed { why: "the download stopped early, at ${raw.len()} of $n bytes" } }
     if !quiet { print("Building the timetable\n")? }
-    let feed = ptv.pack.Feed { url: url.clone(), etag: f.etag.clone(), last_modified: f.last_modified.clone(), bytes: raw.len(), built_at: now() }
+    let feed = ptv.pack.Feed { url: url.clone(), etag: f.etag.clone(), last_modified: f.last_modified.clone(), declared: f.bytes, bytes: raw.len(), built_at: now() }
     let built = ptv.pack.build(raw, move feed) catch {
         ptv.feed.Refused { mode, table, line, why } => fail Failed { why: "the published feed is broken, so the old timetable stays: ${if mode > 0 { "$mode/" } else { "" }}$table${if line > 0 { " line $line" } else { "" }} $why" }
     }
@@ -213,7 +216,7 @@ fn generation(t: ptv.pack.Timetable) -> Generation {
 }
 
 fn provenance(f: ptv.pack.Feed) -> Provenance {
-    Provenance { source_url: origin(f.url), etag: f.etag.clone(), last_modified: f.last_modified.clone(), actual_bytes: f.bytes, publication_time: said(http_time(f.last_modified)) }
+    Provenance { source_url: origin(f.url), etag: f.etag.clone(), last_modified: f.last_modified.clone(), declared_bytes: f.declared, actual_bytes: f.bytes, publication_time: said(http_time(f.last_modified)) }
 }
 
 fn counts(t: ptv.pack.Timetable) -> Counts {

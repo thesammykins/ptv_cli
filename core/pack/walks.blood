@@ -111,8 +111,8 @@ pub fn read_walkways(f: ptv.feed.Folder, stops: Stops) -> Walkways fails { ptv.f
             id: "${f.mode}:${t.name_of(id, "pathway_id")?}"
             from, to, kind: mode, both_ways, metres: measured
             seconds: if timed > 0 { .Some(timed) } else { .None }
-            sign: t.words(signposted_as, "signposted_as")?
-            sign_back: t.words(reversed_signposted_as, "reversed_signposted_as")?
+            sign: t.prose(signposted_as, "signposted_as")?
+            sign_back: t.prose(reversed_signposted_as, "reversed_signposted_as")?
         })
         found.stations.insert(stops.root(from))
         found.stations.insert(stops.root(to))

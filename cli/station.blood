@@ -20,6 +20,16 @@ struct StationPage {
     warnings: Vec<str>
 }
 
+/// The same point again, where PTV's own stop details put it.
+@derive(Copy, std.Json)
+struct StationSpot { gps: StationPoint }
+
+@derive(Copy, std.Json)
+struct StationPoint {
+    latitude: f64
+    longitude: f64
+}
+
 @derive(std.Json)
 struct Station {
     stop_id: i64
@@ -32,6 +42,7 @@ struct Station {
     station_description: str
     stop_latitude: f64
     stop_longitude: f64
+    stop_location: StationSpot
     @std.Json(omit_empty: true)
     stop_landmark: str
     @std.Json(omit_empty: true)
@@ -120,7 +131,7 @@ fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
     let d = open(o)?
     let (title, stops) = stops_at(o, d.t, name, modes)?
     let page = StationPage {
-        stop: station_from_timetable(d.t, name, title, stops), disruptions: Map.new(), status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
+        stop: station_from_timetable(d.t, name, stops), disruptions: Map.new(), status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
     }
     if Settings.load(o)?.api_if_set()? is .Some(api) {
         // The API has a page for each mode at a station, and each names that mode's lines.
@@ -143,12 +154,12 @@ fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
     }
     for w in page.warnings { note(w) }
     if o.json { return print_json(page)? }
-    print(station_text(page))?
+    print(station_text(page, title))?
 }
 
 /// The station and everything that calls there. A corner has a number for each side, so the one
 /// that was asked for by its number comes first.
-fn station_from_timetable(t: ptv.pack.Timetable, asked: str, title: str, stops: [u64]) -> Station {
+fn station_from_timetable(t: ptv.pack.Timetable, asked: str, stops: [u64]) -> Station {
     let rows = ptv.lookup.shown(t, stops)
     let main = rows[rows.find_index({ s => "${ptv_number(t.stops[s])}" == asked.trim() }) ?? 0]
     let s = t.stops[main]
@@ -166,8 +177,8 @@ fn station_from_timetable(t: ptv.pack.Timetable, asked: str, title: str, stops: 
         }
     }
     Station {
-        stop_id: ptv_number(s).to_i64(), ptv_stop_id: ptv_number(s).to_i64(), stop_name: title.clone(), route_type: route_type(ptv.lookup.mode_of(s.id)).to_i64()
-        station_type: "", station_description: "", stop_latitude: at.lat, stop_longitude: at.lon, stop_landmark: "", stop_amenities: .None, stop_accessibility: .None, stop_staffing: Map.new()
+        stop_id: ptv_number(s).to_i64(), ptv_stop_id: ptv_number(s).to_i64(), stop_name: s.name.clone(), route_type: route_type(ptv.lookup.mode_of(s.id)).to_i64()
+        station_type: "", station_description: "", stop_latitude: at.lat, stop_longitude: at.lon, stop_location: StationSpot { gps: StationPoint { latitude: at.lat, longitude: at.lon } }, stop_landmark: "", stop_amenities: .None, stop_accessibility: .None, stop_staffing: Map.new()
         routes: [timetable_line(t.routes[r]) for r in ptv.lookup.routes_at(t, stops)], disruption_ids: [], ptv_disruption_ids: [], gtfs_stop_id: s.id.clone()
         location_type: if s.kind is .Station { .Some(1) } else { .None }
         wheelchair_boarding: match s.wheelchair { .Unknown => .None, .StepFree => .Some(1), .Not => .Some(2) }
@@ -234,9 +245,9 @@ const WHEELCHAIR: [(str, str, str); 11] = [
     ("Ramp", "ramp", "ramp"), ("Secondary path", "secondary_path", "secondary_path"), ("Raised platform shelter", "raised_platform_shelter", "raised_platform_shelther"), ("Steep ramp", "steep_ramp", "steep_ramp")
 ]
 
-fn station_text(p: StationPage) -> str {
+fn station_text(p: StationPage, title: str) -> str {
     let s = p.stop
-    let out = "${clean(s.stop_name)}\nStop ID: ${s.stop_id}   Mode: ${api_mode_name(s.route_type)}\n"
+    let out = "${clean(title)}\nStop ID: ${s.stop_id}   Mode: ${api_mode_name(s.route_type)}\n"
     if !s.station_type.is_empty() { out.push("Type: ${s.station_type}\n") }
     if !s.station_description.is_empty() { out.push("${s.station_description}\n") }
     if !s.stop_landmark.is_empty() { out.push("Landmark: ${s.stop_landmark}\n") }

@@ -48,6 +48,7 @@ pub struct Feed {
     /// What the server said about the file, empty when it said nothing.
     pub etag: str = ""
     pub last_modified: str = ""
+    pub declared: Option<u64> = .None
     pub bytes: u64 = 0
     /// When the pack was built, in Unix time.
     pub built_at: i64 = 0
