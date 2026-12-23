@@ -1,0 +1,79 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct TripArgs {
+    @cli.Command(help: "service date in YYYY-MM-DD (Melbourne time)", value_name: "DATE", last_wins: true)
+    date: Option<str>
+    @cli.Command(positional: true, value_name: "TRIP")
+    trip: str
+}
+
+@derive(std.Json)
+struct TripPage {
+    trip: Trip
+    service_date: str
+    data_source: str
+    freshness: Freshness
+    warnings: Vec<str>
+}
+
+@derive(std.Json)
+struct Trip {
+    trip_id: str
+    route_id: str
+    headsign: str
+    direction_id: u64
+    @std.Json(omit_empty: true)
+    block_id: Option<str>
+    service_id: str
+    feed_mode: u64
+    stops: Vec<TripStop>
+}
+
+@derive(std.Json)
+struct TripStop {
+    stop_id: str
+    stop_name: str
+    stop_latitude: f64
+    stop_longitude: f64
+    stop_sequence: u64
+    arrival_sec: u32
+    departure_sec: u32
+    pickup_type: u32
+    drop_off_type: u32
+}
+
+fn trip(o: Options, a: TripArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let zone = melbourne()?
+    let day = service_day(zone, a.date)?
+    let d = open(o)?
+    let page = TripPage { trip: running(d.t, a.trip.trim(), day)?, service_date: compact(day), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
+    if o.json { return print_json(page)? }
+    let start = ptv.clock.service_start(zone, day)
+    let table = Table.of(["SEQ", "STOP", "ARR", "DEP"])
+    for s in page.trip.stops { table.row(["${s.stop_sequence}", s.stop_name.clone(), clock(zone, start + s.arrival_sec.to_i64()), clock(zone, start + s.departure_sec.to_i64())]) }
+    print("Trip ${clean(page.trip.trip_id)} — ${clean(page.trip.headsign)}\n\n${table.show()}")?
+}
+
+/// The trip with this ID, when it runs on this day.
+fn running(t: ptv.pack.Timetable, id: str, day: ptv.clock.Day) -> Trip fails { Failed } {
+    let .Some(x) = ptv.lookup.trip_called(t, id) else { fail Failed { why: "there's no trip \"$id\"" } }
+    let service = t.trip_service[x].to_u64()
+    if !t.runs(service, covered_day(t, day)?) { fail Failed { why: "trip \"$id\" doesn't run on ${dashed(day)}" } }
+    let sign = t.signs[t.trip_sign[x].to_u64()]
+    let route = t.routes[t.pattern_route[ptv.plan.pattern_of(t, x)].to_u64()]
+    Trip {
+        trip_id: ptv.lookup.trip_id(t, x), route_id: route.id.clone(), headsign: sign.headsign.clone(), direction_id: sign.direction
+        block_id: ptv.lookup.block_of(t, x), service_id: t.service_ids[service].clone(), feed_mode: route.mode
+        stops: [trip_stop(t, c) for c in ptv.lookup.calls(t, x)]
+    }
+}
+
+fn trip_stop(t: ptv.pack.Timetable, c: ptv.lookup.Call) -> TripStop {
+    let s = t.stops[c.stop]
+    let at = s.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
+    TripStop {
+        stop_id: s.id.clone(), stop_name: s.name.clone(), stop_latitude: at.lat, stop_longitude: at.lon, stop_sequence: c.index + 1
+        arrival_sec: c.arrives, departure_sec: c.departs, pickup_type: c.pickup, drop_off_type: c.drop_off
+    }
+}

@@ -1,0 +1,18 @@
+namespace ptvcli
+
+// The release workflow fills these in. `VERSION` has to match the `VERSION` file.
+const VERSION: str = "0.7.0-dev"
+const COMMIT: str = "none"
+const BUILT: str = "unknown"
+
+@derive(std.Json)
+struct BuildInfo {
+    version: str
+    commit: str
+    date: str
+}
+
+fn version(o: Options) needs { std.sys.Stdio } fails { Failed } {
+    if o.json { return print_json(BuildInfo { version: VERSION, commit: COMMIT, date: BUILT })? }
+    print("ptv $VERSION\n  commit: $COMMIT\n  built:  $BUILT\n")?
+}

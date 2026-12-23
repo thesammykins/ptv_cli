@@ -1,0 +1,223 @@
+namespace ptvcli
+
+@derive(cli.Command, Copy)
+pub enum GtfsCommand {
+    @cli.Command(help: "Check the upstream feed for a newer GTFS dataset")
+    Check {
+        @cli.Command(help: "check now, even if the last check was recent")
+        force: bool
+    }
+    @cli.Command(help: "Show the local GTFS dataset status")
+    Status
+    @cli.Command(help: "Download and ingest the latest PTV GTFS feed")
+    Update { how: UpdateArgs }
+}
+
+@derive(cli.Command, Copy)
+pub struct UpdateArgs {
+    @cli.Command(help: "keep the downloaded zip after building the timetable")
+    keep_zip: bool
+    /// Another command started this update, so nobody is reading its output.
+    @cli.Command(hidden: true)
+    background_worker: bool
+}
+
+@derive(std.Json)
+struct Missing {
+    database: str
+    data_dir: str
+    ingested: bool = false
+    state: str = "missing"
+    action: str = "run ptv gtfs update"
+}
+
+@derive(std.Json)
+struct GtfsStatus {
+    database: str
+    generation: Generation
+    ingested: bool = true
+    ingested_at: str
+    coverage: Coverage
+    provenance: Provenance
+    counts: Counts
+    freshness: Report
+    stops: u64
+    routes: u64
+    trips: u64
+    stop_times: u64
+}
+
+@derive(std.Json)
+struct GtfsUpdate {
+    database: str
+    downloaded_zip: str
+    kept_zip: bool
+    generation: Generation
+    coverage: Coverage
+    provenance: Provenance
+    counts: Counts
+    stops: u64
+    routes: u64
+    trips: u64
+    stop_times: u64
+}
+
+/// Which build of the timetable this is.
+@derive(std.Json)
+struct Generation {
+    id: str
+    filename: str
+    schema_version: u64
+    published_at_utc: str
+}
+
+@derive(std.Json)
+struct Provenance {
+    source_url: str
+    @std.Json(omit_empty: true)
+    etag: str
+    @std.Json(omit_empty: true)
+    last_modified: str
+    actual_bytes: u64
+    @std.Json(omit_empty: true)
+    publication_time: Option<str>
+}
+
+@derive(std.Json)
+struct Counts {
+    feeds: u64
+    stops: u64
+    routes: u64
+    services: u64
+    trips: u64
+    stop_times: u64
+    /// Walks between stops.
+    transfers: u64
+    pathways: u64
+    /// Hops from one stop to the next.
+    connections: u64
+    trip_links: u64
+}
+
+fn gtfs(o: Options, what: GtfsCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    match what {
+        .Check { force } => gtfs_check(o, force)?
+        .Status => gtfs_status(o)?
+        .Update { how } => gtfs_update(o, how)?
+    }
+}
+
+/// Says that there is no timetable yet. Returns whether that was so.
+fn told_missing(o: Options, dir: str) -> bool needs { std.sys.Stdio, std.sys.Fs } fails { Failed } {
+    if std.sys.Fs.exists(pack_path(dir)) ?? false { return false }
+    if o.json { print_json(Missing { database: pack_path(dir), data_dir: dir.clone() })? } else { print("Status: not ingested. Run 'ptv gtfs update'.\n")? }
+    true
+}
+
+fn gtfs_check(o: Options, force: bool) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let s = Settings.load(o)?
+    let dir = s.data_dir()?
+    if told_missing(o, dir)? { return () }
+    let r = check_feed(dir, s.feed_url()?, read_pack(dir)?, if force { .Now(30) } else { .WhenDue(30) })?
+    if o.json { print_json(r)? }
+    if !r.check_error.is_empty() { fail Failed { why: "update check failed: ${r.check_error}" } }
+    if o.json { return () }
+    print(match r.state {
+        "changed" => "A newer PTV GTFS feed is available — run 'ptv gtfs update'.\n"
+        "current" => "Your local GTFS data is up to date.\n"
+        "stale" => "Local GTFS data is stale: ${r.reason}. Run 'ptv gtfs update'.\n"
+        _ => "GTFS freshness is unknown: ${r.reason}\n"
+    })?
+}
+
+fn gtfs_status(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let s = Settings.load(o)?
+    let dir = s.data_dir()?
+    if told_missing(o, dir)? { return () }
+    let t = read_pack(dir)?
+    let r = check_feed(dir, s.feed_url()?, t, if o.no_update_check { .Here } else { .WhenDue(3) })?
+    let c = counts(t)
+    if o.json {
+        return print_json(GtfsStatus {
+            database: pack_path(dir), generation: generation(t), ingested_at: utc(t.feed.built_at), coverage: coverage(t), provenance: provenance(t.feed)
+            stops: c.stops, routes: c.routes, trips: c.trips, stop_times: c.stop_times, counts: c, freshness: r
+        })?
+    }
+    let lines: Vec<str> = [
+        "Database: ${pack_path(dir)}", "Generation: ${generation(t).id}", "Ingested at: ${utc(t.feed.built_at)}"
+        "Service coverage: ${coverage(t).start} to ${coverage(t).end}"
+    ]
+    if r.publication_time is .Some(p) { lines.push("Feed publication: $p") }
+    lines.push("Freshness: ${r.state} (${r.reason})")
+    lines.push("Age: ${tenths(r.age_hours / 24.0)} days using ${r.age_basis} evidence (stale after ${stale_days()})")
+    if !r.check_error.is_empty() {
+        lines.push("Update check: failed (${r.check_error})")
+    } else if !r.check_skipped.is_empty() {
+        lines.push("Update check: skipped (${r.check_skipped})")
+    }
+    lines.push("stops=${c.stops} routes=${c.routes} trips=${c.trips} stop_times=${c.stop_times} connections=${c.connections}")
+    print("${std.text.join([clean(l) for l in lines], "\n")}\n")?
+}
+
+fn gtfs_update(o: Options, how: UpdateArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let s = Settings.load(o)?
+    let dir = s.data_dir()?
+    let url = s.feed_url()?
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } }
+    std.sys.Fs.with_lock(std.path.join(dir, ".update.lock"), .ExclusiveNonBlocking, { =>
+        build_timetable(o, dir, url, how)?
+    }) catch {
+        Failed { why } => fail Failed { why }
+        std.sys.IoError { kind, .. } => fail Failed { why: if kind is .WouldBlock { "another update is already running" } else { "couldn't write to $dir" } }
+    }
+}
+
+fn build_timetable(o: Options, dir: str, url: str, how: UpdateArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let zip = std.path.join(dir, "gtfs.zip")
+    let part = "$zip.part"
+    let quiet = o.json || how.background_worker
+    defer { let _ = std.sys.Fs.remove(part) ?? () }
+    if !quiet { print("Downloading GTFS feed from ${origin(url)} (about 300 MB)\n")? }
+    let f = download(url, part, 1_200)?
+    if f.status != 200 { fail Failed { why: "${site(url)} answered with error ${f.status}" } }
+    let raw = std.sys.Fs.read(part) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't read the download" } }
+    if f.bytes is .Some(n) && n != raw.len() { fail Failed { why: "the download stopped early, at ${raw.len()} of $n bytes" } }
+    if !quiet { print("Building the timetable\n")? }
+    let feed = ptv.pack.Feed { url: url.clone(), etag: f.etag.clone(), last_modified: f.last_modified.clone(), bytes: raw.len(), built_at: now() }
+    let built = ptv.pack.build(raw, move feed) catch {
+        ptv.feed.Refused { mode, table, line, why } => fail Failed { why: "the published feed is broken, so the old timetable stays: ${if mode > 0 { "$mode/" } else { "" }}$table${if line > 0 { " line $line" } else { "" }} $why" }
+    }
+    let t = built.timetable
+    let unwritten = "couldn't write to $dir"
+    std.sys.Fs.write_atomic(pack_path(dir), t.encode()) catch { std.sys.IoError { .. } => fail Failed { why: unwritten } }
+    if how.keep_zip { std.sys.Fs.rename(part, zip) catch { std.sys.IoError { .. } => fail Failed { why: unwritten } } }
+    let c = counts(t)
+    if o.json {
+        return print_json(GtfsUpdate {
+            database: pack_path(dir), downloaded_zip: zip, kept_zip: how.keep_zip, generation: generation(t), coverage: coverage(t), provenance: provenance(t.feed)
+            stops: c.stops, routes: c.routes, trips: c.trips, stop_times: c.stop_times, counts: c
+        })?
+    }
+    if !quiet { print("Ready: ${c.stops} stops, ${c.routes} routes and ${c.trips} trips, ${dashed(ptv.clock.Day { n: t.first_day })} to ${dashed(ptv.clock.Day { n: t.first_day + t.days.to_i64() - 1 })}\n")? }
+}
+
+fn generation(t: ptv.pack.Timetable) -> Generation {
+    let built = utc(t.feed.built_at)
+    Generation { id: "g-${built.replace("-", "").replace(":", "")}", filename: "victoria.pack", schema_version: ptv.pack.FORMAT.to_u64(), published_at_utc: built }
+}
+
+fn provenance(f: ptv.pack.Feed) -> Provenance {
+    Provenance { source_url: origin(f.url), etag: f.etag.clone(), last_modified: f.last_modified.clone(), actual_bytes: f.bytes, publication_time: said(http_time(f.last_modified)) }
+}
+
+fn counts(t: ptv.pack.Timetable) -> Counts {
+    let stop_times: u64 = 0
+    for p in 0..t.pattern_route.len() { stop_times += (t.trips_from[p + 1] - t.trips_from[p]).to_u64() * (t.calls_from[p + 1] - t.calls_from[p]).to_u64() }
+    let modes: Set<u64> = Set.new()
+    for r in t.routes { modes.insert(r.mode) }
+    let trips = t.trip_start.len()
+    Counts {
+        feeds: modes.len(), stops: t.stops.len(), routes: t.routes.len(), services: t.service_ids.len(), trips, stop_times
+        transfers: t.walk_to.len(), pathways: t.walkways.len(), connections: stop_times - trips, trip_links: t.links.len()
+    }
+}

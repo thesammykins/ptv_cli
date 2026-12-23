@@ -1,0 +1,142 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub enum StopsCommand {
+    @cli.Command(help: "List stops near coordinates, a place or an address")
+    Near {
+        @cli.Command(help: "filter by mode(s)", delimiter: ",", value_name: "MODES")
+        mode: Vec<str>
+        @cli.Command(help: "max distance in metres (default 1000)", value_name: "METRES", last_wins: true)
+        max_distance: Option<str>
+        @cli.Command(positional: true, value_name: "PLACE", allow_non_letter_hyphens: true)
+        place: Vec<str>
+    }
+    @cli.Command(help: "List all stops on a route")
+    On {
+        @cli.Command(help: "filter by mode(s)", delimiter: ",", value_name: "MODES")
+        mode: Vec<str>
+        @cli.Command(positional: true, value_name: "LINE")
+        line: Vec<str>
+    }
+}
+
+@derive(std.Json)
+struct StopList {
+    stops: Vec<StopRow>
+    status: Status
+    data_source: str
+    freshness: Freshness
+}
+
+@derive(std.Json)
+struct StopRow {
+    stop_id: u64
+    ptv_stop_id: u64
+    stop_name: str
+    stop_suburb: str
+    route_type: u64
+    stop_latitude: f64
+    stop_longitude: f64
+    @std.Json(omit_empty: true)
+    stop_distance: Option<f64>
+    gtfs_stop_id: str
+    mode: str
+    /// 1 step-free, 2 not.
+    @std.Json(omit_empty: true)
+    wheelchair_boarding: Option<u64>
+}
+
+fn stops(o: Options, what: StopsCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    match what {
+        .Near { mode, max_distance, place } => stops_near(o, read_modes(mode)?, read_metres(max_distance)?, words(place, "PLACE")?)?
+        .On { mode, line } => stops_on(o, read_modes(mode)?, words(line, "LINE")?)?
+    }
+}
+
+const USUAL_METRES: f64 = 1_000.0
+
+fn read_metres(text: Option<str>) -> f64 fails { Failed } {
+    let .Some(raw) = text else { return USUAL_METRES }
+    let metres = std.num.parse_f64(raw.trim()) catch { std.Malformed { .. } => fail Failed { why: "\"$raw\" isn't a distance in metres" } }
+    if metres > 0.0 { metres } else { USUAL_METRES }
+}
+
+fn stops_near(o: Options, modes: [u64], metres: f64, place: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let d = open(o)?
+    let at = whereabouts(d.t, place)?
+    let suburbs = ptv.lookup.suburbs(d.t)
+    let rows = [stop_row(d.t, suburbs, f.0, .Some(f.1)) for f in limited(ptv.lookup.near(d.t, at, modes, metres), o.limit)]
+    if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
+    let table = Table.of(["ID", "STOP", "SUBURB", "MODE", "DIST(m)"])
+    for r in rows { table.row([r.gtfs_stop_id.clone(), r.stop_name.clone(), r.stop_suburb.clone(), r.mode.clone(), "${(r.stop_distance ?? 0.0).round().to_u64()}"]) }
+    print(table.show())?
+}
+
+fn stops_on(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let d = open(o)?
+    let route = one_route(d.t, name, modes)?
+    let suburbs = ptv.lookup.suburbs(d.t)
+    let all: Vec<u64> = []
+    for w in ptv.lookup.directions(d.t, route) { for s in w.stops { if !all.contains(s) { all.push(s) } } }
+    let rows = [stop_row(d.t, suburbs, s, .None) for s in limited(all, o.limit)]
+    if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
+    let table = Table.of(["ID", "STOP", "SUBURB"])
+    for r in rows { table.row([r.gtfs_stop_id.clone(), r.stop_name.clone(), r.stop_suburb.clone()]) }
+    print("Stops on ${clean(d.t.routes[route].long_name)} (${mode_name(d.t.routes[route].mode)})\n${table.show()}")?
+}
+
+fn stop_row(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64, metres: Option<f64>) -> StopRow {
+    let stop = t.stops[s]
+    let mode = ptv.lookup.mode_of(stop.id)
+    let number = ptv_number(stop)
+    let at = stop.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
+    StopRow {
+        stop_id: number, ptv_stop_id: number, stop_name: stop.name.clone(), stop_suburb: suburb_name(t, suburbs, s), route_type: route_type(mode)
+        stop_latitude: at.lat, stop_longitude: at.lon, stop_distance: metres, gtfs_stop_id: stop.id.clone(), mode: mode_name(mode)
+        wheelchair_boarding: match stop.wheelchair { .Unknown => .None, .StepFree => .Some(1), .Not => .Some(2) }
+    }
+}
+
+/// The point a rider means: coordinates, or a stop or station by name.
+fn whereabouts(t: ptv.pack.Timetable, text: str) -> ptv.pack.Point fails { Failed } {
+    if read_point(text) is .Some(p) { return p }
+    t.places[one_place(t, text, [])?].at
+}
+
+/// Reads `lat,lng`.
+fn read_point(text: str) -> Option<ptv.pack.Point> {
+    let parts = text.split(",")
+    if parts.len() != 2 { return .None }
+    let lat = std.num.parse_f64(parts[0].trim()) catch { std.Malformed { .. } => return .None }
+    let lon = std.num.parse_f64(parts[1].trim()) catch { std.Malformed { .. } => return .None }
+    if lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0 { .Some(ptv.pack.Point { lat, lon }) } else { .None }
+}
+
+const MOST_CHOICES: u64 = 10
+
+/// The one place a rider means. When several fit equally well it lists them and stops.
+fn one_place(t: ptv.pack.Timetable, name: str, modes: [u64]) -> u64 fails { Failed } {
+    match ptv.place.find(t, name, modes) {
+        .One(p) => p
+        .Nothing => fail Failed { why: "there's no stop called \"$name\"" }
+        .Several(all) => {
+            let table = Table { rows: [["  ${t.places[p].id}", ptv.place.title(t, p)] for p in limited(all, MOST_CHOICES)] }
+            let more = if all.len() > MOST_CHOICES { "  and ${all.len() - MOST_CHOICES} more\n" } else { "" }
+            fail Failed { why: "which \"$name\"? Use its number, or say more of the name.\n${table.show()}$more".trim_end() }
+        }
+    }
+}
+
+/// The stops at one place, with what to call it. A stop's own ID means that stop alone, or its
+/// whole station.
+fn stops_at(t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) fails { Failed } {
+    if name.contains(":") {
+        for s in 0..t.stops.len() {
+            if t.stops[s].id != name { continue }
+            let own = ptv.lookup.listed(t, s)
+            return (t.stops[own].name.clone(), [x for x in 0..t.stops.len() if ptv.lookup.listed(t, x) == own])
+        }
+    }
+    let p = one_place(t, name, modes)?
+    (ptv.place.title(t, p), [s for s in t.places[p].stops if ptv.lookup.wanted(modes, ptv.lookup.mode_of(t.stops[s].id))])
+}

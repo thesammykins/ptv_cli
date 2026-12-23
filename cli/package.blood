@@ -1,0 +1,8 @@
+Package {
+    name: "ptvcli"
+    entry: "ptvcli.main"
+    deps: [
+        Dep { name: "ptv", source: .Path { path: "../core" }, caps: [.Fs] }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
+}

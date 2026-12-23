@@ -1,0 +1,68 @@
+namespace ptvcli
+
+/// Victorian public transport from your terminal.
+@derive(cli.Command)
+pub struct Args {
+    options: Options
+    command: Command
+}
+
+/// Options every command takes.
+@derive(cli.Command)
+pub struct Options {
+    @cli.Command(help: "output normalized JSON")
+    pub json: bool
+    @cli.Command(help: "limit number of displayed results (0 = API default)", default: "0", value_name: "INT", last_wins: true)
+    pub limit: u64
+    @cli.Command(help: "skip the live GTFS upstream update check")
+    pub no_update_check: bool
+    @cli.Command(help: "explicit dotenv file to load (not read by default)", value_name: "FILE", last_wins: true)
+    pub env_file: Option<str>
+}
+
+@derive(cli.Command)
+pub enum Command {
+    @cli.Command(help: "List transport lines/routes")
+    Lines { what: LinesCommand }
+    @cli.Command(help: "Find stops near a location or on a route")
+    Stops { what: StopsCommand }
+    @cli.Command(help: "Search stops, routes and outlets")
+    Search { of: SearchArgs }
+    @cli.Command(help: "List or search myki ticket outlets")
+    Outlets { of: OutletArgs }
+    @cli.Command(help: "Show scheduled departures for a stop")
+    Timetable { of: TimetableArgs }
+    @cli.Command(help: "Show a scheduled trip stopping pattern")
+    Trip { of: TripArgs }
+    @cli.Command(help: "Manage the local GTFS dataset used for journey planning")
+    Gtfs { what: GtfsCommand }
+    @cli.Command(help: "Print version and build information")
+    Version
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let a: Args = try { cli.parse_versioned<Args>("ptv", "ptv $VERSION", std.os.args())? } catch {
+            u => return match u.kind {
+                .Version | .Help { .. } | .Completion { .. } => {
+                    print("${u.message.trim_end()}\n") catch { Failed { .. } => return 1 }
+                    0
+                }
+                .Error { .. } => { std.sys.Stdio.eprintln(cli.show(move u)); 1 }
+            }
+        }
+        try {
+            match a.command {
+                .Lines { what } => lines(a.options, what)?
+                .Stops { what } => stops(a.options, what)?
+                .Search { of } => search(a.options, of)?
+                .Outlets { of } => outlets(a.options, of)?
+                .Timetable { of } => timetable(a.options, of)?
+                .Trip { of } => trip(a.options, of)?
+                .Gtfs { what } => gtfs(a.options, what)?
+                .Version => version(a.options)?
+            }
+            0
+        } catch { Failed { why } => { note("error: $why"); 1 } }
+    }
+}

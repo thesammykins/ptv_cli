@@ -1,0 +1,112 @@
+namespace ptvcli
+
+/// A web server's answer.
+struct Answer {
+    status: u64
+    body: std.bytes.Bytes
+}
+
+/// What a server says about a file without sending it.
+struct FileFacts {
+    status: u64
+    etag: str
+    last_modified: str
+    bytes: Option<u64>
+}
+
+const MEGABYTE: u64 = 1_048_576
+
+/// Fetches an address. `headers` may hold keys, so they go to curl through a pipe, where other
+/// programs on the computer can't see them, and curl never follows a redirect with them.
+fn fetch(url: str, headers: [str], seconds: u64) -> Answer needs { std.sys.Process } fails { Failed } {
+    let ask = request(url, seconds)
+    for h in headers { ask.push("header = ${quoted(h)}\n") }
+    ask.push("compressed\nmax-filesize = ${64 * MEGABYTE}\nwrite-out = \"%{http_code}\"\n")
+    let out = curl(url, ask, seconds)?
+    let end = out.len() - 3
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(out.view_of()[..end])
+    Answer { status: std.num.parse_u64(std.text.from_utf8_lossy(out.view_of()[end..])) ?? 0, body }
+}
+
+fn file_facts(url: str, seconds: u64) -> FileFacts needs { std.sys.Process } fails { Failed } {
+    facts(curl(url, "${request(url, seconds)}location\nhead\n", seconds)?)
+}
+
+/// Saves a large file.
+fn download(url: str, path: str, seconds: u64) -> FileFacts needs { std.sys.Process } fails { Failed } {
+    facts(curl(url, "${request(url, seconds)}location\nmax-filesize = ${512 * MEGABYTE}\ndump-header = \"-\"\noutput = ${quoted(path)}\n", seconds)?)
+}
+
+fn request(url: str, seconds: u64) -> str {
+    let only = if url.starts_with("https://") { "=https" } else { "=http,https" }
+    "url = ${quoted(url)}\nproto = \"$only\"\nsilent\nmax-time = $seconds\nuser-agent = \"ptv/$VERSION (+https://github.com/thesammykins/ptv_cli)\"\n"
+}
+
+/// A value for curl's config, which reads backslashes and quotes specially.
+fn quoted(text: str) -> str { "\"${clean(text).replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// Runs the computer's own curl. It brings TLS and the certificates that the system keeps up to
+/// date, where Blood's TLS is new and nobody has audited it.
+fn curl(url: str, config: str, seconds: u64) -> std.bytes.Bytes needs { std.sys.Process } fails { Failed } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["--disable", "--config", "-"]
+    cmd.timeout_ns = (seconds + 5) * 1_000_000_000
+    let host = site(url)
+    let broken = "the connection to $host broke"
+    let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { kind, .. } => fail Failed { why: if kind is .NotFound { "ptv needs curl to reach the internet, and it isn't installed" } else { "couldn't start curl" } }
+    }
+    let out = std.bytes.Bytes.new()
+    let heard = try {
+        child.write_all(config)?
+        child.close_stdin()
+        while child.read_stdout_some(mut out)? > 0 {}
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !heard {
+        std.sys.IoChild.abort(move child)
+        fail Failed { why: broken }
+    }
+    let status = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => fail Failed { why: broken } }
+    match status {
+        .Code { code: 0 } => out
+        .Code { code: 6 } => fail Failed { why: "couldn't find $host; check the internet connection" }
+        .Code { code: 7 } => fail Failed { why: "couldn't connect to $host" }
+        .Code { code: 28 } => fail Failed { why: "$host took too long to answer" }
+        .Code { code: 35 } | .Code { code: 60 } => fail Failed { why: "couldn't make a secure connection to $host" }
+        .Code { code: 63 } => fail Failed { why: "$host sent more than ptv accepts" }
+        _ => fail Failed { why: broken }
+    }
+}
+
+/// The site in an address. Messages show only this, because the rest can hold a signature.
+fn site(url: str) -> str {
+    let rest = url.replace("https://", "").replace("http://", "")
+    let first = rest.split("/")[0].split("?")[0].clone()
+    let parts = first.split("@")
+    parts[parts.len() - 1].clone()
+}
+
+/// Reads the last block of headers, which follows any redirects.
+fn facts(headers: std.bytes.Bytes) -> FileFacts {
+    let f = FileFacts { status: 0, etag: "", last_modified: "", bytes: .None }
+    for raw in std.text.from_utf8_lossy(headers.view_of()).split("\n") {
+        let line = raw.trim()
+        if line.starts_with("HTTP/") {
+            let words = line.split(" ")
+            f = FileFacts { status: if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }, etag: "", last_modified: "", bytes: .None }
+            continue
+        }
+        let at = line.find(":") catch { std.NotFound { .. } => continue }
+        let value = line[at + 1..].trim()
+        match std.text.lower(line[..at]) {
+            "etag" => f.etag = value
+            "last-modified" => f.last_modified = value
+            "content-length" => f.bytes = try { Option.Some(std.num.parse_u64(value)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+            _ => {}
+        }
+    }
+    f
+}

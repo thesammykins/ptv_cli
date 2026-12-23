@@ -1,0 +1,52 @@
+namespace ptvcli
+
+/// Settings from the environment, then from the file given with `--env-file`.
+struct Settings { file: Map<str, str> }
+
+fn Settings.load(o: Options) -> Settings needs { std.sys.Fs } fails { Failed } {
+    let s = Settings { file: Map.new() }
+    let .Some(path) = o.env_file else { return s }
+    if !(std.sys.Fs.exists(path) ?? false) { return s }
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Failed { why: "couldn't read $path" } }
+    let number: u64 = 0
+    for raw in text.split("\n") {
+        number += 1
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let at = line.find("=") catch { _ => fail Failed { why: "$path: line $number isn't NAME=VALUE" } }
+        let bytes: [u8] = line
+        let value = std.text.from_utf8_lossy(bytes[at + 1..]).trim()
+        s.file.insert(std.text.from_utf8_lossy(bytes[..at]).trim(), std.text.trim_bytes(value, { c => c == '"' || c == '\'' }))
+    }
+    s
+}
+
+/// The first of these names that is set.
+fn Settings.get(s: Settings, names: [str]) -> Option<str> needs { std.sys.Env } {
+    for name in names { if std.sys.Env.var_non_empty(name) is .Some(v) { return .Some(v) } }
+    for name in names { if s.file.lookup(name) is .Some(v) && !v.is_empty() { return .Some(v.clone()) } }
+    .None
+}
+
+/// Where the timetable and the notes about it live.
+fn Settings.data_dir(s: Settings) -> str needs { std.sys.Env } fails { Failed } {
+    if s.get(["PTV_DATA_DIR"]) is .Some(dir) {
+        if std.path.is_root_in(std.path.host_flavor(), std.path.normalize(dir.trim())) { fail Failed { why: "PTV_DATA_DIR can't be the root of the disk" } }
+        return dir.trim()
+    }
+    if std.sys.config_dir() is .Some(dir) { std.path.join(dir, "ptv-cli") } else { ".ptv-cli" }
+}
+
+/// An address from the settings. Only this machine can be reached without encryption.
+fn Settings.address(s: Settings, name: str, usual: str) -> str needs { std.sys.Env } fails { Failed } {
+    let .Some(url) = s.get([name.clone()]) else { return usual.clone() }
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].any({ host =>
+        url.starts_with(host) && (url.len() == host.len() || url.byte(host.len()) == ':' || url.byte(host.len()) == '/')
+    })
+    if !local && !url.starts_with("https://") { fail Failed { why: "$name must use https" } }
+    url
+}
+
+fn Settings.feed_url(s: Settings) -> str needs { std.sys.Env } fails { Failed } {
+    s.address("PTV_GTFS_URL", "https://data.ptv.vic.gov.au/downloads/gtfs.zip")?
+}

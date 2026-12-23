@@ -1,0 +1,52 @@
+namespace ptvcli
+
+/// Why a command stopped, in words for the person who ran it.
+pub struct Failed { why: str }
+
+fn print(text: str) needs { std.sys.Stdio } fails { Failed } {
+    // A reader such as `head` may close the pipe early, and that isn't a failure.
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(text) catch { _ => fail Failed { why: "couldn't write the output" } }
+}
+
+/// Says something on stderr, where it can't get mixed into the output.
+fn note(text: str) needs { std.sys.Stdio } { for line in text.split("\n") { std.sys.Stdio.eprintln(clean(line)) } }
+
+fn print_json<T: std.Json>(x: T) needs { std.sys.Stdio } fails { Failed } {
+    print("${std.json.encode_pretty(x)}\n")?
+}
+
+/// Drops control characters, so text from a feed or an API can't drive the terminal.
+fn clean(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c >= 32 && c != 127 { std.text.push_char(mut out, c) } }
+    out
+}
+
+/// Rows in columns two spaces apart.
+struct Table { rows: Vec<Vec<str>> }
+
+fn Table.of(move heads: Vec<str>) -> Table { Table { rows: [heads] } }
+
+fn Table.row(mut t: Table, move cells: Vec<str>) { t.rows.push([clean(c) for c in cells]) }
+
+fn Table.show(t: Table) -> str {
+    let widths = Vec.filled(t.rows[0].len(), 0u64)
+    for row in t.rows { for i in 0..row.len() { widths[i] = std.num.max(widths[i], letters(row[i])) } }
+    let out = ""
+    for row in t.rows {
+        let line = ""
+        for i in 0..row.len() {
+            line.push(row[i])
+            line.push(std.text.repeat(" ", widths[i] + 2 - letters(row[i])))
+        }
+        out.push(line.trim_end())
+        out.push("\n")
+    }
+    out
+}
+
+fn letters(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}

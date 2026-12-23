@@ -1,0 +1,70 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct OutletArgs {
+    @cli.Command(positional: true, value_name: "TERM")
+    term: Vec<str>
+}
+
+@derive(std.Json)
+struct OutletList {
+    outlets: Vec<Outlet>
+    status: Status
+    data_source: str
+    @std.Json(omit_empty: true)
+    snapshot_generated_at: Option<str>
+    @std.Json(omit_empty: true)
+    source_notice: Option<Notice>
+    @std.Json(omit_empty: true)
+    warnings: Vec<str>
+}
+
+/// A shop or machine that sells myki.
+@derive(std.Json)
+struct Outlet {
+    outlet_name: str
+    outlet_business: str
+    outlet_latitude: f64
+    outlet_longitude: f64
+    outlet_suburb: str
+    @std.Json(omit_empty: true)
+    outlet_distance: Option<f64>
+}
+
+/// What the licence asks for wherever the bundled copy of Timetable API data is shown.
+@derive(std.Json)
+struct Notice {
+    attribution: str = "Source: Licensed from Public Transport Victoria under a Creative Commons Attribution 4.0 International Licence."
+    license: str = "https://creativecommons.org/licenses/by/4.0/"
+    source: str = "https://www.ptv.vic.gov.au/footer/data-and-reporting/datasets/ptv-timetable-api/"
+    modification: str = "This bundled snapshot is a normalized, selected subset of PTV Timetable API data and may be out of date."
+    disclaimer: str = "The PTV Timetable API Data is provided as is. Use of this data is your responsibility; determine whether it is suitable for your purposes."
+    non_endorsement: str = "ptv is an independent project and is not affiliated with or endorsed by Public Transport Victoria."
+}
+
+fn outlets(o: Options, a: OutletArgs) needs { std.sys.Stdio } fails { Failed } {
+    let list = OutletList {
+        outlets: limited(saved_outlets(std.text.join(a.term, " ")), o.limit), status: Status { version: "static-v3-snapshot", health: 1 }
+        data_source: "v3_static_snapshot", snapshot_generated_at: .Some(OUTLETS_AT.clone()), source_notice: .Some(Notice {}), warnings: []
+    }
+    if o.json { return print_json(list)? }
+    print(outlet_table(list.outlets).show())?
+}
+
+fn outlet_table(all: [Outlet]) -> Table {
+    let table = Table.of(["NAME", "BUSINESS", "SUBURB"])
+    for x in all { table.row([x.outlet_name.clone(), x.outlet_business.clone(), x.outlet_suburb.clone()]) }
+    table
+}
+
+/// The bundled outlets whose name, business and suburb hold this text.
+fn saved_outlets(term: str) -> Vec<Outlet> {
+    let asked = plain(term)
+    [Outlet {
+        outlet_name: x.0.clone(), outlet_business: x.1.clone(), outlet_suburb: x.2.clone()
+        outlet_latitude: x.3, outlet_longitude: x.4, outlet_distance: .None
+    } for x in OUTLETS if plain("${x.0} ${x.1} ${x.2}").contains(asked)]
+}
+
+/// Lower case, with one space between words.
+fn plain(text: str) -> str { std.text.join([w.clone() for w in std.text.lower(text).split(" ") if !w.is_empty()], " ") }

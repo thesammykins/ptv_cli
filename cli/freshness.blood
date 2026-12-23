@@ -1,0 +1,214 @@
+namespace ptvcli
+
+/// What the last check of the published feed found, kept beside the timetable.
+@derive(std.Json)
+struct FeedCheck {
+    source_url: str
+    remote_etag: str = ""
+    remote_last_modified: str = ""
+    remote_bytes: Option<u64> = .None
+    last_attempt: Option<i64> = .None
+    last_success: Option<i64> = .None
+    next_attempt: Option<i64> = .None
+    failures: u64 = 0
+    error: str = ""
+}
+
+/// `current` needs proof: the server's description of its file has to match ours.
+@derive(Copy, Eq)
+enum Age { Current, Changed, Stale, Unknown }
+
+fn Age.name(a: Age) -> str { match a { .Current => "current", .Changed => "changed", .Stale => "stale", .Unknown => "unknown" } }
+
+@derive(std.Json)
+struct Report {
+    state: str
+    reason: str
+    source_url: str
+    @std.Json(omit_empty: true)
+    dataset_source_url: str
+    requested_service_date: str
+    coverage: Coverage
+    coverage_state: str
+    @std.Json(omit_empty: true)
+    publication_time: Option<str>
+    @std.Json(omit_empty: true)
+    ingested_at: Option<str>
+    @std.Json(omit_empty: true)
+    age_basis: str
+    age_hours: f64
+    actual_bytes: u64
+    stale_after_days: f64
+    @std.Json(omit_empty: true)
+    feed_etag: str
+    @std.Json(omit_empty: true)
+    feed_last_modified: str
+    @std.Json(omit_empty: true)
+    remote_etag: str
+    @std.Json(omit_empty: true)
+    remote_last_modified: str
+    @std.Json(omit_empty: true)
+    remote_content_length: Option<u64>
+    @std.Json(omit_empty: true)
+    last_attempt_at: Option<str>
+    @std.Json(omit_empty: true)
+    last_success_at: Option<str>
+    @std.Json(omit_empty: true)
+    next_automatic_attempt_at: Option<str>
+    failure_count: u64
+    check_performed: bool
+    @std.Json(omit_empty: true)
+    check_skipped: str
+    @std.Json(omit_empty: true)
+    check_error: str
+    has_data: bool
+    stale: bool
+    checked: bool
+    @std.Json(omit_empty: true)
+    checked_at: Option<str>
+    update_available: bool
+}
+
+/// How hard to look for a newer feed.
+@derive(Copy)
+enum Look {
+    /// Only at what is already on this computer.
+    Here
+    /// At the server, at most once a day, or less often after failures.
+    WhenDue(u64)
+    /// At the server now.
+    Now(u64)
+}
+
+const MINUTE: i64 = 60
+const USUAL_STALE_DAYS: i64 = 7
+
+fn check_feed(dir: str, url: str, t: ptv.pack.Timetable, look: Look) -> Report needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let at = now()
+    let path = std.path.join(dir, "feed-check.json")
+    let known = if look is .Here { FeedCheck { source_url: url.clone() } } else { load_check(path, url) }
+    let waiting = known.next_attempt is .Some(due) && due > at
+    let (seconds, skipped) = match look {
+        .Here => (0u64, "network_disabled")
+        .WhenDue(_) if waiting => (0u64, if known.failures > 0 { "failure_backoff" } else { "success_throttle" })
+        .WhenDue(n) | .Now(n) => (n, "")
+    }
+    if seconds > 0 {
+        known.ask(url, seconds, at)
+        let _ = std.sys.Fs.write_atomic(path, std.json.encode(known)) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't write to $dir" } }
+    }
+    report(t, known, at, stale_days(), seconds > 0, skipped)?
+}
+
+/// A damaged note about the last check only costs another check.
+fn load_check(path: str, url: str) -> FeedCheck needs { std.sys.Fs } {
+    let fresh = FeedCheck { source_url: url.clone() }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let saved: FeedCheck = std.json.decode<FeedCheck>(text) ?? fresh.clone()
+    if saved.source_url == url { saved } else { fresh }
+}
+
+fn FeedCheck.ask(mut c: FeedCheck, url: str, seconds: u64, at: i64) needs { std.sys.Process } {
+    c.last_attempt = .Some(at)
+    let failed = try {
+        let f = file_facts(url, seconds)?
+        c.remote_etag = f.etag.clone()
+        c.remote_last_modified = f.last_modified.clone()
+        c.remote_bytes = f.bytes
+        if f.status >= 200 && f.status < 300 { "" } else { "${site(url)} answered with error ${f.status}" }
+    } catch { Failed { why } => why }
+    c.error = failed
+    if c.error.is_empty() {
+        c.failures = 0
+        c.last_success = .Some(at)
+        c.next_attempt = .Some(at + DAY)
+        return ()
+    }
+    c.failures += 1
+    let wait = 5 * MINUTE
+    for _ in 1..c.failures { wait = std.num.min(wait * 2, 6 * HOUR) }
+    c.next_attempt = .Some(at + wait)
+}
+
+fn stale_days() -> i64 needs { std.sys.Env } {
+    let days = std.num.parse_i64(std.sys.Env.var("PTV_GTFS_STALE_DAYS") ?? "") ?? USUAL_STALE_DAYS
+    if days > 0 { days } else { USUAL_STALE_DAYS }
+}
+
+fn report(t: ptv.pack.Timetable, c: FeedCheck, at: i64, days: i64, asked: bool, skipped: str) -> Report fails { Failed } {
+    let today = ptv.clock.day_of(melbourne()?, at)
+    let published = http_time(t.feed.last_modified)
+    let born = published ?? t.feed.built_at
+    let hours = (at - born).to_f64() / 3600.0
+    let basis = if published is .Some(_) { "publication" } else { "ingest_fallback" }
+    let inside = ptv.lookup.covered(t, today) is .Some(_)
+    let old = if !inside {
+        "the timetable covers ${coverage(t).start} to ${coverage(t).end}, not ${compact(today)}"
+    } else if at - born > days * DAY {
+        "the timetable is ${tenths(hours / 24.0)} days old, and $days is the most"
+    } else { "" }
+    let same_feed = !t.feed.url.is_empty() && t.feed.url == c.source_url
+    let same_file: Option<bool> = if same_feed && c.error.is_empty() && c.last_success is .Some(_) { matches(t.feed, c) } else { .None }
+    let (age, reason): (Age, str) = if !inside {
+        (.Stale, old)
+    } else if !c.error.is_empty() {
+        let failed = "the last check for a newer feed failed: ${c.error}"
+        if old.is_empty() { (.Unknown, failed) } else { (.Stale, "$old; $failed") }
+    } else if same_file is .Some(false) {
+        (.Changed, "a newer feed has been published")
+    } else if !old.is_empty() {
+        (.Stale, old)
+    } else if same_file is .Some(true) {
+        (.Current, "the published feed is the one this timetable was built from")
+    } else if !same_feed {
+        (.Unknown, "this timetable came from another address")
+    } else {
+        (.Unknown, "nothing has shown whether a newer feed exists")
+    }
+    Report {
+        state: age.name(), reason, source_url: origin(c.source_url), dataset_source_url: origin(t.feed.url), requested_service_date: compact(today)
+        coverage: coverage(t), coverage_state: if inside { "covered" } else { "outside" }
+        publication_time: said(published), ingested_at: .Some(utc(t.feed.built_at)), age_basis: basis, age_hours: hours, actual_bytes: t.feed.bytes
+        stale_after_days: days.to_f64(), feed_etag: t.feed.etag.clone(), feed_last_modified: t.feed.last_modified.clone()
+        remote_etag: c.remote_etag.clone(), remote_last_modified: c.remote_last_modified.clone(), remote_content_length: c.remote_bytes
+        last_attempt_at: said(c.last_attempt), last_success_at: said(c.last_success), next_automatic_attempt_at: said(c.next_attempt)
+        failure_count: c.failures, check_performed: asked, check_skipped: skipped.clone(), check_error: c.error.clone(), has_data: true
+        stale: age == .Stale, checked: same_file is .Some(_), checked_at: if same_file is .Some(_) { said(c.last_attempt) } else { .None }, update_available: age == .Changed
+    }
+}
+
+fn said(at: Option<i64>) -> Option<str> { if at is .Some(n) { .Some(utc(n)) } else { .None } }
+
+/// Whether the server still describes the file we have, or `.None` when there is nothing to compare.
+fn matches(ours: ptv.pack.Feed, c: FeedCheck) -> Option<bool> {
+    if !ours.etag.is_empty() && !c.remote_etag.is_empty() { return .Some(ours.etag == c.remote_etag) }
+    if !ours.last_modified.is_empty() && !c.remote_last_modified.is_empty() { return .Some(ours.last_modified == c.remote_last_modified) }
+    .None
+}
+
+/// An address without its path, which can hold secrets.
+fn origin(url: str) -> str {
+    if url.is_empty() { return "" }
+    "${if url.starts_with("https://") { "https" } else { "http" }}://${site(url)}"
+}
+
+fn tenths(n: f64) -> str {
+    let t = (n * 10.0).round().to_u64()
+    "${t / 10}.${t % 10}"
+}
+
+const MONTHS: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
+
+/// Reads a web server's time, such as `Thu, 17 Dec 2026 04:22:45 GMT`.
+fn http_time(text: str) -> Option<i64> {
+    let p = text.split(" ")
+    if p.len() != 6 || p[2].len() != 3 { return .None }
+    let clock = p[4].split(":")
+    if clock.len() != 3 { return .None }
+    let month = MONTHS.find(p[2]) catch { std.NotFound { .. } => return .None }
+    let n = try { [std.num.parse_i64(p[1])?, std.num.parse_i64(p[3])?, std.num.parse_i64(clock[0])?, std.num.parse_i64(clock[1])?, std.num.parse_i64(clock[2])?] } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None
+    }
+    let .Some(day) = ptv.clock.Day.from_ymd(n[1], (month / 3 + 1).to_i64(), n[0]) else { return .None }
+    .Some(day.n * DAY + n[2] * HOUR + n[3] * MINUTE + n[4])
+}

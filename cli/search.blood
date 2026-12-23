@@ -1,0 +1,60 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct SearchArgs {
+    @cli.Command(help: "filter by mode(s): train,tram,bus,vline,nightbus", delimiter: ",", value_name: "MODES")
+    mode: Vec<str>
+    @cli.Command(positional: true, value_name: "TERM")
+    term: Vec<str>
+}
+
+@derive(std.Json)
+struct SearchPage {
+    stops: Vec<StopRow>
+    routes: Vec<LineRow>
+    outlets: Vec<Outlet>
+    status: Status
+    data_source: str
+    @std.Json(omit_empty: true)
+    source_notice: Option<Notice>
+    freshness: Freshness
+}
+
+fn search(o: Options, a: SearchArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let modes = read_modes(a.mode)?
+    let term = words(a.term, "TERM")?
+    let d = open(o)?
+    let suburbs = ptv.lookup.suburbs(d.t)
+    let part = std.text.lower(term)
+    let sold = saved_outlets(term)
+    let page = SearchPage {
+        stops: [stop_row(d.t, suburbs, s, .None) for s in ptv.lookup.search(d.t, term, modes)]
+        routes: [line_row(d.t.routes[r]) for r in ptv.lookup.routes(d.t, modes) if {
+            let r = d.t.routes[r]
+            [r.short_name.clone(), r.long_name.clone(), r.id.clone()].any({ x => std.text.lower(x).contains(part) })
+        }]
+        data_source: if sold.is_empty() { "gtfs_static" } else { "gtfs_static+v3_static_outlets" }
+        source_notice: if sold.is_empty() { .None } else { .Some(Notice {}) }
+        outlets: sold, status: Status {}, freshness: d.fresh.clone()
+    }
+    if o.limit > 0 {
+        page.stops.truncate(o.limit)
+        page.routes.truncate(o.limit - page.stops.len())
+        page.outlets.truncate(o.limit - page.stops.len() - page.routes.len())
+    }
+    if o.json { return print_json(page)? }
+    let sections: Vec<str> = []
+    if !page.stops.is_empty() {
+        let table = Table.of(["ID", "NAME", "SUBURB", "MODE"])
+        for s in page.stops { table.row([s.gtfs_stop_id.clone(), s.stop_name.clone(), s.stop_suburb.clone(), s.mode.clone()]) }
+        sections.push("Stops\n${table.show()}")
+    }
+    if !page.routes.is_empty() {
+        let table = Table.of(["ID", "NUMBER", "NAME", "MODE"])
+        for r in page.routes { table.row([r.gtfs_route_id.clone(), r.route_number.clone(), r.route_name.clone(), r.mode.clone()]) }
+        sections.push("Routes\n${table.show()}")
+    }
+    if !page.outlets.is_empty() { sections.push("Outlets\n${outlet_table(page.outlets).show()}") }
+    if sections.is_empty() { sections.push("No results.\n") }
+    print(std.text.join(sections, "\n"))?
+}

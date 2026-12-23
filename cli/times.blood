@@ -1,0 +1,58 @@
+namespace ptvcli
+
+const HOUR: i64 = 3_600
+const DAY: i64 = 86_400
+
+fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Such as `06:03 AEDT`.
+fn clock(zone: time.TimeZone, at: i64) -> str {
+    let offset = zone.offset_at(at).offset_secs.to_i64()
+    let s = (at + offset) % DAY
+    "${two(s / HOUR)}:${two(s / 60 % 60)} ${if offset == 11 * HOUR { "AEDT" } else { "AEST" }}"
+}
+
+/// Such as `2026-12-23T06:03:00+11:00`.
+fn stamp(zone: time.TimeZone, at: i64) -> str {
+    let offset = zone.offset_at(at).offset_secs.to_i64()
+    "${date_and_time(at + offset)}+${two(offset / HOUR)}:${two(offset / 60 % 60)}"
+}
+
+/// Such as `2026-12-22T19:03:00Z`.
+fn utc(at: i64) -> str { "${date_and_time(at)}Z" }
+
+fn date_and_time(local: i64) -> str {
+    let s = local % DAY
+    "${dashed(ptv.clock.Day { n: local / DAY })}T${two(s / HOUR)}:${two(s / 60 % 60)}:${two(s % 60)}"
+}
+
+/// Such as `2026-12-23`.
+fn dashed(d: ptv.clock.Day) -> str {
+    let (y, m, day) = d.ymd()
+    "$y-${two(m)}-${two(day)}"
+}
+
+/// Such as `20261223`, as the feed writes it.
+fn compact(d: ptv.clock.Day) -> str {
+    let (y, m, day) = d.ymd()
+    "$y${two(m)}${two(day)}"
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn melbourne() -> time.TimeZone fails { Failed } {
+    ptv.clock.melbourne() catch { _ => fail Failed { why: "couldn't set up Melbourne time" } }
+}
+
+/// The day given with `--date`, or today in Melbourne.
+fn service_day(zone: time.TimeZone, date: Option<str>) -> ptv.clock.Day needs { std.sys.Clock } fails { Failed } {
+    let .Some(raw) = date else { return ptv.clock.day_of(zone, now()) }
+    let text = raw.trim()
+    let digits: Vec<u8> = []
+    let bytes: [u8] = text
+    if bytes.len() == 10 && bytes[4] == '-' && bytes[7] == '-' {
+        for i in 0u64..10 { if i != 4 && i != 7 { digits.push(bytes[i]) } }
+    }
+    if ptv.clock.Day.parse(digits) is .Some(d) { return d }
+    fail Failed { why: "invalid service date \"$raw\" (want YYYY-MM-DD)" }
+}

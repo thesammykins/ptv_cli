@@ -1,0 +1,158 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub enum LinesCommand {
+    @cli.Command(root: true, help: "List transport lines/routes")
+    List {
+        @cli.Command(help: "filter by mode(s): train,tram,bus,vline,nightbus", delimiter: ",", value_name: "MODES")
+        mode: Vec<str>
+        @cli.Command(positional: true, value_name: "LINE")
+        line: Vec<str>
+    }
+    @cli.Command(help: "Show directions and stops for a line")
+    Show {
+        @cli.Command(help: "filter by mode(s): train,tram,bus,vline,nightbus", delimiter: ",", value_name: "MODES")
+        mode: Vec<str>
+        @cli.Command(positional: true, value_name: "LINE")
+        line: Vec<str>
+    }
+}
+
+@derive(std.Json)
+struct LineList {
+    routes: Vec<LineRow>
+    route: Option<LineRow>
+    status: Status
+    data_source: str
+    freshness: Freshness
+}
+
+/// The Timetable API's answers carry a status, and local ones keep an empty one in its place.
+@derive(std.Json)
+struct Status {
+    version: str = ""
+    health: u64 = 0
+}
+
+@derive(std.Json)
+struct LineRow {
+    route_type: u64
+    route_id: u64 = 0
+    ptv_route_id: u64 = 0
+    route_name: str
+    route_number: str
+    route_gtfs_id: str
+    gtfs_route_id: str
+    mode: str
+}
+
+@derive(std.Json)
+struct LineDetail {
+    route: LineRow
+    directions: Vec<DirectionRow>
+    stops: Map<str, Vec<LineStop>>
+    data_source: str
+    freshness: Freshness
+}
+
+@derive(std.Json)
+struct DirectionRow {
+    direction_id: u64
+    ptv_direction_id: u64 = 0
+    direction_name: str
+    route_direction_description: str
+    route_id: u64 = 0
+    ptv_route_id: u64 = 0
+    route_type: u64
+}
+
+@derive(std.Json)
+struct LineStop {
+    stop_id: u64
+    ptv_stop_id: u64
+    stop_name: str
+    stop_suburb: str
+    route_type: u64
+    stop_latitude: f64
+    stop_longitude: f64
+    stop_sequence: u64
+    gtfs_stop_id: str
+}
+
+fn lines(o: Options, what: LinesCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    match what {
+        .List { mode, line } if line.is_empty() => list_lines(o, read_modes(mode)?)?
+        .List { mode, line } | .Show { mode, line } => show_line(o, read_modes(mode)?, words(line, "LINE")?)?
+    }
+}
+
+/// The words a rider typed as one name.
+fn words(typed: Vec<str>, what: str) -> str fails { Failed } {
+    let text = std.text.join(typed, " ").trim()
+    if text.is_empty() { fail Failed { why: "say which <$what>" } }
+    text
+}
+
+fn list_lines(o: Options, modes: [u64]) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let d = open(o)?
+    let rows = [line_row(d.t.routes[r]) for r in limited(ptv.lookup.routes(d.t, modes), o.limit)]
+    if o.json { return print_json(LineList { routes: rows, route: .None, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
+    let table = Table.of(["ID", "NUMBER", "NAME", "MODE"])
+    for r in rows { table.row([r.gtfs_route_id.clone(), r.route_number.clone(), r.route_name.clone(), r.mode.clone()]) }
+    print("${table.show()}\n${rows.len()} routes\n")?
+}
+
+fn line_row(r: ptv.pack.Route) -> LineRow {
+    LineRow {
+        route_type: route_type(r.mode), route_name: r.long_name.clone(), route_number: r.short_name.clone()
+        route_gtfs_id: r.id.clone(), gtfs_route_id: r.id.clone(), mode: mode_name(r.mode)
+    }
+}
+
+fn show_line(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let d = open(o)?
+    let route = one_route(d.t, name, modes)?
+    let ways = ptv.lookup.directions(d.t, route)
+    let r = d.t.routes[route]
+    if o.json {
+        let suburbs = ptv.lookup.suburbs(d.t)
+        let stops: Map<str, Vec<LineStop>> = Map.new()
+        for w in ways { stops.insert("${w.id}", [line_stop(d.t, suburbs, s) for s in w.stops]) }
+        let directions = [DirectionRow {
+            direction_id: w.id, direction_name: w.headsign.clone(), route_type: route_type(r.mode)
+            route_direction_description: "${r.long_name} ${w.headsign}".trim()
+        } for w in ways]
+        return print_json(LineDetail { route: line_row(r), directions, stops, data_source: "gtfs_static", freshness: d.fresh.clone() })?
+    }
+    let out = "${clean(r.long_name)} — ${clean(r.short_name)} (${mode_name(r.mode)})\n\n"
+    if ways.is_empty() { return print(out)? }
+    let names = Table.of(["ID", "NAME"])
+    for w in ways { names.row(["${w.id}", w.headsign.clone()]) }
+    let stops = Table.of(["ID", "STOP"])
+    for s in ways[0].stops { stops.row([d.t.stops[s].id.clone(), d.t.stops[s].name.clone()]) }
+    print("${out}Directions\n${names.show()}\nStops (towards ${clean(ways[0].headsign)})\n${stops.show()}")?
+}
+
+fn line_stop(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64) -> LineStop {
+    let stop = t.stops[s]
+    let number = ptv_number(stop)
+    let at = stop.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
+    LineStop {
+        stop_id: number, ptv_stop_id: number, stop_name: stop.name.clone(), stop_suburb: suburb_name(t, suburbs, s)
+        route_type: route_type(ptv.lookup.mode_of(stop.id)), stop_latitude: at.lat, stop_longitude: at.lon, stop_sequence: 0, gtfs_stop_id: stop.id.clone()
+    }
+}
+
+/// PTV's own number for a stop, or 0 where the feed gives none.
+fn ptv_number(s: ptv.pack.Stop) -> u64 { if s.number is .Some(n) { n.to_u64() } else { 0 } }
+
+fn suburb_name(t: ptv.pack.Timetable, suburbs: [Option<u64>], stop: u64) -> str {
+    if suburbs[stop] is .Some(i) { t.suburbs[i].clone() } else { "" }
+}
+
+fn one_route(t: ptv.pack.Timetable, name: str, modes: [u64]) -> u64 fails { Failed } {
+    let found = ptv.lookup.routes_called(t, name, modes)
+    if found.is_empty() { fail Failed { why: "there's no route called \"$name\"" } }
+    if found.len() > 1 { fail Failed { why: "ambiguous route \"$name\"; candidates: ${std.text.join([t.routes[r].id.clone() for r in found], ", ")}" } }
+    found[0]
+}

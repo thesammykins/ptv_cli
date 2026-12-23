@@ -1,0 +1,41 @@
+namespace ptvcli
+
+/// The feed's modes for the names a rider types. Naming none means all of them.
+fn read_modes(names: [str]) -> Vec<u64> fails { Failed } {
+    let modes: Vec<u64> = []
+    for name in names {
+        let more: Vec<u64> = match std.text.lower(name.trim()) {
+            "train" | "metro" | "metro_train" => [2]
+            "tram" => [3]
+            "bus" | "nightbus" | "night_bus" | "night-bus" => [4, 6]
+            "vline" | "v/line" | "coach" => [1, 5]
+            _ => fail Failed { why: "unknown mode \"$name\" (use train, tram, bus, vline, nightbus)" }
+        }
+        for m in more { modes.push(m) }
+    }
+    modes
+}
+
+fn mode_name(mode: u64) -> str {
+    match mode {
+        1 => "V/Line Train"
+        2 => "Train"
+        3 => "Tram"
+        4 => "Bus"
+        5 => "V/Line Coach"
+        6 => "Regional Bus"
+        10 => "Interstate Train"
+        11 => "SkyBus"
+        _ => "Transit"
+    }
+}
+
+/// The Timetable API's number for a mode: 0 train, 1 tram, 2 bus, 3 V/Line.
+fn route_type(mode: u64) -> u64 {
+    match mode {
+        2 => 0
+        3 => 1
+        4 | 6 | 11 => 2
+        _ => 3
+    }
+}
