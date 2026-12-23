@@ -36,6 +36,8 @@ struct View {
     /// The runs each run becomes while its riders stay on board.
     becomes: Map<u32, Vec<u32>>
     rules: Rules
+    /// Runs left out because the rider can't use them.
+    gone: Vec<Run>
 }
 
 fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View from { t } fails { NotCovered } {
@@ -47,9 +49,9 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
     let v = View {
         t, asked, reverse, on_request: q.on_request
         runs: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
-        rules: Rules.new(t, reverse)
+        rules: Rules.new(t, reverse), gone: []
     }
-    v.add_runs(t, zone)
+    v.add_runs(t, zone, q.without)
     if today < first || today > last {
         // Services that run past midnight can still answer for the day after the last one.
         // Trips on some other day are no answer for this one.
@@ -63,7 +65,7 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
 }
 
 /// Keeps each run that is under way at some point within the horizon.
-fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone) {
+fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, without: [(u64, ptv.clock.Day)]) {
     let low: i64 = if v.reverse { -HORIZON.to_i64() } else { 0 }
     let high = low + HORIZON.to_i64()
     let words = t.day_words()
@@ -84,6 +86,8 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone) {
     for l in t.links {
         if l.stay { alone.insert(if v.reverse { l.to_trip } else { l.from_trip }) }
     }
+    let gone: Set<(u64, i64)> = Set.new()
+    for (trip, day) in without { gone.insert((trip, day.n - t.first_day)) }
     let found: Vec<Run> = []
     for p in 0..t.pattern_route.len() {
         found.clear()
@@ -96,7 +100,8 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone) {
                 if on >> d & 1 == 0 { continue }
                 let start = days[d].1 + t.trip_start[x].to_i64()
                 if start > high || start + length < low { continue }
-                found.push(Run { start: start.to_i32(), profile, trip: x.to_u32(), day: days[d].0 })
+                let run = Run { start: start.to_i32(), profile, trip: x.to_u32(), day: days[d].0 }
+                if !gone.is_empty() && gone.contains((x, run.day.to_i64())) { v.gone.push(run) } else { found.push(run) }
             }
         }
         v.add_chains(mut found, alone)
@@ -254,6 +259,8 @@ fn View.index_links(mut v: View, t: ptv.pack.Timetable) {
                 }
             }
             let .Some(b) = next else { continue }
+            // When the run it would become is gone, it doesn't become the next day's instead.
+            if v.gone.any({ r => r.trip.to_u64() == l.to_trip && r.start + first_departure(t, r) >= ends && r.start + first_departure(t, r) < soonest }) { continue }
             // One link that forbids staying on outweighs any that allow it.
             joined.insert((a, b), l.stay && (joined.lookup((a, b)) ?? true))
         }
