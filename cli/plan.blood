@@ -217,22 +217,27 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
 
     let news = Bulletin { radio: Radio.off([]), notices: [] }
     if api is .Some(_) { news.read_notices(zone, answers.view_of()[answers.len() - 4..], mut page.warnings) } else if !a.no_disruptions { page.warnings.push("disruptions weren't checked; that needs Timetable API credentials: run 'ptv auth login'") }
-    if !feeds.is_empty() {
-        // A feed that isn't working only matters to a trip that uses it.
-        let used: Vec<u64> = []
-        for j in found { for leg in j.legs { if leg is .Ride(r) { used.push(route_of(d.t, r.trip).mode) } } }
-        let wanted = feeds_for(used, .TripUpdates)
-        if key is .Some(_) {
-            let theirs: Vec<Result<Answer, Failed>> = []
-            for w in wanted { if feeds.find_index({ f => f.id == w.id }) is .Some(i) { theirs.push(answers[i].clone()) } }
-            news.radio = Radio.of(wanted, theirs)
-        } else { news.radio = Radio.off(wanted) }
-        for w in news.radio.warnings { page.warnings.push(w.clone()) }
-    }
 
     let choices: Vec<Choice> = []
     let lost: Vec<Lost> = []
+    let used: Vec<u64> = []
+    let wanted: Vec<ptv.realtime.Feed> = []
     for look in 0..=MOST_LOOKS {
+        // A feed that isn't working only matters to a trip that uses it. Each look can turn up
+        // trips on networks that the ones before it didn't.
+        let heard = wanted.len()
+        if !feeds.is_empty() {
+            for j in found { for leg in j.legs { if leg is .Ride(r) { used.push(route_of(d.t, r.trip).mode) } } }
+            wanted = feeds_for(used, .TripUpdates)
+        }
+        let more = wanted.len() > heard
+        if more {
+            news.radio = if key is .None { Radio.off(wanted) } else {
+                let theirs: Vec<Result<Answer, Failed>> = []
+                for w in wanted { if feeds.find_index({ f => f.id == w.id }) is .Some(i) { theirs.push(answers[i].clone()) } }
+                Radio.of(wanted, theirs)
+            }
+        }
         let good: Vec<Choice> = []
         let ruled_out = q.without.len()
         // The planner gives the best trip last.
@@ -246,10 +251,11 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
         }
         if !good.is_empty() { choices = good }
         if q.without.len() == ruled_out || look == MOST_LOOKS { break }
-        if look == 0 { q.without.append_move(news.radio.cancelled(d.t)) }
+        if more { q.without.append_move(news.radio.cancelled(d.t)) }
         found = journeys(d.t, zone, q)?
         if found.is_empty() { break }
     }
+    for w in news.radio.warnings { page.warnings.push(w.clone()) }
     best_first(mut choices, by)
     // Another trip at the same times leaves nothing to explain.
     lost.retain { l => !choices.any({ c => c.j.depart / MINUTE == l.depart / MINUTE && c.j.arrive / MINUTE == l.arrive / MINUTE }) }
