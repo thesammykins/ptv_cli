@@ -82,6 +82,6 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `docs/re
 
 ## Releases
 
-`VERSION` holds the release version. Before tagging, set it, set the `-dev` version in `cli/version.blood`, and rename the changelog's `Unreleased` section to the same version. Tagging the merged commit `vX.Y.Z` runs `.github/workflows/release.yml`, which rejects a tag that doesn't match both, runs every test on each download, and publishes them with `checksums.txt`.
+`VERSION` holds the release version. Before tagging, set it, set the `-dev` version in `cli/version.blood`, and rename the changelog's `Unreleased` section to the same version. `gh workflow run release.yml` rehearses a release without publishing. Tagging the merged commit `vX.Y.Z` runs `.github/workflows/release.yml`, which rejects a tag that doesn't match both, tests each download, and publishes them with `checksums.txt`.
 
 Downloads cover Linux x86-64, Linux ARM64 and Apple silicon with macOS 15 or later. Blood 0.0.19 supports neither Intel Macs nor Windows.

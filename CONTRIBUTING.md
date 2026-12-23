@@ -98,7 +98,8 @@ Tags `vX.Y.Z` trigger the release workflow, which publishes the matching section
 of `CHANGELOG.md` as the release notes. Before tagging, set `VERSION`, set the
 `-dev` version in `cli/version.blood`, and rename the changelog's `Unreleased`
 section to that version. The workflow rejects a tag that doesn't match `VERSION`
-and the changelog.
+and the changelog. `gh workflow run release.yml` rehearses a release: it builds
+and tests every download, and publishes nothing.
 
 The release notes should call out:
 

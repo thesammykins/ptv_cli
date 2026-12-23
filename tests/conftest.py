@@ -142,7 +142,7 @@ def check_clean(x, path=""):
     elif isinstance(x, str):
         assert x == " ".join(x.split()), f"{path} has stray spaces: {x!r}"
         if re.match(r"\d{4}-\d\d-\d\dT", x):
-            utc = path.endswith(("_utc", "_at", "publication_time")) or ".freshness." in path or ".feeds[]." in path or ".gtfs_realtime" in path or path == ".position.expiry_time"
+            utc = path.endswith(("_utc", "_at", "publication_time")) or ".freshness." in path or ".feeds[]." in path or ".gtfs_realtime" in path or path in (".date", ".position.expiry_time")
             assert (UTC_TIME if utc else LOCAL_TIME).fullmatch(x), f"{path} isn't {'UTC' if utc else 'local'} time: {x}"
     elif isinstance(x, float):
         assert math.isfinite(x), f"{path} is {x}"

@@ -56,6 +56,10 @@ uv run --locked pytest --real test_real.py
 uv run --locked pytest -n auto --feeds 1000 --hypothesis-profile long
 ```
 
-The release workflow runs both on each download before it publishes them. The
-first downloads today's timetable, 275 MB, and looks up every planned ride in the
-published files. The second asks many more random questions.
+The first downloads today's timetable, 275 MB, and looks up every planned ride in
+the published files. The second asks many more random questions. The release
+workflow runs both before it publishes anything.
+
+Linux downloads are static programs, and `faketime` can't set the clock of one.
+The workflow runs only the first command on those, and the second on a build of
+the same code that isn't static. `PTV=path` chooses the program to test.
