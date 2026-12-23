@@ -1,17 +1,19 @@
 namespace ptv.pack
 
-/// Everything the planner reads, with stops, routes and trips numbered across every mode.
+/// The published timetable, with stops, routes and trips numbered across every mode.
 /// Lists that belong to a pattern, a profile or a stop sit end to end, and `*_from` says
 /// where each one starts, with one extra entry for where the last one ends.
 @derive(bind.Pack)
 pub struct Timetable {
+    pub feed: Feed
     pub first_day: i64
     pub days: u64
     pub stops: Vec<Stop>
     pub places: Vec<Place>
     pub suburbs: Vec<str>
     pub routes: Vec<Route>
-    pub headsigns: Vec<str>
+    pub signs: Vec<Sign>
+    pub service_ids: Vec<str>
     /// A bit per covered day, `Timetable.day_words` words to a service.
     pub service_days: Vec<u64>
     pub pattern_route: Vec<u32>
@@ -26,14 +28,29 @@ pub struct Timetable {
     pub trip_start: Vec<u32>
     pub trip_profile: Vec<u32>
     pub trip_service: Vec<u32>
-    pub trip_headsign: Vec<u32>
+    pub trip_sign: Vec<u32>
     pub trip_id_from: Vec<u32>
     pub trip_ids: Vec<u8>
+    /// The published block of each trip that has one, in trip order.
+    pub blocks: Vec<(u64, str)>
     pub walks_from: Vec<u32>
     pub walk_to: Vec<u32>
     pub walk_seconds: Vec<u32>
     pub rules: Vec<Rule>
     pub links: Vec<Link>
+    pub walkways: Vec<Walkway>
+}
+
+/// The download a timetable was built from.
+@derive(bind.Pack)
+pub struct Feed {
+    pub url: str = ""
+    /// What the server said about the file, empty when it said nothing.
+    pub etag: str = ""
+    pub last_modified: str = ""
+    pub bytes: u64 = 0
+    /// When the pack was built, in Unix time.
+    pub built_at: i64 = 0
 }
 
 pub struct Built {
@@ -44,6 +61,7 @@ pub struct Built {
 
 /// One mode's tables, still numbered from zero.
 struct Mode {
+    mode: u64
     services: Services
     stops: Stops
     routes: Routes
@@ -56,19 +74,19 @@ struct Mode {
 const NOWHERE: u64 = 18_446_744_073_709_551_615
 
 /// Builds the pack from the published zip of zips.
-pub fn build(raw: [u8]) -> Built fails { ptv.feed.Refused } {
+pub fn build(raw: [u8], move feed: Feed) -> Built fails { ptv.feed.Refused } {
     let modes: Vec<Mode> = []
     for f in ptv.feed.folders(raw)? { modes.push(read_mode(f)?) }
     let (first, last) = covered(modes)?
     let days = (last.n - first.n + 1).to_u64()
-    let t = Timetable.empty(first, days)
+    let t = Timetable.empty(move feed, first, days)
     let walks = Walks.new()
     let ruled: Set<(u64, u64)> = Set.new()
     let skipped: u64 = 0
     let service_base: u64 = 0
     for m in modes {
         let stop_base = t.stops.len()
-        t.add_services(m.services)
+        t.add_services(m.mode, m.services)
         t.add_stops(m.stops)
         let route_base = t.routes.len()
         for r in m.routes.all { t.routes.push(r.clone()) }
@@ -78,6 +96,7 @@ pub fn build(raw: [u8]) -> Built fails { ptv.feed.Refused } {
         for w in m.walkways.walks {
             walks.add(Walk { from: w.from + stop_base, to: w.to + stop_base, seconds: w.seconds }, true)
         }
+        for w in m.walkways.all { t.walkways.push(Walkway { from: w.from + stop_base, to: w.to + stop_base, ..w.clone() }) }
         for r in m.transfers.rules {
             let rule = Rule {
                 from_stop: r.from_stop + stop_base
@@ -132,7 +151,7 @@ fn read_mode(f: ptv.feed.Folder) -> Mode fails { ptv.feed.Refused } {
     if timing.runs.is_empty() {
         fail ptv.feed.Refused { mode: f.mode, table: "stop_times.txt", line: 0, why: "has no trips a rider could take" }
     }
-    Mode { services, stops, routes, trips, timing, transfers, walkways }
+    Mode { mode: f.mode, services, stops, routes, trips, timing, transfers, walkways }
 }
 
 /// The first and last days on which anything runs.
@@ -157,16 +176,17 @@ fn covered(modes: [Mode]) -> (ptv.clock.Day, ptv.clock.Day) fails { ptv.feed.Ref
     (ptv.clock.Day { n: first }, ptv.clock.Day { n: last })
 }
 
-fn Timetable.empty(first: ptv.clock.Day, days: u64) -> Timetable {
+fn Timetable.empty(move feed: Feed, first: ptv.clock.Day, days: u64) -> Timetable {
     Timetable {
-        first_day: first.n, days, stops: [], places: [], suburbs: [], routes: [], headsigns: [], service_days: []
+        feed, first_day: first.n, days, stops: [], places: [], suburbs: [], routes: [], signs: [], service_ids: [], service_days: []
         pattern_route: [], calls_from: [0], calls: [], times_from: [0], times: []
-        trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_headsign: []
-        trip_id_from: [0], trip_ids: [], walks_from: [], walk_to: [], walk_seconds: [], rules: [], links: []
+        trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_sign: []
+        trip_id_from: [0], trip_ids: [], blocks: [], walks_from: [], walk_to: [], walk_seconds: [], rules: [], links: [], walkways: []
     }
 }
 
-fn Timetable.add_services(mut t: Timetable, s: Services) {
+fn Timetable.add_services(mut t: Timetable, mode: u64, s: Services) {
+    for id in s.ids.keys_view() { t.service_ids.push("$mode:$id") }
     let words = t.day_words()
     let base = t.service_days.len()
     for w in s.weeks {
@@ -195,9 +215,9 @@ fn Timetable.add_stops(mut t: Timetable, s: Stops) {
 
 /// Adds a mode's patterns, profiles and trips, and returns where each of its trips went.
 fn Timetable.add_trips(mut t: Timetable, m: Mode, stop_base: u64, route_base: u64, service_base: u64) -> Vec<u64> {
-    let sign_base = t.headsigns.len().to_u32()
+    let sign_base = t.signs.len().to_u32()
     let profile_base = (t.times_from.len() - 1).to_u32()
-    for sign in m.trips.headsigns.keys_view() { t.headsigns.push(sign.clone()) }
+    for sign in m.trips.signs.keys_view() { t.signs.push(sign.clone()) }
     for profile in m.timing.profiles.keys_view() {
         for v in profile { t.times.push(v) }
         t.times_from.push(t.times.len().to_u32())
@@ -224,7 +244,7 @@ fn Timetable.add_trips(mut t: Timetable, m: Mode, stop_base: u64, route_base: u6
             t.trip_start.push(r.start)
             t.trip_profile.push(r.profile.to_u32() + profile_base)
             t.trip_service.push((trip.service + service_base).to_u32())
-            t.trip_headsign.push(trip.headsign.to_u32() + sign_base)
+            t.trip_sign.push(trip.sign.to_u32() + sign_base)
             let id: [u8] = ids[r.trip]
             for c in id { t.trip_ids.push(c) }
             t.trip_id_from.push(t.trip_ids.len().to_u32())
@@ -232,6 +252,9 @@ fn Timetable.add_trips(mut t: Timetable, m: Mode, stop_base: u64, route_base: u6
         }
         t.trips_from.push(t.trip_start.len().to_u32())
     }
+    let blocks = [(placed[b.0], b.1.clone()) for b in m.trips.blocks if placed[b.0] != NOWHERE]
+    blocks.sort_unstable_by { a, b => a.0.cmp(b.0) }
+    for b in move blocks { t.blocks.push(b) }
     placed
 }
 

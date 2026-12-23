@@ -3,7 +3,7 @@ namespace ptv.pack
 const MAGIC: [u8; 8] = b"ptv-pack"
 
 /// Raise this whenever `Timetable` or a type inside it changes, because the file has no field names.
-const FORMAT: u8 = 2
+pub const FORMAT: u8 = 3
 
 const MAX_BYTES: u64 = 134_217_728
 
@@ -52,12 +52,13 @@ fn Timetable.consistent(t: Timetable) -> bool {
         && spans(t.trips_from, patterns, trips)
         && spans(t.trip_id_from, trips, t.trip_ids.len())
         && spans(t.walks_from, stops, t.walk_to.len())
-        && t.trip_profile.len() == trips && t.trip_service.len() == trips && t.trip_headsign.len() == trips
+        && t.trip_profile.len() == trips && t.trip_service.len() == trips && t.trip_sign.len() == trips
         && t.walk_seconds.len() == t.walk_to.len()
         && below(t.pattern_route, t.routes.len())
         && below(t.trip_profile, t.times_from.len() - 1)
         && below(t.trip_service, services)
-        && below(t.trip_headsign, t.headsigns.len())
+        && below(t.trip_sign, t.signs.len())
+        && t.service_ids.len() == services
         && below(t.walk_to, stops)
     if !lists { return false }
     for s in t.stops { if !within(s.parent, stops) { return false } }
@@ -65,6 +66,10 @@ fn Timetable.consistent(t: Timetable) -> bool {
         if p.stops.is_empty() || !within(p.suburb, t.suburbs.len()) { return false }
         for s in p.stops { if s >= stops { return false } }
     }
+    for i in 0..t.blocks.len() {
+        if t.blocks[i].0 >= trips || (i > 0 && t.blocks[i].0 <= t.blocks[i - 1].0) { return false }
+    }
+    for w in t.walkways { if w.from >= stops || w.to >= stops { return false } }
     for c in t.calls { if (c >> 4).to_u64() >= stops { return false } }
     for p in 0..patterns {
         let calls = (t.calls_from[p + 1] - t.calls_from[p]).to_u64()

@@ -14,7 +14,12 @@ pub struct Stop {
     /// Whether a rider can step onto the street here. A station that maps its walkways
     /// joins the street only at its entrances and at platforms marked `stop_access=1`.
     pub street: bool
+    pub wheelchair: Wheelchair
 }
+
+/// In the order of GTFS `wheelchair_boarding`.
+@derive(Copy, Eq, bind.Pack)
+pub enum Wheelchair { Unknown, StepFree, Not }
 
 /// In the order of GTFS `location_type`.
 @derive(Copy, Eq, bind.Pack)
@@ -44,6 +49,7 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
     let parent_station = t.column("parent_station")
     let stop_access = t.column("stop_access")
     let stop_url = t.column("stop_url")
+    let wheelchair_boarding = t.column("wheelchair_boarding")
     let s = Stops { ids: Map.new(), all: [], direct: [] }
     let parents: Vec<str> = []
     while t.next()? {
@@ -63,7 +69,12 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
         }
         if kind is .Entrance | .Junction | .BoardingArea && parent.is_empty() { fail t.refused("has no parent_station") }
         if kind is .Station && !parent.is_empty() { fail t.refused("puts a station inside another") }
-        s.all.push(Stop { id: "${f.mode}:$key", number: stop_number(t.text(stop_url)), name: title, at, kind, parent: .None, street: false })
+        let wheelchair: Wheelchair = match t.number(wheelchair_boarding, "wheelchair_boarding", 2, .Some(0))? {
+            1 => .StepFree
+            2 => .Not
+            _ => .Unknown
+        }
+        s.all.push(Stop { id: "${f.mode}:$key", number: stop_number(t.text(stop_url)), name: title, at, kind, parent: .None, street: false, wheelchair })
         s.ids.insert(move key, s.all.len() - 1)
         s.direct.push(access == 1)
         parents.push(move parent)
@@ -76,7 +87,23 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
         s.all[i].parent = .Some(p)
         if s.all[i].name.is_empty() && s.all[i].kind is .Entrance { s.all[i].name = s.all[p].name.clone() }
     }
+    s.number_stations()
     s
+}
+
+/// The feed numbers platforms and leaves their station out. A station takes the number when all
+/// its platforms share one.
+fn Stops.number_stations(mut s: Stops) {
+    let shared: Map<u64, Option<u32>> = Map.new()
+    for x in s.all {
+        if x.kind is .Platform && x.parent is .Some(p) && x.number is .Some(n) {
+            let same = if shared.lookup(p) is .Some(before) { before == .Some(n) } else { true }
+            shared.insert(p, if same { .Some(n) } else { .None })
+        }
+    }
+    for i in 0..s.all.len() {
+        if s.all[i].kind is .Station && s.all[i].number is .None { s.all[i].number = shared.lookup(i) ?? .None }
+    }
 }
 
 /// The station a stop belongs to, or the stop itself.

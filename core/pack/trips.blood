@@ -38,14 +38,24 @@ pub fn read_routes(f: ptv.feed.Folder) -> Routes fails { ptv.feed.Refused } {
 pub struct Trips {
     pub ids: Map<str, u64>
     pub all: Vec<Trip>
-    pub headsigns: Map<str, u64>
+    pub signs: Map<Sign, u64>
+    /// The published block of each trip that has one, in the order of `all`.
+    pub blocks: Vec<(u64, str)>
+}
+
+/// What the front of a vehicle says, and which of a route's two directions it runs in.
+@derive(Eq, Hash, bind.Pack)
+pub struct Sign {
+    pub headsign: str
+    /// GTFS `direction_id`, 0 or 1.
+    pub direction: u64
 }
 
 @derive(Copy)
 pub struct Trip {
     pub route: u64
     pub service: u64
-    pub headsign: u64
+    pub sign: u64
 }
 
 pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Trips fails { ptv.feed.Refused } {
@@ -54,16 +64,23 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
     let route_id = t.required("route_id")?
     let service_id = t.required("service_id")?
     let headsign = t.column("trip_headsign")
-    let trips = Trips { ids: Map.new(), all: [], headsigns: Map.new() }
+    let direction_id = t.column("direction_id")
+    let block_id = t.column("block_id")
+    let trips = Trips { ids: Map.new(), all: [], signs: Map.new(), blocks: [] }
     while t.next()? {
         let key = t.name_of(id, "trip_id")?
         // Past coach feeds have repeated trips. The first one stands, as it does in the Go reader.
         if trips.ids.contains(key) { continue }
         let .Some(route) = routes.ids.lookup_bytes(t.text(route_id)) else { fail t.refused("names a route_id that routes.txt lacks") }
         let .Some(service) = services.ids.lookup_bytes(t.text(service_id)) else { fail t.refused("names a service_id with no calendar") }
-        let sign = trips.headsigns.ensure(t.words(headsign, "trip_headsign")?, trips.headsigns.len())
+        let sign = trips.signs.ensure(Sign {
+            headsign: t.words(headsign, "trip_headsign")?
+            direction: t.number(direction_id, "direction_id", 1, .Some(0))?
+        }, trips.signs.len())
+        let block = t.words(block_id, "block_id")?
+        if !block.is_empty() { trips.blocks.push((trips.all.len(), "${f.mode}:$block")) }
         trips.ids.insert(move key, trips.all.len())
-        trips.all.push(Trip { route, service, headsign: sign })
+        trips.all.push(Trip { route, service, sign })
     }
     trips
 }
