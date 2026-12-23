@@ -184,6 +184,12 @@ pub struct Found {
 }
 
 @derive(std.Json)
+pub struct Outlets {
+    pub outlets: Vec<Outlet> = []
+    pub status: Status = Status {}
+}
+
+@derive(std.Json)
 pub struct Outlet {
     pub outlet_name: str = ""
     pub outlet_business: str = ""
@@ -240,4 +246,57 @@ pub struct Fare {
     pub day: f64 = 0.0
     @std.Json(rename: "FareDailyOffPeak")
     pub day_off_peak: f64 = 0.0
+}
+
+/// One stop's page. Only the parts that were asked for are there.
+@derive(std.Json)
+pub struct StopPage {
+    pub stop: StopDetails = StopDetails {}
+    pub disruptions: Map<str, Disruption> = Map.new()
+    pub status: Status = Status {}
+}
+
+@derive(std.Json)
+pub struct StopDetails {
+    pub stop_id: i64 = 0
+    pub stop_name: str = ""
+    pub route_type: i64 = 0
+    pub station_type: str = ""
+    pub station_description: str = ""
+    pub stop_landmark: str = ""
+    pub stop_amenities: Option<Amenities> = .None
+    pub stop_accessibility: Option<Accessibility> = .None
+    /// When staff are there, under names such as `mon_am_from`.
+    pub stop_staffing: Map<str, str> = Map.new()
+    pub routes: Vec<Route> = []
+    pub disruption_ids: Vec<i64> = []
+}
+
+@derive(std.Json)
+pub struct Amenities {
+    @std.Json(omit_empty: true)
+    pub toilet: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    pub taxi_rank: Option<bool> = .None
+    /// How many spaces there are.
+    @std.Json(omit_empty: true)
+    pub car_parking: str = ""
+    @std.Json(omit_empty: true)
+    pub cctv: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub struct Accessibility {
+    pub lighting: Option<bool> = .None
+    pub platform_number: Option<i64> = .None
+    pub audio_customer_information: Option<bool> = .None
+    pub escalator: Option<bool> = .None
+    pub hearing_loop: Option<bool> = .None
+    pub lift: Option<bool> = .None
+    pub stairs: Option<bool> = .None
+    pub stop_accessible: Option<bool> = .None
+    pub tactile_ground_surface_indicator: Option<bool> = .None
+    pub waiting_room: Option<bool> = .None
+    /// What a wheelchair user can use, under PTV's own names.
+    pub wheelchair: Map<str, bool> = Map.new()
 }

@@ -8,6 +8,8 @@ pub struct Snapshot {
     pub full: bool
     pub at: Option<i64>
     pub entities: u64
+    /// Entities a feed sent only to say that they are gone.
+    pub deleted: u64
     pub trips: Vec<TripUpdate>
     pub vehicles: Vec<Vehicle>
     pub alerts: Vec<Alert>
@@ -103,7 +105,7 @@ pub struct Affected {
 
 /// Reads a GTFS Realtime feed.
 pub fn read(bytes: [u8]) -> Snapshot fails { Broken } {
-    let s = Snapshot { version: "", full: true, at: .None, entities: 0, trips: [], vehicles: [], alerts: [] }
+    let s = Snapshot { version: "", full: true, at: .None, entities: 0, deleted: 0, trips: [], vehicles: [], alerts: [] }
     let r = std.bytes.Reader.new(bytes)
     let headed = false
     while next_field(mut r)? is .Some(f) {
@@ -142,7 +144,7 @@ fn entity(r: std.bytes.Reader, mut s: Snapshot) fails { Broken } {
     let id = ""
     while next_field(mut names)? is .Some(f) {
         if f.number == 1 { id = f.value.text()? }
-        if f.number == 2 && f.value.number()? != 0 { return () }
+        if f.number == 2 && f.value.number()? != 0 { s.deleted += 1; return () }
     }
     let rest = r
     while next_field(mut rest)? is .Some(f) {

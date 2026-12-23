@@ -5,6 +5,14 @@ pub fn listed(t: ptv.pack.Timetable, stop: u64) -> u64 { t.stops[stop].parent ??
 
 fn has_own_row(s: ptv.pack.Stop) -> bool { s.kind is .Station || (s.kind is .Platform && s.parent is .None) }
 
+/// The stops a list shows for these ones, most useful first.
+pub fn shown(t: ptv.pack.Timetable, stops: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in stops { let l = listed(t, s); if !out.contains(l) { out.push(l) } }
+    out.sort_by { a, b => place_in_list(t.stops[a]).cmp(place_in_list(t.stops[b])).then(t.stops[a].id.cmp(t.stops[b].id)) }
+    out
+}
+
 /// The number at the front of a stop, route or trip ID, which says which mode published it.
 pub fn mode_of(id: str) -> u64 {
     let mode: u64 = 0
@@ -52,6 +60,9 @@ fn place_in_list(s: ptv.pack.Stop) -> u64 {
     let rank: u64 = match mode_of(s.id) { 2 => 0, 3 => 1, 1 => 2, _ => 10 }
     if s.kind is .Station { rank } else { rank + 20 }
 }
+
+/// The stop with this ID, such as `2:11212`.
+pub fn stop_called(t: ptv.pack.Timetable, id: str) -> Option<u64> { t.stops.find_index({ s => s.id == id }) }
 
 /// Stations and street stops within `metres`, nearest first.
 pub fn near(t: ptv.pack.Timetable, at: ptv.pack.Point, modes: [u64], metres: f64) -> Vec<(u64, f64)> {

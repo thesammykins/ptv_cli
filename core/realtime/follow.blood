@@ -1,0 +1,53 @@
+namespace ptv.realtime
+
+/// What a live feed expects at one of a trip's stops.
+@derive(Copy)
+pub struct Expected {
+    /// When it leaves, or arrives at the end of the trip. `.None` when the feed can't say.
+    pub at: Option<i64>
+    /// Seconds late, or early when below zero.
+    pub delay: Option<i64>
+    pub state: CallState
+}
+
+/// The update for this trip on this service day.
+pub fn Snapshot.trip(s: Snapshot, t: ptv.pack.Timetable, trip: u64, date: str) -> Option<view TripUpdate> {
+    let id = ptv.lookup.source_id(t, trip)
+    for i in 0..s.trips.len() { if s.trips[i].trip.date == date && id.eq(s.trips[i].trip.id) { return .Some(s.trips[i]) } }
+    .None
+}
+
+/// What the feed expects at every stop of a trip, in order. `start` is `ptv.clock.service_start`.
+///
+/// Feeds mostly name the next few stops. The GTFS Realtime rules say that a delay lasts until the
+/// feed says otherwise, so later stops get the delay of the last stop named before them. Skipping
+/// a stop says nothing about the ones after it, so the delay carries on past it.
+pub fn TripUpdate.expected(u: TripUpdate, t: ptv.pack.Timetable, trip: u64, start: i64) -> Vec<Expected> {
+    let out: Vec<Expected> = []
+    let delay: Option<i64> = .None
+    let state = CallState.Scheduled
+    let calls = ptv.lookup.calls(t, trip)
+    for c in calls {
+        let here = u.calls.find_index({ x => x.is_for(t, c) })
+        state = if here is .Some(i) { u.calls[i].state } else if state is .NoData { .NoData } else { .Scheduled }
+        if state is .Skipped { out.push(Expected { at: .None, delay: .None, state }); continue }
+        if state is .NoData { delay = .None; out.push(Expected { at: .None, delay, state }); continue }
+        let at: Option<i64> = .None
+        if here is .Some(i) {
+            let x = u.calls[i]
+            let leaving = x.departs.at is .Some(_) || x.departs.delay is .Some(_)
+            let (event, due) = if leaving { (x.departs, start + c.departs.to_i64()) } else { (x.arrives, start + c.arrives.to_i64()) }
+            if event.delay is .Some(d) { delay = .Some(d) } else if event.at is .Some(n) { delay = .Some(n - due) }
+            if leaving || c.index + 1 == calls.len() { at = event.at }
+        }
+        if at is .None && delay is .Some(d) { at = .Some(start + c.departs.to_i64() + d) }
+        out.push(Expected { at, delay, state })
+    }
+    out
+}
+
+fn CallUpdate.is_for(x: CallUpdate, t: ptv.pack.Timetable, c: ptv.lookup.Call) -> bool {
+    if x.sequence is .None && x.stop.is_empty() { return false }
+    if x.sequence is .Some(n) && n != c.index + 1 { return false }
+    x.stop.is_empty() || ptv.pack.own_id(t.stops[c.stop].id) == x.stop
+}

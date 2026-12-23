@@ -42,6 +42,20 @@ pub fn departures(t: ptv.pack.Timetable, stops: [u64], day: ptv.clock.Day, route
     found
 }
 
+/// The routes with a trip that calls at any of these stops, by mode and then ID.
+pub fn routes_at(t: ptv.pack.Timetable, stops: [u64]) -> Vec<u64> {
+    let here: Set<u64> = Set.new()
+    for s in stops { here.insert(s) }
+    let found: Vec<u64> = []
+    for p in 0..t.pattern_route.len() {
+        let route = t.pattern_route[p].to_u64()
+        if found.contains(route) { continue }
+        for i in t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64() { if here.contains((t.calls[i] >> 4).to_u64()) { found.push(route); break } }
+    }
+    found.sort_by { a, b => t.routes[a].mode.cmp(t.routes[b].mode).then(t.routes[a].id.cmp(t.routes[b].id)) }
+    found
+}
+
 /// Every call a trip makes, in order.
 pub fn calls(t: ptv.pack.Timetable, trip: u64) -> Vec<Call> {
     let p = ptv.plan.pattern_of(t, trip)
