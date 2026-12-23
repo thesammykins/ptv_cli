@@ -1,0 +1,92 @@
+namespace ptvcli
+
+/// A place that isn't a stop, such as a street address or a landmark.
+@derive(std.Json)
+struct Address {
+    name: str
+    lat: f64
+    lon: f64
+    /// Who to thank for it, which has to be shown with the answer.
+    attribution: str
+    found_at: i64
+}
+
+/// One of the matches that OpenStreetMap's search gives.
+@derive(std.Json)
+struct AddressMatch {
+    display_name: str = ""
+    lat: str = ""
+    lon: str = ""
+}
+
+const GEOCODER: str = "https://nominatim.openstreetmap.org/search"
+const GEOCODER_SECONDS: u64 = 15
+/// The corners of a box around Victoria.
+const VICTORIA: str = "140.9,-33.9,150.0,-39.2"
+const KEEP_ADDRESS: i64 = 30 * DAY
+const SECOND_NS: i64 = 1_000_000_000
+
+/// Looks up an address or landmark in Victoria, or gives `.None` when there isn't one. Answers are
+/// kept for 30 days, and the rider is told before their words go to anyone.
+fn find_address(s: Settings, text: str) -> Option<Address> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let site = s.address("PTV_GEOCODER_URL", GEOCODER)?
+    let shared = site == GEOCODER
+    let provider = s.get(["PTV_GEOCODER_PROVIDER"]) ?? "OpenStreetMap Nominatim"
+    let attribution = s.get(["PTV_GEOCODER_ATTRIBUTION"]) ?? (if shared { "© OpenStreetMap contributors" } else { "" })
+    let dir = std.path.join(s.data_dir()?, "geocode")
+    let asked = tidy(text)
+    let path = std.path.join(dir, "${fingerprint("$site ${std.text.lower(asked)}")}.json")
+    let saved: Option<Address> = try { .Some(std.json.decode<Address>(std.sys.Fs.read_text(path)?)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None }
+    if saved is .Some(a) && now() - a.found_at < KEEP_ADDRESS { return .Some(Address { attribution, ..a.clone() }) }
+
+    note("there's no stop called \"$asked\"; asking $provider for the address")
+    if !(std.sys.Fs.exists(dir) ?? false) { std.sys.Fs.create_dir_mode(dir, 0o700) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } } }
+    if shared { wait_turn(dir)? }
+    let url = "$site?format=jsonv2&limit=1&countrycodes=au&bounded=1&addressdetails=0&viewbox="
+    std.url.encode_component(mut url, VICTORIA)
+    url.push("&q=")
+    std.url.encode_component(mut url, asked)
+    let got = fetch(Ask { url, headers: ["Accept: application/json"], seconds: GEOCODER_SECONDS })?
+    if got.status != 200 { fail Failed { why: "$provider answered with error ${got.status}" } }
+    let all = std.json.decode_bytes<Vec<AddressMatch>>(got.body.view_of()) catch { std.json.Bad { .. } => fail Failed { why: "$provider's answer didn't make sense" } }
+    if all.is_empty() { return .None }
+    let .Some(at) = read_point("${all[0].lat},${all[0].lon}") else { fail Failed { why: "$provider's answer didn't make sense" } }
+    let found = Address { name: short_address(all[0].display_name), lat: at.lat, lon: at.lon, attribution, found_at: now() }
+    // Without a saved copy the next search only takes longer.
+    let _ = std.sys.Fs.write_atomic(path, std.json.encode(found)) ?? ()
+    .Some(found)
+}
+
+/// Waits until a second has passed since any `ptv` on this computer last asked, as OpenStreetMap
+/// requires.
+fn wait_turn(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let path = std.path.join(dir, "last-asked")
+    std.sys.Fs.with_lock(std.path.join(dir, ".turn.lock"), .Exclusive, { =>
+        let last = std.num.parse_i64((std.sys.Fs.read_text(path) ?? "").trim()) ?? 0
+        let left = last + SECOND_NS - std.sys.Clock.wall().ns
+        if left > 0 && left <= SECOND_NS { std.sys.Clock.sleep(std.time.Duration { ns: left }) }
+        std.sys.Fs.write_atomic(path, "${std.sys.Clock.wall().ns}\n")?
+    }) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't write to $dir" } }
+}
+
+/// A file name for a question, which doesn't show what was asked.
+fn fingerprint(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha256(text) { out.push_hex(b.to_u64(), 2, .Lower) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Such as "121 Exhibition Street, Melbourne". OpenStreetMap goes on to name the council, the state,
+/// the postcode and the country.
+fn short_address(full: str) -> str {
+    let parts: Vec<str> = []
+    for raw in tidy(full).split(", ") {
+        let council = ["City of ", "Shire of ", "Rural City of ", "Borough of "].any({ x => raw.starts_with(x) })
+        if council || raw == "Victoria" || raw == "Australia" || (raw.len() == 4 && digits(raw) is .Some(_)) { continue }
+        let numbered = !parts.is_empty() && parts.len() == 1 && parts[0].len() <= 6 && parts[0].byte(0) >= '0' && parts[0].byte(0) <= '9'
+        if numbered { parts[0] = "${parts[0]} $raw" } else { parts.push(raw.clone()) }
+    }
+    if parts.is_empty() { return tidy(full) }
+    // The suburb comes last, after any names for the building and the block.
+    if parts.len() > 3 { "${parts[0]}, ${parts[1]}, ${parts[parts.len() - 1]}" } else { std.text.join(parts, ", ") }
+}

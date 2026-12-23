@@ -47,7 +47,7 @@ struct ModeLine {
     time_zone: str = "Australia/Melbourne"
 }
 
-fn by_mode(o: Options, m: Mode, what: ModeCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn by_mode(o: Options, m: Mode, what: ModeCommand) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     match what {
         .Show { line } => mode_line(o, m, words(line, "LINE")?)?
         .Lines => mode_lines(o, m)?
@@ -90,8 +90,8 @@ fn one_api_line(all: [ptv.api.Route], mode: str, text: str) -> ptv.api.Route fai
     if found.len() == 1 { return found[0].clone() }
     let kind = "$mode route".trim()
     if found.is_empty() { fail Failed { why: "there's no $kind called \"$text\"" } }
-    let table = Table { rows: [["  ${r.route_id}", tidy(r.route_number), tidy(r.route_name)] for r in limited(found, MOST_CHOICES)] }
-    let more = if found.len() > MOST_CHOICES { "  and ${found.len() - MOST_CHOICES} more\n" } else { "" }
+    let table = Table { rows: [["  ${r.route_id}", tidy(r.route_number), tidy(r.route_name)] for r in limited(found, MOST_ROWS)] }
+    let more = if found.len() > MOST_ROWS { "  and ${found.len() - MOST_ROWS} more\n" } else { "" }
     fail Failed { why: "which $kind \"$text\"? Use its ID.\n${table.show()}$more".trim_end() }
 }
 
@@ -157,7 +157,7 @@ fn mode_disruptions(o: Options, m: Mode) needs { std.sys.Stdio, std.sys.Fs, std.
 
 const USUAL_DEPARTURES: u64 = 8
 
-fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Option<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let zone = melbourne()?
     let api = Settings.load(o)?.api()?
     let mode = m.number()
@@ -182,9 +182,9 @@ fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Optio
 }
 
 /// PTV's numbers for the stops of one mode at the place a rider names.
-fn numbered_stops(o: Options, m: Mode, name: str) -> (str, Vec<i64>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn numbered_stops(o: Options, m: Mode, name: str) -> (str, Vec<i64>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let d = open(o)?
-    let (title, stops) = stops_at(d.t, name, m.feeds())?
+    let (title, stops) = stops_at(o, d.t, name, m.feeds())?
     let numbers: Vec<i64> = []
     for s in stops {
         let n = ptv_number(d.t.stops[s]).to_i64()

@@ -1,0 +1,70 @@
+namespace ptvcli
+
+/// How the terminal can show text. A file or another program gets plain lines of any length.
+@derive(Copy)
+struct Ink {
+    /// Letters to a line, or 0 when lines never wrap.
+    width: u64
+    colour: bool
+}
+
+/// Terminals narrower than this get facts under each other instead of in one line.
+const NARROW: u64 = 60
+
+/// How standard output, 1, or standard error, 2, shows text.
+fn Ink.of(stream: i32) -> Ink needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } {
+    if !std.sys.Stdio.is_tty(stream) { return Ink { width: 0, colour: false } }
+    Ink { width: terminal_size(stream).1, colour: std.sys.Env.var_non_empty("NO_COLOR") is .None && (std.sys.Env.var("TERM") ?? "") != "dumb" }
+}
+
+/// Rows, then letters to a row.
+fn terminal_size(stream: i32) -> (u64, u64) needs { std.sys.Tty } {
+    let at = std.os.from_raw(stream)
+    defer { let _ = std.os.into_raw(move at) }
+    let size = std.sys.Tty.winsize(at) catch { std.sys.IoError { .. } => return (24, 80) }
+    if size.cols == 0 || size.rows == 0 { (24, 80) } else { (size.rows.to_u64(), size.cols.to_u64()) }
+}
+
+fn Ink.narrow(i: Ink) -> bool { i.width > 0 && i.width < NARROW }
+
+fn Ink.dim(i: Ink, text: str) -> str { i.marked("2", text) }
+
+fn Ink.warn(i: Ink, text: str) -> str { i.marked("33", text) }
+
+fn Ink.bold(i: Ink, text: str) -> str { i.marked("1", text) }
+
+fn Ink.marked(i: Ink, code: str, text: str) -> str { if i.colour && !text.is_empty() { "\x1b[${code}m$text\x1b[0m" } else { text.clone() } }
+
+/// A line that starts `indent` spaces in. Where it has to wrap, the rest goes `hang` further in.
+fn Ink.line(i: Ink, indent: u64, hang: u64, text: str) -> str {
+    let out = std.text.repeat(" ", indent)
+    let used = indent
+    let gap: u64 = 0
+    let fresh = true
+    for word in text.split(" ") {
+        if word.is_empty() { gap += 1; continue }
+        let size = seen_letters(word)
+        if i.width > 0 && !fresh && used + gap + size > i.width {
+            out.push("\n${std.text.repeat(" ", indent + hang)}")
+            used = indent + hang
+        } else {
+            out.push(std.text.repeat(" ", gap))
+            used += gap
+        }
+        out.push(word)
+        used += size
+        gap = 1
+        fresh = false
+    }
+    "$out\n"
+}
+
+/// How many letters a reader sees, leaving out the codes that colour them.
+fn seen_letters(text: str) -> u64 {
+    let n: u64 = 0
+    let code = false
+    for c in text.chars() {
+        if c == 27 { code = true } else if code { if c == 'm' { code = false } } else { n += 1 }
+    }
+    n
+}

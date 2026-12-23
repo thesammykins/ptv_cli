@@ -168,7 +168,7 @@ const MOST_SCANNED: u64 = 100
 const SCAN_TOGETHER: u64 = 10
 const NEARBY_DEPARTURES: u64 = 20
 
-fn vehicle(o: Options, a: VehicleArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn vehicle(o: Options, a: VehicleArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let query = a.vehicle.trim()
     if query.is_empty() { fail Failed { why: "say which <VEHICLE>" } }
     if a.scan_routes > MOST_SCANNED { fail Failed { why: "--scan-routes must be between 0 and $MOST_SCANNED" } }
@@ -199,11 +199,11 @@ const API_MODES: [i64; 5] = [0, 1, 2, 3, 4]
 
 /// The vehicle among the departures from a stop. One that is on its way beats one that has been,
 /// and a vehicle's own number beats a run that happens to have the same one.
-fn at_stop(o: Options, api: Api, query: str, stop: str, line: Option<ptv.api.Route>) -> Option<VehiclePage> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn at_stop(o: Options, api: Api, query: str, stop: str, line: Option<ptv.api.Route>) -> Option<VehiclePage> needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let boards: Vec<(i64, i64)> = []
     if digits(stop) is .Some(n) { for m in API_MODES { boards.push((m, n)) } } else {
         let d = open(o)?
-        let (_, stops) = stops_at(d.t, stop, [])?
+        let (_, stops) = stops_at(o, d.t, stop, [])?
         for s in stops {
             let board = (route_type(ptv.lookup.mode_of(d.t.stops[s].id)).to_i64(), ptv_number(d.t.stops[s]).to_i64())
             if board.1 > 0 && !boards.contains(board) { boards.push(board) }

@@ -113,12 +113,12 @@ struct StationWalkway {
     reversed_signposted_as: str
 }
 
-fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let modes = if a.mode is .Some(m) { read_modes([m.clone()])? } else { [] }
     let name = words(a.stop, "STOP")?
     let zone = melbourne()?
     let d = open(o)?
-    let (title, stops) = stops_at(d.t, name, modes)?
+    let (title, stops) = stops_at(o, d.t, name, modes)?
     let page = StationPage {
         stop: station_from_timetable(d.t, name, title, stops), disruptions: Map.new(), status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
     }

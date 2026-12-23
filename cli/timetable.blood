@@ -49,14 +49,14 @@ struct Departure {
     schedule_relationship: Option<str>
 }
 
-fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let modes = if a.mode is .Some(m) { read_modes([m.clone()])? } else { [] }
     let name = words(a.stop, "STOP")?
     let zone = melbourne()?
     let day = service_day(zone, a.date)?
     let d = open(o)?
     let _ = covered_day(d.t, day)?
-    let (title, stops) = stops_at(d.t, name, modes)?
+    let (title, stops) = stops_at(o, d.t, name, modes)?
     let routes = if a.route is .Some(r) { some_routes(d.t, r, modes)? } else { [] }
     let calls = limited(ptv.lookup.departures(d.t, stops, day, routes), o.limit)
     let start = ptv.clock.service_start(zone, day)

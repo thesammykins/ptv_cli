@@ -65,6 +65,14 @@ pub fn title(t: ptv.pack.Timetable, place: u64) -> str {
     if p.suburb is .Some(s) { "${p.name}, ${t.suburbs[s]}" } else { p.name.clone() }
 }
 
+const STREETS: [str; 16] = ["st", "rd", "ave", "dr", "pde", "hwy", "cres", "ct", "pl", "ln", "bvd", "gr", "tce", "cl", "fwy", "way"]
+
+/// Whether a name ends the way a street's does, such as "Church St".
+pub fn is_street(name: str) -> bool {
+    let all = words(name)
+    all.len() > 1 && STREETS.any({ s => s == all[all.len() - 1] })
+}
+
 fn serves(t: ptv.pack.Timetable, place: u64, modes: [u64]) -> bool {
     modes.is_empty() || t.places[place].stops.any({ s => ptv.lookup.wanted(modes, ptv.lookup.mode_of(t.stops[s].id)) })
 }

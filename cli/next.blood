@@ -15,13 +15,13 @@ pub struct NextArgs {
 /// How far ahead to look, and how late something can be and still be on its way.
 const WINDOW: i64 = 7_200
 
-fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let modes = if a.mode is .Some(m) { read_modes([m.clone()])? } else { [] }
     let name = words(a.stop, "STOP")?
     let zone = melbourne()?
     let d = open(o)?
     let s = Settings.load(o)?
-    let (title, stops) = stops_at(d.t, name, modes)?
+    let (title, stops) = stops_at(o, d.t, name, modes)?
     let routes = if a.route is .Some(r) { some_routes(d.t, r, modes)? } else { [] }
     let here = ptv.lookup.routes_at(d.t, stops)
     if a.route is .Some(r) && !routes.any({ x => here.contains(x) }) { fail Failed { why: "route \"$r\" doesn't stop at $title; run 'ptv stops on $r' to list its stops" } }

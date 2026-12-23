@@ -26,6 +26,9 @@ struct StopList {
     status: Status
     data_source: str
     freshness: Freshness
+    /// Who to thank for finding an address.
+    @std.Json(omit_empty: true)
+    attribution: str = ""
 }
 
 @derive(std.Json)
@@ -46,7 +49,7 @@ struct StopRow {
     wheelchair_boarding: Option<u64>
 }
 
-fn stops(o: Options, what: StopsCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn stops(o: Options, what: StopsCommand) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     match what {
         .Near { mode, max_distance, place } => stops_near(o, read_modes(mode)?, read_metres(max_distance)?, words(place, "PLACE")?)?
         .On { mode, line } => stops_on(o, read_modes(mode)?, words(line, "LINE")?)?
@@ -61,15 +64,15 @@ fn read_metres(text: Option<str>) -> f64 fails { Failed } {
     if metres > 0.0 { metres } else { USUAL_METRES }
 }
 
-fn stops_near(o: Options, modes: [u64], metres: f64, place: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn stops_near(o: Options, modes: [u64], metres: f64, place: str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let d = open(o)?
-    let at = whereabouts(d.t, place)?
+    let (at, thanks) = whereabouts(o, d.t, place)?
     let suburbs = ptv.lookup.suburbs(d.t)
     let rows = [stop_row(d.t, suburbs, f.0, .Some(f.1)) for f in limited(ptv.lookup.near(d.t, at, modes, metres), o.limit)]
-    if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
+    if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), attribution: thanks })? }
     let table = Table.of(["ID", "STOP", "SUBURB", "MODE", "DIST(m)"])
     for r in rows { table.row([r.gtfs_stop_id.clone(), r.stop_name.clone(), r.stop_suburb.clone(), r.mode.clone(), "${(r.stop_distance ?? 0.0).round().to_u64()}"]) }
-    print(table.show())?
+    print("${table.show()}${if thanks.is_empty() { "" } else { "\nAddress search: ${clean(thanks)}\n" }}")?
 }
 
 fn stops_on(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
@@ -97,10 +100,13 @@ fn stop_row(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64, metres: Optio
     }
 }
 
-/// The point a rider means: coordinates, or a stop or station by name.
-fn whereabouts(t: ptv.pack.Timetable, text: str) -> ptv.pack.Point fails { Failed } {
-    if read_point(text) is .Some(p) { return p }
-    t.places[one_place(t, text, [])?].at
+/// The point a rider means by coordinates, a stop's name or an address, and who to thank for it.
+fn whereabouts(o: Options, t: ptv.pack.Timetable, text: str) -> (ptv.pack.Point, str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    if read_point(text) is .Some(p) { return (p, "") }
+    let places = choose(o, t, text, [], false)?
+    if !places.is_empty() { return (t.places[places[0]].at, "") }
+    let .Some(a) = find_address(Settings.load(o)?, text)? else { fail Failed { why: "there's no stop or address called \"$text\" in Victoria" } }
+    (ptv.pack.Point { lat: a.lat, lon: a.lon }, a.attribution.clone())
 }
 
 /// Reads `lat,lng`.
@@ -112,24 +118,9 @@ fn read_point(text: str) -> Option<ptv.pack.Point> {
     if lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0 { .Some(ptv.pack.Point { lat, lon }) } else { .None }
 }
 
-const MOST_CHOICES: u64 = 10
-
-/// The one place a rider means. When several fit equally well it lists them and stops.
-fn one_place(t: ptv.pack.Timetable, name: str, modes: [u64]) -> u64 fails { Failed } {
-    match ptv.place.find(t, name, modes) {
-        .One(p) => p
-        .Nothing => fail Failed { why: "there's no stop called \"$name\"" }
-        .Several(all) => {
-            let table = Table { rows: [["  ${t.places[p].id}", ptv.place.title(t, p)] for p in limited(all, MOST_CHOICES)] }
-            let more = if all.len() > MOST_CHOICES { "  and ${all.len() - MOST_CHOICES} more\n" } else { "" }
-            fail Failed { why: "which \"$name\"? Use its number, or say more of the name.\n${table.show()}$more".trim_end() }
-        }
-    }
-}
-
 /// The stops at one place, with what to call it. A stop's own ID means that stop alone, or its
 /// whole station. So does its PTV number, unless that is also the number of the place.
-fn stops_at(t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) fails { Failed } {
+fn stops_at(o: Options, t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
     if name.contains(":") {
         for s in 0..t.stops.len() {
             if t.stops[s].id != name { continue }
@@ -137,7 +128,9 @@ fn stops_at(t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) f
             return (t.stops[own].name.clone(), [x for x in 0..t.stops.len() if ptv.lookup.listed(t, x) == own])
         }
     }
-    let p = one_place(t, name, modes)?
+    let places = choose(o, t, name, modes, false)?
+    if places.is_empty() { fail Failed { why: "there's no stop called \"$name\"" } }
+    let p = places[0]
     let here = [s for s in t.places[p].stops if ptv.lookup.wanted(modes, ptv.lookup.mode_of(t.stops[s].id))]
     let numbered = [s for s in here if name.trim() == "${ptv_number(t.stops[s])}"]
     (ptv.place.title(t, p), if numbered.is_empty() || name.trim() == "${t.places[p].id}" { here } else { numbered })
