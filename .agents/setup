@@ -33,6 +33,7 @@ fi
 tools/install-blood.sh
 blood_line='export PATH="$HOME/.blood/bin:$PATH"'
 grep -Fqx "$blood_line" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$blood_line" >>"$HOME/.profile"
+"$HOME/.blood/bin/blood" pkg fetch
 "$HOME/.blood/bin/blood" check
 done_step
 

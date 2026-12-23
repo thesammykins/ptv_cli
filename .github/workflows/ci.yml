@@ -21,6 +21,9 @@ jobs:
           tools/install-blood.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: Fetch packages
+        run: blood pkg fetch
+
       - name: Check
         run: blood check
 

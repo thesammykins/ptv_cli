@@ -7,7 +7,7 @@
 ## Blood
 
 - `tools/install-blood.sh` installs the compiler that `workspace.blood` pins. `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD.
-- Run `blood check` and `blood lint` from the repository root. `blood guide` documents the language offline, and `blood map --sig 'csv.*'` lists a package's functions.
+- Run `blood check` and `blood lint` from the repository root. A machine without the locked packages needs `blood pkg fetch` first. `blood guide` documents the language offline, and `blood map --sig 'csv.*'` lists a package's functions.
 - Blood has no compatibility promise before 1.0. Changing the pin means changing `workspace.blood`, `tools/install-blood.sh` and `package.lock` together.
 
 ## Build and check
