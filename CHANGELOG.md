@@ -1,0 +1,135 @@
+# Changelog
+
+## Unreleased
+
+`ptv` is rewritten in [Blood](https://github.com/anomalyco/blood). The commands,
+options and JSON fields keep their names. The timetable takes seconds to
+prepare instead of ten minutes, `plan` offers a choice of trips and follows
+live delays, and a name that fits several places gets a question instead of a
+guess.
+
+### Upgrade
+
+- Run `ptv gtfs update` once. The timetable is now one file, `victoria.pack`,
+  and a database from 0.7.0 or earlier isn't read.
+- You can delete `generations`, `staging` and `current.json` from the data
+  folder afterwards. `ptv` no longer uses them, and each old database takes
+  about 4 GB. `ptv gtfs status` shows where the folder is.
+- You don't have to log in again on a Mac or Linux. Credentials stay in the
+  same keyring entries. Linux needs `secret-tool`, from `libsecret-tools`.
+- `ptv` downloads with the system's `curl`, which has to be installed. Keys are
+  passed to it privately and never appear in its arguments.
+
+### Not carried over
+
+- Windows can't store credentials in its keyring yet. Set them as environment
+  variables or pass `--env-file`.
+- PowerShell has no completion script. bash, zsh and fish do.
+- `station` needs a Timetable API account to show facilities. The copy saved in
+  0.7.0 covered only Flinders Street.
+
+### Speed and size
+
+Measured on the feed dated 17 December 2026.
+
+| | 0.7.0 | Now |
+| --- | --- | --- |
+| Prepare the timetable after the download | 10 min 45 s | 8 s |
+| Space on disk | 3.9 GB | 27 MB |
+| Load it to plan a trip | 21 to 25 s | 0.07 s |
+
+### Added
+
+- `plan` opens the best trip and lists the others worth taking. `--choice 2`
+  opens the second one, and `--stops` lists the stops on the way.
+- `plan` follows live delays for trips within 3 hours of now. It drops a trip
+  that is cancelled, skips your stop or misses a connection, and says why.
+- `plan` warns first when buses or coaches replace a train you would be on.
+- A terminal shows a list to pick from when a name fits several places, by
+  suburb and then by corner. A script gets an error with the matches in it.
+- Every stop in Victoria has a suburb, and a suburb narrows a search:
+  `ptv next "Church St Richmond"`.
+- `station` finds facilities from a station's name or stop ID. It often needed
+  PTV's number.
+- `next` names the platform from the timetable when the Timetable API doesn't
+  give one.
+
+### Changed
+
+- A name or number that fits several stops or lines is never resolved by
+  guessing. `ptv bus 903` lists both routes numbered 903, and `plan "Church St"`
+  no longer starts from all 31 stops with that name at once.
+- `plan` keeps walks between rides under 15 minutes. A longer walk is offered
+  only when nothing else works, or when a walk of up to 30 minutes saves more
+  than 30 minutes.
+- Of trips that arrive together, `plan` prefers the one with less walking. An
+  extra ride that arrives no sooner has to save 5 minutes on foot.
+- `plan` hides a trip with fewer changes when it costs more than 30 minutes for
+  each change it saves.
+- `plan` counts the walk from a station's entrance to its platform, and shows
+  only notices that apply while you're on board.
+- `plan --date` needs `--depart` or `--arrive-by` with it. It used to be ignored
+  on its own.
+- `next` keeps a late service until it leaves and drops an early one once it
+  has gone. It went by the timetabled time for both.
+- Stops on both sides of a corner are one place, named with its suburb.
+- `station` leaves out straight-line walking times where PTV has mapped the
+  walkway.
+- `disruptions` dates are in Melbourne time, like every other display date.
+- `ptv -V` is the short form of `--version`. `-v` still works.
+
+### Fixed
+
+- A delay carries on to the later stops of a trip until the live feed gives
+  another, as the GTFS Realtime rules say. Later stops used to show no live
+  time.
+- A stop that a service will skip has no expected time. It was marked as
+  skipped and could still get one.
+- V/Line updates that name a whole station or an unexpected platform now count,
+  as at Wendouree and Southern Cross. About 3 in 100 V/Line updates were lost.
+- `disruptions` lists PTV's planned works for trains and trams as well as the
+  live alerts. With both keys set, it showed only the alerts.
+- `disruptions --route` matches a line by its number or name, because the
+  timetable and the Timetable API give lines different IDs.
+- `vehicle --route` finds a train by any carriage's number, and works together
+  with `--stop` for trams. It no longer answers with a run on another line that
+  has the same number.
+- `vehicle` finds the next stop of a service that began before midnight.
+- `timetable --json` gives each stop's own `arrival_time`, `arrival_sec` and
+  `drop_off_type`. It gave the next stop's.
+- `plan` finds trips on the night after the timetable's last day, and past the
+  end of the 36 hours it used to load.
+- `plan` applies the strictest of several clashing transfer rules. It used to
+  refuse to answer.
+- Live positions are printed as the feed wrote them: `-37.8221`, not
+  `-37.82210159301758`.
+
+### JSON
+
+Every field from 0.7.0 is still there. These are new or different:
+
+- `plan` adds `from`, `to` and `options[]`, `data_source` and `freshness`. The
+  top-level trip is the best one, or the one `--choice` names. A leg adds
+  `estimated_depart`, `estimated_arrive`, `delay_seconds` and `replaced`.
+- `stop_suburb` is filled in. It was always empty from the timetable.
+- `disruption_ids` is `[]` when there are none. `next` used to give `null`.
+- `platform_number` in `next` can come from the timetable. It was `null`
+  without the Timetable API.
+- `disruptions` gives `from_date` and `to_date` with the Victorian offset.
+- Text has single spaces, whichever source it came from.
+- Times have whole seconds.
+
+### Tests
+
+The tests run the program itself against an invented timetable, a local stand-in
+for every website, and a set clock. They cover the text and JSON of every
+command, live feeds and the ways they fail, the picker in a real terminal, and
+random input. The planner is compared with a search that tries every trip. See
+`tests/README.md`.
+
+## Earlier releases
+
+- [0.7.0](docs/releases/v0.7.0.md)
+- [0.6.0](docs/releases/v0.6.0.md)
+- [0.5.1](docs/releases/v0.5.1.md)
+- [0.5.0](docs/releases/v0.5.0.md)
