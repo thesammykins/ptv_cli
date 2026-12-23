@@ -100,6 +100,24 @@ fn Radio.off(feeds: [ptv.realtime.Feed]) -> Radio {
     Radio { lives: [], age: .None, warnings: if feeds.is_empty() { [] } else { ["showing scheduled times only; live times need an Open Data key: run 'ptv auth opendata login'"] } }
 }
 
+/// The services these feeds say won't run: each a trip and its service day.
+fn Radio.cancelled(r: Radio, t: ptv.pack.Timetable) -> Vec<(u64, ptv.clock.Day)> {
+    let out: Vec<(u64, ptv.clock.Day)> = []
+    for (network, l) in r.lives {
+        let days: Map<str, Vec<ptv.clock.Day>> = Map.new()
+        for u in l.now.trips { if u.trip.state is .Canceled | .Deleted && ptv.clock.Day.parse(u.trip.date) is .Some(day) { days.push_entry(u.trip.id.clone(), day) } }
+        if days.is_empty() { continue }
+        for p in 0..t.pattern_route.len() {
+            let .Some(f) = ptv.realtime.feed_for(t.routes[t.pattern_route[p].to_u64()].mode, .TripUpdates) else { continue }
+            if f.network != network { continue }
+            for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+                if days.lookup_bytes(ptv.lookup.source_id(t, x)) is .Some(all) { for day in all { out.push((x, day)) } }
+            }
+        }
+    }
+    out
+}
+
 struct News {
     update: view ptv.realtime.TripUpdate
     age: LiveAge

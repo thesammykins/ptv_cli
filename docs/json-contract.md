@@ -78,7 +78,7 @@ equality.
 | `train/tram/bus/vline <route>` | `route`, `directions[]`, `stops`, `disruptions[]`, `time_zone` |
 | `train/tram/bus/vline lines` | `routes[]`, compatibility `route`, `status` |
 | `vehicle` | query/match evidence, explicit PTV fields, separate `position` and `gtfs_realtime`, optional next/last stop, `warnings[]` |
-| `plan` | `legs[]`, `depart`, `arrive`, `transfers`, optional `disruptions[]`, `time_zone`, `attribution[]`, `warnings[]` |
+| `plan` | `from`, `to`, `legs[]`, `depart`, `arrive`, `transfers`, `options[]`, optional `disruptions[]`, `time_zone`, optional `attribution[]` and `warnings[]`, `data_source`, `freshness` |
 | `disruptions` | mode-keyed `disruptions`, `status`, `time_zone` |
 | `fare` | endpoint-specific `FareEstimateResultStatus` and `FareEstimateResult`; this endpoint does not return the generic PTV `status` object |
 | `outlets` | `outlets[]`, `status`, additive `data_source`, optional `snapshot_generated_at`, `source_notice`, `warnings` |
@@ -97,6 +97,15 @@ use the explicit identifier inside each mapped value as identity.
 - GTFS-R observation/feed freshness is `current`, `stale`, or `unknown`.
   `current` requires a present, non-future observation no more than 90 seconds
   old; combined state is conservative across entity and feed evidence.
+- `plan.options[]` holds every trip worth choosing between, best first, each with `legs[]`,
+  `depart`, `arrive` and `transfers`. The top-level fields repeat the first option, or the
+  one that `--choice` names. `from` and `to` say which place was used: `name`, `suburb`,
+  `lat`, `lon`, and `place_id`, which is PTV's stop number and is absent for an address.
+- `plan` leg times are the timetable's. `estimated_depart`, `estimated_arrive` and
+  `delay_seconds` appear when a live feed has the trip. `replaced:true` means PTV says
+  that buses or coaches run instead of the train.
+- `plan.disruptions` and a leg's `disruption_ids` hold only notices that apply while the
+  rider is on board.
 - `plan` pickup/drop-off policies use GTFS values: `0` regular, `1` forbidden,
   `2` phone agency, and `3` coordinate with driver. Values 2/3 are considered
   only with `--allow-conditional`, and affected legs set `conditional:true`.

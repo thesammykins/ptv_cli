@@ -26,6 +26,8 @@ pub enum Command {
     Lines { what: LinesCommand }
     @cli.Command(help: "Find stops near a location or on a route")
     Stops { what: StopsCommand }
+    @cli.Command(help: "Plan a trip between two places")
+    Plan { of: PlanArgs }
     @cli.Command(help: "Search stops, routes and outlets")
     Search { of: SearchArgs }
     @cli.Command(help: "List or search myki ticket outlets")
@@ -82,6 +84,7 @@ pub fn main() -> u8 {
             match a.command {
                 .Lines { what } => lines(a.options, what)?
                 .Stops { what } => stops(a.options, what)?
+                .Plan { of } => plan(a.options, of)?
                 .Search { of } => search(a.options, of)?
                 .Outlets { of } => outlets(a.options, of)?
                 .Station { of } => station(a.options, of)?

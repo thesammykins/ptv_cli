@@ -31,7 +31,12 @@ fn fetch(ask: Ask) -> Answer needs { std.sys.Process } fails { Failed } {
 
 /// Asks several questions at once.
 fn fetch_all(asks: [Ask]) -> Vec<Result<Answer, Failed>> needs { std.sys.Process } {
-    let ran = run_all([a.job() for a in asks])
+    let jobs = [a.job() for a in asks]
+    fetched(asks, run_all(jobs))
+}
+
+/// The answers to questions whose jobs have ended.
+fn fetched(asks: [Ask], ran: [Result<Ran, NoRun>]) -> Vec<Result<Answer, Failed>> {
     let out: Vec<Result<Answer, Failed>> = []
     for i in 0..asks.len() {
         out.push(match ran[i] {

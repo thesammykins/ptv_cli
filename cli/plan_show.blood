@@ -1,0 +1,337 @@
+namespace ptvcli
+
+/// The page that `plan` prints.
+struct Sheet {
+    ink: Ink
+    zone: time.TimeZone
+    asked: i64
+    /// Whether `asked` is when to be there by.
+    by: bool
+    /// Whether to list the stops on the way.
+    stops: bool
+    from: PlanEnd
+    to: PlanEnd
+    from_name: str
+    to_name: str
+}
+
+/// A walk or a ride as the rider sees it. A vehicle that turns into another while they stay on
+/// board is one ride.
+struct Part {
+    ride: bool
+    from: Option<u64>
+    to: Option<u64>
+    depart: i64
+    arrive: i64
+    route: str = ""
+    kind: str = ""
+    towards: str = ""
+    calls: Vec<(u64, i64)> = []
+    /// Where the vehicle changes to another line, and which.
+    becomes: Vec<(u64, str)> = []
+    swap: Option<Swap> = .None
+    on: Option<i64> = .None
+    off: Option<i64> = .None
+}
+
+/// A walk this long is part of choosing a trip, in minutes.
+const NOTABLE_WALK: i64 = 10
+
+const WEEKDAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], open: u64, news: Bulletin, lost: [Lost], notices: bool, start: End) -> str {
+    let c = choices[open]
+    let out = s.ink.line(0, 2, "${s.from_name} to ${s.to_name}")
+    let day = ptv.clock.day_of(s.zone, s.asked)
+    let (_, month, date) = day.ymd()
+    out.push(s.ink.line(0, 0, s.ink.dim("${WEEKDAYS[day.weekday()]} $date ${MONTH_NAMES[(month - 1).to_u64()]}, ${if s.by { "arriving by" } else { "leaving from" }} ${hour_minute(s.zone, s.asked)}")))
+    out.push("\n")
+    out.push(s.swaps(t, choices, news))
+    out.push(s.summary(c, open + 1, ""))
+    out.push(s.full(t, c))
+    if choices.len() > 1 { out.push("\n") }
+    for i in 0..choices.len() {
+        if i == open { continue }
+        // With several places to start from, each trip may use a different one.
+        let other = start.shown(t, choices[i].start(t))
+        let names = [p.route.clone() for p in choices[i].parts(t) if p.ride]
+        out.push(s.summary(choices[i], i + 1, "${if other.place_id == s.from.place_id { "" } else { "from ${clean(other.name)}: " }}${std.text.join(names, ", ")}"))
+    }
+    if !lost.is_empty() { out.push("\n") }
+    for l in lost { out.push(s.ink.line(0, 0, "${s.ink.warn(lost_trip(s.zone, l, choices))} ${s.ink.dim(clean(l.why))}")) }
+    out.push(s.notes(t, c, news, notices))
+    out
+}
+
+/// Says at the top that some of these trains won't run.
+fn Sheet.swaps(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], news: Bulletin) -> str {
+    let out = ""
+    let links: Vec<str> = []
+    for coaches in [false, true] {
+        let lines: Vec<str> = []
+        let partly = true
+        for c in choices {
+            for i in 0..c.legs.len() {
+                if c.legs[i].swap is .Some(w) && w.coaches == coaches && c.j.legs[i] is .Ride(r) {
+                    let name = route_name(route_of(t, r.trip))
+                    if !lines.contains(name) { lines.push(name) }
+                    partly = partly && w.partly
+                }
+            }
+            for n in news.on(c) { if n.swap is .Some(_) && !n.url.is_empty() && !links.contains(n.url) { links.push(n.url.clone()) } }
+        }
+        if lines.is_empty() { continue }
+        out.push(s.ink.line(0, 0, s.ink.warn("${if coaches { "Coaches" } else { "Buses" }} ${if partly { "may replace" } else { "replace" }} trains on the ${listed_names(lines)} line${if lines.len() == 1 { "" } else { "s" }}.")))
+    }
+    if out.is_empty() { return "" }
+    out.push(s.ink.line(0, 0, s.ink.dim("The timetable still lists the trains, so allow longer than these times.")))
+    for link in links { out.push(s.ink.line(0, 0, s.ink.dim(clean(link)))) }
+    "$out\n"
+}
+
+/// Such as "Alamein, Belgrave and Lilydale".
+fn listed_names(all: [str]) -> str {
+    if all.len() == 1 { return all[0].clone() }
+    "${std.text.join(all[..all.len() - 1].to_vec(), ", ")} and ${all[all.len() - 1]}"
+}
+
+/// A trip in a line: its number, its times, what it takes and, for one that isn't open, its lines.
+fn Sheet.summary(s: Sheet, c: Choice, number: u64, lines: str) -> str {
+    let zone = s.zone
+    let day = ptv.clock.day_of(zone, s.asked)
+    let leaves = ptv.clock.day_of(zone, c.j.depart)
+    let arrives = ptv.clock.day_of(zone, c.j.arrive)
+    let times = "$number  ${other_day(leaves, day)}${hour_minute(zone, c.j.depart)} – ${other_day(arrives, leaves)}${hour_minute(zone, c.j.arrive)}   ${how_long(minutes(c.j.depart, c.j.arrive))}"
+    let walked = c.walked()
+    let walk = if walked >= NOTABLE_WALK { "$walked min walk" } else { "" }
+    let changes = some(c.j.changes, "change")
+    if s.ink.narrow() {
+        let out = "${s.ink.line(0, 3, times)}${s.ink.line(3, 0, s.ink.dim("$changes${if walk.is_empty() { "" } else { ", $walk" }}"))}"
+        if !lines.is_empty() { out.push(s.ink.line(3, 0, s.ink.dim(lines))) }
+        return out
+    }
+    s.ink.line(0, 3, "$times   $changes${if walk.is_empty() { "" } else { "   $walk" }}${if lines.is_empty() { "" } else { "   ${s.ink.dim(lines)}" }}")
+}
+
+/// Such as `Wed ` before the time of a trip that isn't on the day it seems to be.
+fn other_day(day: ptv.clock.Day, usual: ptv.clock.Day) -> str { if day.n == usual.n { "" } else { "${WEEKDAYS[day.weekday()][..3]} " } }
+
+/// Every step of a trip.
+fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: Choice) -> str {
+    let out = ""
+    let all = c.parts(t)
+    for i in 0..all.len() {
+        let p = all[i]
+        let next: Option<view Part> = if i + 1 < all.len() { .Some(all[i + 1]) } else { .None }
+        if !p.ride {
+            // Later walks belong to the ride before them.
+            if i > 0 || minutes(p.depart, p.arrive) == 0 { continue }
+            let to = if next is .Some(n) { if s.is_start(t, n.from) { platform_or_stop(t, n.from) } else { stop_name(t, n.from, "") } } else { stop_name(t, p.to, s.to_name) }
+            out.push(s.at(p.depart, "Walk ${minutes(p.depart, p.arrive)} min to $to"))
+            continue
+        }
+        let platform = platform_of(t, p.from)
+        let towards = if p.towards.is_empty() || std.text.eq_fold(p.towards, p.route) { "" } else { s.ink.dim(" towards ${p.towards}") }
+        out.push(s.at(p.depart, "${with_kind(p.route, p.kind)}${if platform.is_empty() { "" } else { " from $platform" }}$towards"))
+        if p.swap is .Some(w) { out.push(s.ink.line(10, 0, s.ink.warn("${w.name()} ${if w.partly { "may replace" } else { "replace" }} this train"))) }
+        let ride = how_long(minutes(p.depart, p.arrive))
+        let about = s.ink.dim(if p.calls.is_empty() { "Next stop, $ride" } else { "${some(p.calls.len(), "stop")} on the way, $ride" })
+        if p.on is .Some(late) { about.push(s.lateness(late)) }
+        for (stop, line) in p.becomes { about.push(s.ink.dim(". Stay on at ${stop_name(t, .Some(stop), "")}${if line == p.route { "" } else { " as it becomes the ${with_kind(line, p.kind)}" }}")) }
+        out.push(s.ink.line(10, 0, about))
+        if s.stops { for (stop, at) in p.calls { out.push(s.ink.line(10, 7, s.ink.dim("${hour_minute(s.zone, at)}  ${stop_name(t, .Some(stop), "")}"))) } }
+        let here = stop_name(t, p.to, s.to_name)
+        let walk = if next is .Some(n) && !n.ride { (n.arrive - n.depart + 30) / MINUTE } else { 0 }
+        let after = if walk > 0 || (next is .Some(n) && !n.ride) { i + 2 } else { i + 1 }
+        if after < all.len() {
+            let ride = all[after]
+            let spare = std.num.max(0, minutes(p.arrive + (p.off ?? 0), ride.depart + (ride.on ?? 0)) - walk)
+            let to = if same_stop(t, p.to, ride.from) { platform_or_stop(t, ride.from) } else if platform_of(t, ride.from).starts_with("Bay") { platform_of(t, ride.from) } else { stop_name(t, ride.from, "") }
+            let tight = if spare <= 1 { ", ${s.ink.warn("$spare min to spare")}" } else { "" }
+            out.push(s.at(p.arrive, "$here${if walk > 0 { ", walk $walk min to $to" } else { "" }}$tight"))
+        } else if walk > 0 && next is .Some(n) {
+            out.push(s.at(p.arrive, "$here, walk $walk min to ${if same_stop(t, p.to, n.to) { "the street" } else { stop_name(t, n.to, s.to_name) }}"))
+        } else { out.push(s.at(p.arrive, here)) }
+    }
+    out
+}
+
+fn Sheet.at(s: Sheet, time: i64, text: str) -> str { s.ink.line(3, 7, "${hour_minute(s.zone, time)}  $text") }
+
+/// How a ride is running, after how long it takes.
+fn Sheet.lateness(s: Sheet, seconds: i64) -> str {
+    let late = (if seconds >= 0 { seconds + 30 } else { seconds - 30 }) / MINUTE
+    if late == 0 { return s.ink.dim(", on time") }
+    "${s.ink.dim(",")} ${s.ink.warn(if late > 0 { "$late min late" } else { "${-late} min early" })}"
+}
+
+/// Whether a stop is part of the place where the trip starts.
+fn Sheet.is_start(s: Sheet, t: ptv.pack.Timetable, stop: Option<u64>) -> bool {
+    let .Some(x) = stop else { return false }
+    if s.from.place_id.is_empty() { return false }
+    t.places.any({ p => p.id == s.from.place_id && p.stops.contains(x) })
+}
+
+/// PTV's notices about this trip: changes to the service in full, and the rest counted.
+fn Sheet.notes(s: Sheet, t: ptv.pack.Timetable, c: Choice, news: Bulletin, all: bool) -> str {
+    let out = ""
+    let more: Vec<Notified> = []
+    for n in news.on(c) {
+        if n.swap is .Some(_) && c.legs.any({ x => x.swap is .Some(_) }) { continue }
+        if n.service_change && n.is_here(t, c) { out.push(s.note(n)) } else { more.push(n.clone()) }
+    }
+    if !out.is_empty() { out = "\n$out" }
+    if more.is_empty() { return out }
+    if all {
+        out.push("\n")
+        for n in more { out.push(s.note(n)) }
+        return out
+    }
+    out.push("\n${s.ink.line(0, 0, s.ink.dim("${some(more.len(), "other notice")} on these lines (--notices)"))}")
+    out
+}
+
+fn Sheet.note(s: Sheet, n: Notified) -> str {
+    let title = s.ink.line(0, 2, clean(n.title))
+    if n.url.is_empty() { title } else { "$title${s.ink.line(2, 0, s.ink.dim(clean(n.url)))}" }
+}
+
+/// A trip's walks and rides, joining the rides that the rider stays on board between.
+fn Choice.parts(c: Choice, t: ptv.pack.Timetable) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for i in 0..c.j.legs.len() {
+        match c.j.legs[i] {
+            .Walk(w) => {
+                if minutes(w.depart, w.arrive) == 0 && same_stop(t, w.from, w.to) { continue }
+                out.push(Part { ride: false, from: w.from, to: w.to, depart: w.depart, arrive: w.arrive })
+            }
+            .Ride(r) => {
+                let all = ptv.lookup.calls(t, r.trip)
+                let start = r.depart - all[r.on].departs.to_i64()
+                let route = route_of(t, r.trip)
+                let x = c.legs[i]
+                let calls: Vec<(u64, i64)> = [(all[k].stop, start + all[k].arrives.to_i64()) for k in r.on + 1..r.off]
+                let last = out.len()
+                if r.stay && last > 0 && out[last - 1].ride {
+                    let p = last - 1
+                    // The sign where the rider gets on has the first line's name.
+                    if out[p].to is .Some(stop) { out[p].calls.push((stop, out[p].arrive)); out[p].becomes.push((stop, route_name(route))) }
+                    for k in calls { out[p].calls.push(k) }
+                    out[p].to = .Some(all[r.off].stop)
+                    out[p].arrive = r.arrive
+                    out[p].off = x.off
+                    if out[p].swap is .None { out[p].swap = x.swap }
+                    continue
+                }
+                out.push(Part {
+                    ride: true, from: .Some(all[r.on].stop), to: .Some(all[r.off].stop), depart: r.depart, arrive: r.arrive, route: route_name(route), kind: vehicle_name(t, r.trip)
+                    towards: clean(t.signs[t.trip_sign[r.trip].to_u64()].headsign), calls, swap: x.swap, on: x.on, off: x.off
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Minutes spent walking.
+fn Choice.walked(c: Choice) -> i64 {
+    let seconds: i64 = 0
+    for leg in c.j.legs { if leg is .Walk(w) { seconds += w.arrive - w.depart } }
+    (seconds + 30) / MINUTE
+}
+
+/// Minutes from one time to another as a clock shows them.
+fn minutes(from: i64, to: i64) -> i64 { to / MINUTE - from / MINUTE }
+
+/// Such as `1 h 20 min`.
+fn how_long(all: i64) -> str {
+    if all < 60 { return "$all min" }
+    "${all / 60} h${if all % 60 == 0 { "" } else { " ${all % 60} min" }}"
+}
+
+/// Such as `no changes`, `1 change` or `2 changes`.
+fn some(count: u64, one: str) -> str { if count == 0 { "no ${one}s" } else if count == 1 { "1 $one" } else { "$count ${one}s" } }
+
+fn route_name(r: ptv.pack.Route) -> str { clean(if r.short_name.is_empty() { r.long_name } else { r.short_name }) }
+
+/// Such as `Belgrave train` or `16 tram`. Some names already say what runs, such as `Coach`.
+fn with_kind(route: str, kind: str) -> str { if std.text.lower(route).ends_with(kind) { route.clone() } else { "$route $kind" } }
+
+/// A stop's name, as its station when it has one. Tram stations have their number in front, so
+/// a tram stop keeps its own name, which has the number the sign shows.
+fn stop_name(t: ptv.pack.Timetable, stop: Option<u64>, otherwise: str) -> str {
+    let .Some(s) = stop else { return otherwise.clone() }
+    let shown = if ptv.lookup.mode_of(t.stops[s].id) == 3 && t.stops[s].kind is .Platform { s } else { ptv.lookup.listed(t, s) }
+    tidy(t.stops[shown].name.replace(" Railway Station", " Station"))
+}
+
+/// Such as `platform 2` or `Bay 7`, or empty where there's no sign.
+fn platform_of(t: ptv.pack.Timetable, stop: Option<u64>) -> str {
+    let .Some(s) = stop else { return "" }
+    let sign = clean(t.stops[s].platform)
+    if sign.is_empty() || sign.starts_with("Bay") { sign } else { "platform $sign" }
+}
+
+fn platform_or_stop(t: ptv.pack.Timetable, stop: Option<u64>) -> str {
+    let platform = platform_of(t, stop)
+    if platform.is_empty() { stop_name(t, stop, "") } else { platform }
+}
+
+/// Whether two stops are the same one or in one station.
+fn same_stop(t: ptv.pack.Timetable, a: Option<u64>, b: Option<u64>) -> bool {
+    match (a, b) {
+        (.Some(x), .Some(y)) => ptv.lookup.listed(t, x) == ptv.lookup.listed(t, y)
+        _ => false
+    }
+}
+
+/// Whether the rider has to phone ahead, or signal the driver, to get on or off.
+fn Choice.needs_a_call(c: Choice, t: ptv.pack.Timetable) -> bool {
+    for leg in c.j.legs {
+        let .Ride(r) = leg else { continue }
+        let calls = ptv.lookup.calls(t, r.trip)
+        if calls[r.on].pickup > 1 || calls[r.off].drop_off > 1 { return true }
+    }
+    false
+}
+
+fn Choice.option(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: Bulletin) -> PlanOption {
+    PlanOption { legs: [c.leg(t, zone, page, news, i) for i in 0..c.j.legs.len()], depart: stamp(zone, c.j.depart), arrive: stamp(zone, c.j.arrive), transfers: c.j.changes }
+}
+
+fn Choice.leg(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: Bulletin, i: u64) -> PlanLeg {
+    let r = match c.j.legs[i] {
+        .Walk(w) => return PlanLeg { walk: true, from: plan_stop(t, w.from, page.from), to: plan_stop(t, w.to, page.to), depart: stamp(zone, w.depart), arrive: stamp(zone, w.arrive) }
+        .Ride(r) => r
+    }
+    let x = c.legs[i]
+    let calls = ptv.lookup.calls(t, r.trip)
+    let (on, off) = (calls[r.on], calls[r.off])
+    let route = route_of(t, r.trip)
+    let trip = ptv.lookup.trip_id(t, r.trip)
+    let block = ptv.lookup.block_of(t, r.trip)
+    let notices = [news.notices[n].id for n in x.notices]
+    PlanLeg {
+        walk: false, from: plan_stop(t, .Some(on.stop), page.from), to: plan_stop(t, .Some(off.stop), page.to), depart: stamp(zone, r.depart), arrive: stamp(zone, r.arrive)
+        route_short_name: tidy(route.short_name), route_long_name: tidy(route.long_name), mode: .Some(if is_replacement(route) { 2 } else { route_type(route.mode) })
+        mode_name: if is_replacement(route) { "Replacement Bus" } else { mode_name(route.mode) }, gtfs_feed_mode: .Some(route.mode)
+        headsign: tidy(t.signs[t.trip_sign[r.trip].to_u64()].headsign), trip_id: trip.clone(), gtfs_trip_id: trip, block_id: block.clone(), gtfs_block_id: block
+        platform: t.stops[on.stop].platform.clone(), stay_onboard: only_if(r.stay), conditional: only_if(on.pickup > 1 || off.drop_off > 1)
+        pickup_policy: if on.pickup == 0 { .None } else { .Some(on.pickup) }, drop_off_policy: if off.drop_off == 0 { .None } else { .Some(off.drop_off) }
+        estimated_depart: if x.on is .Some(late) { .Some(stamp(zone, r.depart + late)) } else { .None }
+        estimated_arrive: if x.off is .Some(late) { .Some(stamp(zone, r.arrive + late)) } else { .None }
+        delay_seconds: x.on, replaced: only_if(x.swap is .Some(_)), disrupted: only_if(!notices.is_empty()), disruption_ids: notices.clone(), ptv_disruption_ids: notices
+    }
+}
+
+/// JSON leaves out what isn't so.
+fn only_if(x: bool) -> Option<bool> { if x { .Some(true) } else { .None } }
+
+fn plan_stop(t: ptv.pack.Timetable, stop: Option<u64>, end: PlanEnd) -> PlanStop {
+    let .Some(s) = stop else { return PlanStop { index: -1, id: "", gtfs_stop_id: "", name: end.name.clone(), lat: end.lat, lon: end.lon, mode: -1, gtfs_feed_mode: -1 } }
+    let x = t.stops[s]
+    let at = x.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
+    let mode = ptv.lookup.mode_of(x.id).to_i64()
+    PlanStop { index: s.to_i64(), id: x.id.clone(), gtfs_stop_id: x.id.clone(), name: tidy(x.name), lat: at.lat, lon: at.lon, mode, gtfs_feed_mode: mode }
+}

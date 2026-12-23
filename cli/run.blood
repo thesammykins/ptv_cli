@@ -28,9 +28,16 @@ fn run(move job: Job) -> Ran needs { std.sys.Process } fails { NoRun } {
 }
 
 /// Runs programs side by side, and gives back how each of them went.
-fn run_all(move jobs: Vec<Job>) -> Vec<Result<Ran, NoRun>> needs { std.sys.Process } {
+fn run_all(jobs: [Job]) -> Vec<Result<Ran, NoRun>> needs { std.sys.Process } { finish_all(start_all(jobs)) }
+
+/// Starts programs that `finish_all` waits for, so other work can go on meanwhile.
+fn start_all(jobs: [Job]) -> Vec<Result<std.sys.IoChild, NoRun>> needs { std.sys.Process } {
     let started: Vec<Result<std.sys.IoChild, NoRun>> = []
     for j in jobs { started.push(try { Result.Ok(start(j)?) } catch { why => Result.Err(why) }) }
+    started
+}
+
+fn finish_all(move started: Vec<Result<std.sys.IoChild, NoRun>>) -> Vec<Result<Ran, NoRun>> needs { std.sys.Process } {
     let ended: Vec<Result<Ran, NoRun>> = []
     for s in move started {
         ended.push(match move s {

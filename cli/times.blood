@@ -47,6 +47,10 @@ fn melbourne() -> time.TimeZone fails { Failed } {
 /// The day given with `--date`, or today in Melbourne.
 fn service_day(zone: time.TimeZone, date: Option<str>) -> ptv.clock.Day needs { std.sys.Clock } fails { Failed } {
     let .Some(raw) = date else { return ptv.clock.day_of(zone, now()) }
+    read_day(raw)?
+}
+
+fn read_day(raw: str) -> ptv.clock.Day fails { Failed } {
     let text = raw.trim()
     let digits: Vec<u8> = []
     let bytes: [u8] = text

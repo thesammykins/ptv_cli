@@ -2,12 +2,14 @@
 
 `ptv` is a Go CLI for Victorian public transport. It answers from a local SQLite copy of the Transport Victoria GTFS Schedule feed, and adds live data from GTFS Realtime and the PTV Timetable API v3 when their credentials are present.
 
-`ptv` is moving to Blood. `core/` holds the new feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), which is one file that replaces the SQLite database, the lists that commands show (`lookup/`), the Timetable API (`api/`), the GTFS Realtime reader (`realtime/`), the place finder (`place/`), Victoria's suburb boundaries (`suburbs/`) and the trip planner (`plan/`). Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change. `cli/` holds the Blood commands, one file each, and `cli/main.blood` lists the ones ported so far. The Go code still ships, and it is the reference the Blood code is checked against until the Blood commands replace it.
+`ptv` is moving to Blood. `core/` holds the new feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), which is one file that replaces the SQLite database, the lists that commands show (`lookup/`), the Timetable API (`api/`), the GTFS Realtime reader (`realtime/`), the place finder (`place/`), Victoria's suburb boundaries (`suburbs/`) and the trip planner (`plan/`). Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change. `cli/` holds the Blood commands, one file each, and `cli/main.blood` lists them. Every Go command has a Blood one. The Go code still ships, and it is the reference the Blood code is checked against until it is removed.
 
 ## Blood
 
 - A place is a station with everything in it, or the stops on every side of a corner. `core/pack/places.blood` groups them by parent station, shared stop ID and PTV stop number, then by name within 250 m. Its ID is PTV's stop number.
 - `core/suburbs/boundaries.blood` is generated. Run `python3 tools/suburbs/main.py` to refresh it from Vicmap instead of editing it.
+- When a name fits several places, `cli/choose.blood` asks which one in a terminal. In a script, or with `--json`, it lists them and exits 1. No command picks one by itself.
+- `plan` asks the planner again without the services that live news rules out (`Query.without`), and says which trip was lost and why. It shows a PTV notice only when the notice applies while the rider is on board.
 - The commands keep the Go commands' names, options and JSON fields (`docs/json-contract.md`). `cli/` reaches the internet only through `cli/fetch.blood`, which runs the system's curl, because Blood's TLS is unaudited. Keys go to curl on stdin, never in its arguments.
 - `cli/keyring.blood` keeps credentials with the system's own tools: `security` on a Mac and `secret-tool` on Linux, under the names the Go CLI used. Windows has no keyring support yet.
 - `cli/outlets_saved.blood` is generated. Run `python3 tools/outlets/main.py` after the outlet snapshot changes.
@@ -28,7 +30,7 @@
 - Local GTFS Schedule only: `search`, `stops near`, `stops on`, `lines`, `station`, `next`, `timetable`, `trip`, `plan`. `station` adds facilities and `search`/`outlets` add outlets from the bundled Timetable API snapshot in `internal/v3static/data/snapshot.json`, generated 2026-07-24.
 - GTFS Realtime overlay, used only when `PTV_OPENDATA_KEY_ID` is set: `next`, `timetable`, `track`, `disruptions`, `vehicle`, `gtfs realtime`. Without the key these commands fall back to the schedule and say so on stderr.
 - Timetable API v3 required: `train`, `tram`, `bus` and `vline` subcommands, `fare`, `vehicle`, `auth check`. `next` and `station` also call it for platform numbers and facilities when credentials exist.
-- `plan` geocodes free-text places with OpenStreetMap Nominatim and must keep its attribution line.
+- `plan` and `stops near` look up a name that no stop has with OpenStreetMap Nominatim (`cli/address.blood`). They must say so before sending it, ask at most once a second, keep answers for 30 days, and show the attribution line.
 - Every JSON payload has a `data_source` field naming the sources used. Keep it accurate when you change a command's sources.
 
 ## Credentials

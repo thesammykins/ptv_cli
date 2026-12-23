@@ -1,0 +1,421 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct PlanArgs {
+    @cli.Command(help: "leave at this time (HH:MM or 'YYYY-MM-DD HH:MM'); default now", value_name: "TIME", last_wins: true)
+    depart: Option<str>
+    @cli.Command(help: "arrive no later than this time (HH:MM or 'YYYY-MM-DD HH:MM')", value_name: "TIME", last_wins: true)
+    arrive_by: Option<str>
+    @cli.Command(help: "date for an HH:MM time (YYYY-MM-DD); default today", value_name: "DATE", last_wins: true)
+    date: Option<str>
+    @cli.Command(help: "open this trip instead of the best one", value_name: "N", last_wins: true)
+    choice: Option<u64>
+    @cli.Command(help: "list the stops on the way")
+    stops: bool
+    @cli.Command(help: "how far to walk to a stop from an address or lat,lng (default 1000)", value_name: "METRES", last_wins: true)
+    radius: Option<str>
+    @cli.Command(help: "find stops only, and never send an address to a search service")
+    no_geocode: bool
+    @cli.Command(help: "skip live delays and disruptions")
+    no_disruptions: bool
+    @cli.Command(help: "list notices about stations and stops, such as car park closures")
+    notices: bool
+    @cli.Command(help: "allow stops where you have to phone ahead or signal the driver")
+    allow_conditional: bool
+    @cli.Command(positional: true, value_name: "FROM", allow_non_letter_hyphens: true)
+    from: str
+    @cli.Command(positional: true, value_name: "TO", allow_non_letter_hyphens: true)
+    to: str
+}
+
+/// Where a trip starts or ends.
+struct End {
+    /// The places that would all do, or none for a point on the map.
+    places: Vec<u64>
+    /// What to call a point on the map.
+    name: str
+    at: ptv.pack.Point
+    doors: Vec<ptv.plan.Access>
+    attribution: str
+}
+
+@derive(std.Json)
+struct PlanPage {
+    from: PlanEnd
+    to: PlanEnd
+    legs: Vec<PlanLeg>
+    depart: str
+    arrive: str
+    transfers: u64
+    /// Every trip worth choosing between, best first. The fields above repeat the open one.
+    options: Vec<PlanOption>
+    @std.Json(omit_empty: true)
+    disruptions: Vec<PlanNotice>
+    time_zone: str = "Australia/Melbourne"
+    @std.Json(omit_empty: true)
+    attribution: Vec<str>
+    @std.Json(omit_empty: true)
+    warnings: Vec<str>
+    data_source: str
+    freshness: Freshness
+}
+
+@derive(std.Json)
+struct PlanEnd {
+    name: str
+    /// PTV's stop number, or the feed's ID where it gives no number.
+    @std.Json(omit_empty: true)
+    place_id: str
+    @std.Json(omit_empty: true)
+    suburb: str
+    lat: f64
+    lon: f64
+}
+
+@derive(std.Json)
+struct PlanOption {
+    legs: Vec<PlanLeg>
+    depart: str
+    arrive: str
+    transfers: u64
+}
+
+@derive(std.Json)
+struct PlanLeg {
+    walk: bool
+    from: PlanStop
+    to: PlanStop
+    depart: str
+    arrive: str
+    @std.Json(omit_empty: true)
+    route_short_name: str = ""
+    @std.Json(omit_empty: true)
+    route_long_name: str = ""
+    @std.Json(omit_empty: true)
+    mode: Option<u64> = .None
+    @std.Json(omit_empty: true)
+    mode_name: str = ""
+    @std.Json(omit_empty: true)
+    gtfs_feed_mode: Option<u64> = .None
+    @std.Json(omit_empty: true)
+    headsign: str = ""
+    @std.Json(omit_empty: true)
+    trip_id: str = ""
+    @std.Json(omit_empty: true)
+    gtfs_trip_id: str = ""
+    @std.Json(omit_empty: true)
+    block_id: Option<str> = .None
+    @std.Json(omit_empty: true)
+    gtfs_block_id: Option<str> = .None
+    @std.Json(omit_empty: true)
+    platform: str = ""
+    @std.Json(omit_empty: true)
+    stay_onboard: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    conditional: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    pickup_policy: Option<u32> = .None
+    @std.Json(omit_empty: true)
+    drop_off_policy: Option<u32> = .None
+    /// When the live feed expects it, where the feed has this trip.
+    @std.Json(omit_empty: true)
+    estimated_depart: Option<str> = .None
+    @std.Json(omit_empty: true)
+    estimated_arrive: Option<str> = .None
+    @std.Json(omit_empty: true)
+    delay_seconds: Option<i64> = .None
+    /// Whether PTV says that buses or coaches run instead of this train.
+    @std.Json(omit_empty: true)
+    replaced: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    disrupted: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    disruption_ids: Vec<i64> = []
+    @std.Json(omit_empty: true)
+    ptv_disruption_ids: Vec<i64> = []
+}
+
+/// The rider's own start or end has an index and a mode of -1 unless it is a stop.
+@derive(std.Json)
+struct PlanStop {
+    index: i64
+    id: str
+    @std.Json(omit_empty: true)
+    gtfs_stop_id: str
+    name: str
+    lat: f64
+    lon: f64
+    mode: i64
+    gtfs_feed_mode: i64
+}
+
+@derive(std.Json)
+struct PlanNotice {
+    id: i64
+    ptv_disruption_id: i64
+    title: str
+    @std.Json(omit_empty: true)
+    disruption_status: str
+    @std.Json(omit_empty: true)
+    disruption_type: str
+    @std.Json(omit_empty: true)
+    url: str
+    /// False for a notice about a station's car park, toilets and the like.
+    service_change: bool
+}
+
+/// How long the live services get to answer. The trip is still right without them.
+const NEWS_SECONDS: u64 = 5
+
+/// How far from now a trip can be for the live feeds to know about it.
+const NEWS_REACH: i64 = 3 * HOUR
+
+/// How many times to look again when live news rules a trip out.
+const MOST_LOOKS: u64 = 4
+
+fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let zone = melbourne()?
+    let radius = read_metres(a.radius)?
+    let asked_at = now()
+    let when = read_when(zone, a, asked_at)?
+    let d = open(o)?
+    let s = Settings.load(o)?
+    // Both names are looked up here before either is sent away as an address.
+    let (known_from, known_to) = (known_end(o, d.t, a.from, radius)?, known_end(o, d.t, a.to, radius)?)
+    let from = if known_from is .Some(e) { e.clone() } else { address_end(s, d.t, a.from, radius, !a.no_geocode)? }
+    let to = if known_to is .Some(e) { e.clone() } else { address_end(s, d.t, a.to, radius, !a.no_geocode)? }
+    let thanks: Vec<str> = []
+    for e in [from.attribution.clone(), to.attribution.clone()] { if !e.is_empty() && !thanks.contains(e) { thanks.push(e.clone()) } }
+    let q = ptv.plan.Query { from: from.doors.clone(), to: to.doors.clone(), when, on_request: a.allow_conditional }
+    let (asked, by) = match when { .LeaveAt(n) => (n, false), .ArriveBy(n) => (n, true) }
+    let page = PlanPage {
+        from: from.shown(d.t, .None), to: to.shown(d.t, .None), legs: [], depart: stamp(zone, asked), arrive: stamp(zone, asked), transfers: 0, options: [], disruptions: []
+        attribution: thanks.clone(), warnings: [], data_source: "gtfs_static", freshness: d.fresh.clone()
+    }
+    let same = if from.places.is_empty() || to.places.is_empty() { tidy(a.from) == tidy(a.to) } else { from.places == to.places }
+    if same {
+        if o.json { return print_json(page)? }
+        return print("You're already at ${clean(page.to.name)}.\n")?
+    }
+
+    // The live services answer while the planner works.
+    let far = asked > asked_at + NEWS_REACH || asked < asked_at - NEWS_REACH
+    let feeds = if a.no_disruptions || far { [] } else { feeds_for([1, 2, 3, 4], .TripUpdates) }
+    let key: Option<str> = if feeds.is_empty() { .None } else { s.open_data() }
+    let api: Option<Api> = if a.no_disruptions { .None } else { s.api_if_set()? }
+    let asks: Vec<Ask> = []
+    if key is .Some(k) { for f in feeds { asks.push(Ask { seconds: NEWS_SECONDS, ..live_question(k, f) }) } }
+    if api is .Some(x) { for m in ["0", "1", "2", "3"] { asks.push(Ask { seconds: NEWS_SECONDS, ..x.question("/v3/disruptions", [("route_types", m.clone())]) }) } }
+    let jobs = [x.job() for x in asks]
+    let waiting = start_all(jobs)
+    let planned: Result<Vec<ptv.plan.Journey>, Failed> = try { Result.Ok(journeys(d.t, zone, q)?) } catch { why => Result.Err(why) }
+    let answers = fetched(asks, finish_all(move waiting))
+    let found = match move planned { .Ok(all) => all, .Err(Failed { why }) => fail Failed { why } }
+    if found.is_empty() {
+        fail Failed { why: "there's no trip from ${page.from.name} to ${page.to.name} ${if by { "that arrives by" } else { "after" }} ${hour_minute(zone, asked)} on ${dashed(ptv.clock.day_of(zone, asked))}" }
+    }
+
+    let news = Bulletin { radio: Radio.off([]), notices: [] }
+    if api is .Some(_) { news.read_notices(zone, answers.view_of()[answers.len() - 4..], mut page.warnings) } else if !a.no_disruptions { page.warnings.push("disruptions weren't checked; that needs Timetable API credentials: run 'ptv auth login'") }
+    if !feeds.is_empty() {
+        // A feed that isn't working only matters to a trip that uses it.
+        let used: Vec<u64> = []
+        for j in found { for leg in j.legs { if leg is .Ride(r) { used.push(route_of(d.t, r.trip).mode) } } }
+        let wanted = feeds_for(used, .TripUpdates)
+        if key is .Some(_) {
+            let theirs: Vec<Result<Answer, Failed>> = []
+            for w in wanted { if feeds.find_index({ f => f.id == w.id }) is .Some(i) { theirs.push(answers[i].clone()) } }
+            news.radio = Radio.of(wanted, theirs)
+        } else { news.radio = Radio.off(wanted) }
+        for w in news.radio.warnings { page.warnings.push(w.clone()) }
+    }
+
+    let choices: Vec<Choice> = []
+    let lost: Vec<Lost> = []
+    for look in 0..=MOST_LOOKS {
+        let good: Vec<Choice> = []
+        let ruled_out = q.without.len()
+        // The planner gives the best trip last.
+        for n in 1..=found.len() {
+            let j = found[found.len() - n]
+            let c = news.about(d.t, zone, j)
+            let .Some(x) = c.trouble(d.t, zone, if by { .Some(asked) } else { .None }) else { good.push(move c); continue }
+            q.without.push((x.trip, x.day))
+            // Later looks only turn up trips that the timetable alone wouldn't have offered.
+            if look == 0 && !lost.any({ l => l.depart == j.depart && l.why == x.why }) { lost.push(Lost { depart: j.depart, arrive: j.arrive, why: x.why.clone() }) }
+        }
+        if !good.is_empty() { choices = good }
+        if q.without.len() == ruled_out || look == MOST_LOOKS { break }
+        if look == 0 { q.without.append_move(news.radio.cancelled(d.t)) }
+        found = journeys(d.t, zone, q)?
+        if found.is_empty() { break }
+    }
+    best_first(mut choices, by)
+    // Another trip at the same times leaves nothing to explain.
+    lost.retain { l => !choices.any({ c => c.j.depart / MINUTE == l.depart / MINUTE && c.j.arrive / MINUTE == l.arrive / MINUTE }) }
+    let gone = ["${lost_trip(zone, l, choices)} ${l.why}" for l in lost]
+    if choices.is_empty() { fail Failed { why: std.text.join(gone, "\n") } }
+    choices = limited(choices, o.limit)
+    let open = (a.choice ?? 1).saturating_sub(1)
+    if a.choice is .Some(n) && (n == 0 || n > choices.len()) {
+        fail Failed { why: if choices.len() == 1 { "there's only one trip to choose" } else { "--choice takes a number from 1 to ${choices.len()}" } }
+    }
+    if choices[open].needs_a_call(d.t) { page.warnings.push("this trip uses a stop where you have to phone ahead or signal the driver") }
+    if !news.radio.lives.is_empty() {
+        page.data_source.push("+opendata_realtime")
+        page.freshness.opendata_realtime = news.radio.age.clone()
+    }
+    if api is .Some(_) && !news.notices.is_empty() { page.data_source.push("+ptv_api_v3") }
+    page.from = from.shown(d.t, choices[open].start(d.t))
+    page.to = to.shown(d.t, choices[open].finish(d.t))
+    if o.json {
+        for w in page.warnings { note(w) }
+        for g in gone { note(g); page.warnings.push(g.clone()) }
+        page.options = [c.option(d.t, zone, page, news) for c in choices]
+        let best = page.options[open]
+        page.legs = best.legs.clone()
+        page.depart = best.depart.clone()
+        page.arrive = best.arrive.clone()
+        page.transfers = best.transfers
+        page.disruptions = [n.row() for n in news.on(choices[open])]
+        return print_json(page)?
+    }
+    for w in page.warnings { note(w) }
+    let ink = Ink.of(1)
+    let out = Sheet { ink, zone, asked, by, stops: a.stops, from: page.from.clone(), to: page.to.clone(), from_name: from.spoken(d.t, choices[open].start(d.t)), to_name: to.spoken(d.t, choices[open].finish(d.t)) }
+    print(out.show(d.t, choices, open, news, lost, a.notices, from))?
+    if !thanks.is_empty() { print("\n${ink.dim("Address search: ${clean(std.text.join(thanks, "; "))}")}\n")? }
+}
+
+/// A trip that the timetable offers and live news rules out.
+struct Lost {
+    depart: i64
+    arrive: i64
+    why: str
+}
+
+/// Says which trip won't work. A trip on the list can leave at the same time and get there later.
+fn lost_trip(zone: time.TimeZone, l: Lost, choices: [Choice]) -> str {
+    let twin = choices.any({ c => c.j.depart / MINUTE == l.depart / MINUTE })
+    "The ${hour_minute(zone, l.depart)} trip${if twin { " that arrives at ${hour_minute(zone, l.arrive)}" } else { "" }} won't make it."
+}
+
+/// The best trip gets there first, or leaves last when there is a time to be there by.
+fn best_first(mut all: Vec<Choice>, by: bool) {
+    all.sort_by { x, y => if by { y.j.depart.cmp(x.j.depart).then(x.arrives().cmp(y.arrives())) } else { x.arrives().cmp(y.arrives()).then(y.j.depart.cmp(x.j.depart)) } }
+}
+
+fn journeys(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query) -> Vec<ptv.plan.Journey> fails { Failed } {
+    ptv.plan.plan(t, zone, q) catch {
+        ptv.plan.NotCovered { first, last } => fail Failed { why: "the timetable only covers ${dashed(first)} to ${dashed(last)}; run 'ptv gtfs update' for a newer one" }
+    }
+}
+
+/// Where a rider means by coordinates, or by a stop's name or number. `.None` when no stop has that name.
+fn known_end(o: Options, t: ptv.pack.Timetable, text: str, radius: f64) -> Option<End> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
+    if tidy(text).is_empty() { fail Failed { why: "say where the trip starts and ends" } }
+    if read_point(text) is .Some(p) { return .Some(End.near(t, p, tidy(text), radius, "")?) }
+    let places = choose(o, t, text, [], true)?
+    if places.is_empty() { return .None }
+    let doors: Vec<ptv.plan.Access> = []
+    for p in places { for x in ptv.place.doors(t, p) { doors.push(x) } }
+    .Some(End { at: t.places[places[0]].at, places, name: "", doors, attribution: "" })
+}
+
+fn address_end(s: Settings, t: ptv.pack.Timetable, text: str, radius: f64, addresses: bool) -> End needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    if !addresses { fail Failed { why: "there's no stop called \"$text\"" } }
+    let .Some(a) = find_address(s, text)? else { fail Failed { why: "there's no stop or address called \"$text\" in Victoria" } }
+    End.near(t, ptv.pack.Point { lat: a.lat, lon: a.lon }, a.name, radius, a.attribution)?
+}
+
+/// A point on the map, and every stop within reach of it on foot.
+fn End.near(t: ptv.pack.Timetable, at: ptv.pack.Point, name: str, radius: f64, attribution: str) -> End fails { Failed } {
+    let doors: Vec<ptv.plan.Access> = []
+    for i in 0..t.stops.len() {
+        if !t.stops[i].street { continue }
+        let .Some(there) = t.stops[i].at else { continue }
+        let metres = ptv.pack.distance(at, there)
+        if metres <= radius { doors.push(ptv.plan.Access { stop: i, seconds: (metres / WALKING_SPEED).ceil().to_u32() }) }
+    }
+    if doors.is_empty() { fail Failed { why: "there's no stop within ${radius.round().to_u64()} metres of $name; try a larger --radius" } }
+    End { places: [], name: name.clone(), at, doors, attribution: attribution.clone() }
+}
+
+/// Metres a second on the way to or from a stop.
+const WALKING_SPEED: f64 = 1.4
+
+/// The place that a trip really uses, given the first or last stop on it.
+fn End.used(e: End, t: ptv.pack.Timetable, stop: Option<u64>) -> Option<u64> {
+    if e.places.is_empty() { return .None }
+    if stop is .Some(s) { for p in e.places { if t.places[p].stops.contains(s) { return .Some(p) } } }
+    .Some(e.places[0])
+}
+
+fn End.shown(e: End, t: ptv.pack.Timetable, stop: Option<u64>) -> PlanEnd {
+    let .Some(p) = e.used(t, stop) else { return PlanEnd { name: e.name.clone(), place_id: "", suburb: "", lat: e.at.lat, lon: e.at.lon } }
+    let x = t.places[p]
+    PlanEnd { name: x.name.clone(), place_id: x.id.clone(), suburb: if x.suburb is .Some(i) { t.suburbs[i].clone() } else { "" }, lat: x.at.lat, lon: x.at.lon }
+}
+
+/// What to call it in a sentence. A railway station needs no suburb, and a corner does.
+fn End.spoken(e: End, t: ptv.pack.Timetable, stop: Option<u64>) -> str {
+    let .Some(p) = e.used(t, stop) else { return clean(e.name) }
+    clean(if t.places[p].railway { t.places[p].name.clone() } else { ptv.place.title(t, p) })
+}
+
+/// When the rider wants to go, from `--depart`, `--arrive-by` and `--date`.
+fn read_when(zone: time.TimeZone, a: PlanArgs, at: i64) -> ptv.plan.When fails { Failed } {
+    match (a.depart, a.arrive_by) {
+        (.Some(_), .Some(_)) => fail Failed { why: "use only one of --depart and --arrive-by" }
+        (.Some(text), .None) => .LeaveAt(read_moment(zone, text, a.date, at)?)
+        (.None, .Some(text)) => .ArriveBy(read_moment(zone, text, a.date, at)?)
+        (.None, .None) => if a.date is .Some(_) { fail Failed { why: "--date needs a time too, with --depart or --arrive-by" } } else { .LeaveAt(at) }
+    }
+}
+
+/// Reads `17:30`, `5:30pm`, `17:30:00`, `2026-12-24 17:30` or `2026-12-24T17:30:00+11:00`.
+fn read_moment(zone: time.TimeZone, raw: str, date: Option<str>, at: i64) -> i64 fails { Failed } {
+    let text = raw.trim()
+    if read_time(text) is .Some(n) { return n }
+    let parts = [p.clone() for p in text.split(" ") if !p.is_empty()]
+    let dated = parts.len() > 1 && parts[0].len() == 10 && parts[0].contains("-")
+    let day = if dated { read_day(parts[0])? } else if date is .Some(d) { read_day(d)? } else { ptv.clock.day_of(zone, at) }
+    let .Some(seconds) = read_clock(std.text.join(if dated { parts.view_of()[1..].to_vec() } else { parts }, "")) else {
+        fail Failed { why: "\"$raw\" isn't a time ptv can read; use HH:MM or 'YYYY-MM-DD HH:MM'" }
+    }
+    let local = day.n * DAY + seconds
+    match zone.resolve_local(local) {
+        .Unique(z) => local - z.offset_secs.to_i64()
+        .Ambiguous { earlier, later: _ } => local - earlier.offset_secs.to_i64()
+        // The clocks skip this time, so it means the same moment by the old time.
+        .Gap { before, after: _, gap_secs: _ } => local - before.offset_secs.to_i64()
+    }
+}
+
+/// Seconds since midnight for `17:30`, `5:30pm`, `5pm` or `17:30:00`.
+fn read_clock(raw: str) -> Option<i64> {
+    let text = std.text.lower(raw)
+    let half: Option<i64> = if text.ends_with("am") { .Some(0) } else if text.ends_with("pm") { .Some(12) } else { .None }
+    if half is .Some(_) { text = text[..text.len() - 2].clone() }
+    let parts = text.split(":")
+    if parts.len() > 3 || (parts.len() == 1 && half is .None) { return .None }
+    let all: Vec<i64> = [0, 0, 0]
+    for i in 0..parts.len() {
+        if parts[i].is_empty() || parts[i].len() > 2 || (i > 0 && parts[i].len() != 2) { return .None }
+        let .Some(n) = digits(parts[i]) else { return .None }
+        all[i] = n
+    }
+    if all[1] > 59 || all[2] > 59 { return .None }
+    if half is .Some(h) {
+        if all[0] < 1 || all[0] > 12 { return .None }
+        all[0] = all[0] % 12 + h
+    }
+    if all[0] > 23 { return .None }
+    .Some(all[0] * HOUR + all[1] * MINUTE + all[2])
+}
+
+/// Such as `17:30`.
+fn hour_minute(zone: time.TimeZone, at: i64) -> str {
+    let full = clock(zone, at)
+    full[..5].clone()
+}

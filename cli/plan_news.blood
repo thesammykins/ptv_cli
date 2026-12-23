@@ -1,0 +1,250 @@
+namespace ptvcli
+
+/// What the live services say about the trips being compared.
+struct Bulletin {
+    radio: Radio
+    notices: Vec<Notified>
+}
+
+/// One of PTV's notices.
+struct Notified {
+    id: i64
+    title: str
+    status: str
+    kind: str
+    url: str
+    routes: Vec<ptv.api.Route>
+    /// PTV's numbers for the stops it names, if it names any.
+    stops: Vec<i64>
+    from: i64
+    until: i64
+    /// Seconds since midnight, when it only applies between two times each night.
+    nightly: Option<(i64, i64)>
+    /// Seconds since midnight, when it is about the one service that sets out then.
+    service: Option<i64>
+    service_change: bool
+    swap: Option<Swap>
+}
+
+/// Road vehicles running where the timetable still lists trains.
+@derive(Copy, Eq)
+struct Swap {
+    coaches: bool
+    /// Whether some of the line's trains may still run.
+    partly: bool
+}
+
+fn Swap.name(s: Swap) -> str { if s.coaches { "Coaches" } else { "Buses" } }
+
+/// A trip to choose, with the news about each of its legs.
+struct Choice {
+    j: ptv.plan.Journey
+    legs: Vec<LegNews>
+}
+
+struct LegNews {
+    /// Seconds late getting on and off, or early when below zero. `.None` without live times.
+    on: Option<i64>
+    off: Option<i64>
+    cancelled: bool
+    /// Whether it will pass the stop where the rider gets on or off.
+    skips: bool
+    swap: Option<Swap>
+    /// Entries in `Bulletin.notices` about this line at this time.
+    notices: Vec<u64>
+}
+
+/// Takes in PTV's notices, which arrive as one answer for each mode.
+fn Bulletin.read_notices(mut n: Bulletin, zone: time.TimeZone, answers: [Result<Answer, Failed>], mut warnings: Vec<str>) {
+    let missing: Vec<str> = []
+    for a in answers {
+        let got: Option<ptv.api.Disruptions> = try { .Some(api_answer<ptv.api.Disruptions>(a)?) } catch { Failed { why } => { if !missing.contains(why) { missing.push(why) }; .None } }
+        let .Some(all) = got else { continue }
+        for list in all.disruptions.values_view() {
+            for x in list { if !n.notices.any({ y => y.id == x.disruption_id }) { n.notices.push(Notified.of(zone, x)) } }
+        }
+    }
+    if !missing.is_empty() { warnings.push("some disruptions are missing: ${std.text.join(missing, "; ")}") }
+    n.notices.sort_by { a, b => a.id.cmp(b.id) }
+}
+
+fn Notified.of(zone: time.TimeZone, x: ptv.api.Disruption) -> Notified {
+    let title = tidy(x.title)
+    let lower = std.text.lower(title)
+    let from = read_time(x.from_date) ?? std.i64.MIN
+    let until = read_time(x.to_date) ?? std.i64.MAX
+    // PTV sometimes gets the month of the end wrong.
+    if until < from { until = from + DAY }
+    let nights = (lower.contains("each night") || lower.contains("evening")) && from > std.i64.MIN && until < std.i64.MAX
+    let trains = lower.contains("replace trains") || lower.contains("replace evening trains")
+    Notified {
+        id: x.disruption_id, status: tidy(x.disruption_status), kind: tidy(x.disruption_type), url: public_url(x.url), routes: x.routes.clone(), stops: [s.stop_id for s in x.stops]
+        from, until, nightly: if nights { .Some((time_of_day(zone, from), time_of_day(zone, until))) } else { .None }
+        service: named_service(title), service_change: changes_service(lower, std.text.lower(tidy(x.disruption_type)))
+        swap: if trains { .Some(Swap { coaches: lower.contains("coaches replace"), partly: lower.contains("part of the") }) } else { .None }
+        title
+    }
+}
+
+/// Reads the time in a title such as "The 6:28am Waurn Ponds to Southern Cross service will not run".
+fn named_service(title: str) -> Option<i64> {
+    let words = title.split(" ")
+    if words.len() < 2 || words[0] != "The" || !words[1].contains(":") { return .None }
+    read_clock(words[1])
+}
+
+/// Whether a notice that names one service means this ride.
+fn Notified.names(n: Notified, t: ptv.pack.Timetable, zone: time.TimeZone, r: ptv.plan.Ride, sets_out: i64) -> bool {
+    let calls = ptv.lookup.calls(t, r.trip)
+    let first = t.stops[ptv.lookup.listed(t, calls[0].stop)].name.replace(" Railway Station", "").replace(" Station", "")
+    time_of_day(zone, r.depart - calls[r.on].departs.to_i64() + calls[0].departs.to_i64()) / MINUTE == sets_out / MINUTE && n.title.contains(first)
+}
+
+fn time_of_day(zone: time.TimeZone, at: i64) -> i64 { (at + zone.offset_at(at).offset_secs.to_i64()) % DAY }
+
+const WAYS_UP: [str; 4] = ["lift", "ramp", "escalator", "elevator"]
+const AROUND_STATIONS: [str; 18] = [
+    "car park", "carpark", "car space", "parking", "bike", "toilet", "entrance", "pedestrian", "subway", "access", "footpath", "ticket office", "kiosk", "eftpos", "top up"
+    "topping up", "myki", "public exits"
+]
+
+/// Whether a notice changes a trip, rather than a station's car park or toilets. Without a lift
+/// some riders can't make the trip, so those always count. So does anything not recognised.
+fn changes_service(title: str, kind: str) -> bool {
+    if WAYS_UP.any({ w => title.contains(w) }) { return true }
+    match kind {
+        "cancellation" | "incomplete trip" | "diversion" | "planned diversion" | "planned works" | "timetable/route changes" => true
+        "power outage" | "station detour" => false
+        _ => !AROUND_STATIONS.any({ w => title.contains(w) })
+    }
+}
+
+/// Whether a notice applies while someone is on board.
+fn Notified.applies(n: Notified, zone: time.TimeZone, depart: i64, arrive: i64) -> bool {
+    if arrive <= n.from || depart >= n.until { return false }
+    let .Some((starts, ends)) = n.nightly else { return true }
+    let on = time_of_day(zone, depart)
+    let off = time_of_day(zone, arrive)
+    if starts > ends { off > starts || on >= starts || on < ends } else { off > starts && on < ends }
+}
+
+/// Puts a trip together with the news about it.
+fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey) -> Choice {
+    let legs: Vec<LegNews> = []
+    for leg in j.legs {
+        let x = LegNews { on: .None, off: .None, cancelled: false, skips: false, swap: .None, notices: [] }
+        if leg is .Ride(r) {
+            let route = route_of(t, r.trip)
+            if n.radio.about(t, route.mode, r.trip, r.day) is .Some(news) {
+                x.cancelled = news.update.trip.state is .Canceled | .Deleted
+                if !x.cancelled {
+                    let all = news.update.expected(t, r.trip, ptv.clock.service_start(zone, r.day))
+                    x.on = all[r.on].delay
+                    x.off = all[r.off].delay
+                    x.skips = (all[r.on].state is .Skipped && !r.stay) || all[r.off].state is .Skipped
+                }
+            }
+            for i in 0..n.notices.len() {
+                let y = n.notices[i]
+                if !y.applies(zone, r.depart, r.arrive) || !y.routes.any({ line => same_line(line, route) }) { continue }
+                if y.service is .Some(sets_out) {
+                    if !y.names(t, zone, r, sets_out) { continue }
+                    if y.title.contains("will not run") { x.cancelled = true }
+                }
+                x.notices.push(i)
+                if y.swap is .Some(s) && vehicle_kind(route.mode) == "train" && x.swap is .None { x.swap = .Some(s) }
+            }
+        }
+        legs.push(move x)
+    }
+    Choice { j: j.clone(), legs }
+}
+
+/// Why live news rules a trip out, and the service to do without when looking for another.
+struct Trouble {
+    why: str
+    trip: u64
+    day: ptv.clock.Day
+}
+
+fn Trouble.of(r: ptv.plan.Ride, why: str) -> Trouble { Trouble { why: why.clone(), trip: r.trip, day: r.day } }
+
+fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadline: Option<i64>) -> Option<Trouble> {
+    let before: Option<(ptv.plan.Ride, i64)> = .None
+    let walk: i64 = 0
+    for i in 0..c.j.legs.len() {
+        let r = match c.j.legs[i] { .Walk(w) => { walk += w.arrive - w.depart; continue }, .Ride(r) => r }
+        let x = c.legs[i]
+        let name = "${hour_minute(zone, r.depart)} ${vehicle_name(t, r.trip)}"
+        if x.cancelled { return .Some(Trouble.of(r, "Its $name is cancelled.")) }
+        if x.skips { return .Some(Trouble.of(r, "Its $name won't stop where you need it.")) }
+        if before is .Some((last, late)) {
+            // The rider can still take the first one, so it's the one they would miss that is no use.
+            let missed = !r.stay && last.arrive + late + walk > r.depart + (x.on ?? 0)
+            if missed { return .Some(Trouble.of(r, if late >= MINUTE { "Its ${vehicle_name(t, last.trip)} is ${late / MINUTE} min late, so you'd miss the $name." } else { "The $name is leaving early, so you'd miss it." })) }
+        }
+        before = .Some((r, x.off ?? 0))
+        walk = 0
+    }
+    let .Some(end) = deadline else { return .None }
+    let .Some((last, _)) = before else { return .None }
+    if c.arrives() / MINUTE <= end / MINUTE { return .None }
+    .Some(Trouble.of(last, "Its ${vehicle_name(t, last.trip)} is running late, so you'd arrive at ${hour_minute(zone, c.arrives())}."))
+}
+
+/// When the trip should really end, going by the last vehicle's delay.
+fn Choice.arrives(c: Choice) -> i64 {
+    let late: i64 = 0
+    for i in 0..c.j.legs.len() { if c.j.legs[i] is .Ride(_) { late = c.legs[i].off ?? 0 } }
+    c.j.arrive + late
+}
+
+fn vehicle_name(t: ptv.pack.Timetable, trip: u64) -> str {
+    let r = route_of(t, trip)
+    if is_replacement(r) { "bus" } else { vehicle_kind(r.mode) }
+}
+
+/// Metro publishes the buses that stand in for its trains among the trains.
+fn is_replacement(r: ptv.pack.Route) -> bool { std.text.eq_fold(r.short_name.trim(), "Replacement Bus") }
+
+/// The notices about a trip, each once.
+fn Bulletin.on(n: Bulletin, c: Choice) -> Vec<Notified> {
+    let seen: Vec<u64> = []
+    for x in c.legs { for i in x.notices { if !seen.contains(i) { seen.push(i) } } }
+    seen.sort()
+    [n.notices[i].clone() for i in seen]
+}
+
+/// Whether a notice matters at the stops where the rider gets on and off. One that names no stop
+/// or station is about the whole line.
+fn Notified.is_here(n: Notified, t: ptv.pack.Timetable, c: Choice) -> bool {
+    let end = n.title.find(" Station") catch { std.NotFound { .. } => 0 }
+    let station = if n.title[..end].contains(":") { "" } else { std.text.lower(n.title[..end]) }
+    if n.stops.is_empty() && station.is_empty() { return true }
+    for leg in c.j.legs {
+        let .Ride(r) = leg else { continue }
+        let calls = ptv.lookup.calls(t, r.trip)
+        for i in [r.on, r.off] {
+            let stop = t.stops[calls[i].stop]
+            if n.stops.contains(ptv_number(stop).to_i64()) { return true }
+            if !station.is_empty() && std.text.lower(t.stops[ptv.lookup.listed(t, calls[i].stop)].name).starts_with(station) { return true }
+        }
+    }
+    false
+}
+
+fn Notified.row(n: Notified) -> PlanNotice {
+    PlanNotice { id: n.id, ptv_disruption_id: n.id, title: n.title.clone(), disruption_status: n.status.clone(), disruption_type: n.kind.clone(), url: n.url.clone(), service_change: n.service_change }
+}
+
+/// The first stop of a trip, or `.None` when it starts at the rider's own address.
+fn Choice.start(c: Choice, t: ptv.pack.Timetable) -> Option<u64> {
+    if c.j.legs.is_empty() { return .None }
+    match c.j.legs[0] { .Walk(w) => w.from, .Ride(r) => .Some(ptv.lookup.calls(t, r.trip)[r.on].stop) }
+}
+
+/// The last stop of a trip, or `.None` when it ends at the rider's own address.
+fn Choice.finish(c: Choice, t: ptv.pack.Timetable) -> Option<u64> {
+    if c.j.legs.is_empty() { return .None }
+    match c.j.legs[c.j.legs.len() - 1] { .Walk(w) => w.to, .Ride(r) => .Some(ptv.lookup.calls(t, r.trip)[r.off].stop) }
+}
