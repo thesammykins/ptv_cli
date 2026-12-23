@@ -6,6 +6,8 @@ struct Label {
     stop: u32
     /// Seconds travelled from the time asked for.
     at: i32
+    /// Seconds spent walking so far.
+    walked: i32
     /// When the rider got off their last ride.
     alighted: i32
     /// That ride's place in `Search.alightings`, or `NONE` when no rule could apply to it.
@@ -26,212 +28,302 @@ struct Aboard {
     stay: bool
 }
 
+/// A label as others at its stop are compared with it.
 @derive(Copy)
 struct Reached {
     at: i32
+    walked: i32
+    last: u32
     label: u32
 }
 
-/// A search in rounds, with one more ride in each. Round by round it finds the soonest arrival
-/// at every stop, so the first journey to reach a given time uses the fewest rides.
+/// A rider on board while the search follows a run from call to call.
+@derive(Copy)
+struct Rider {
+    aboard: Aboard
+    walked: i32
+    before: u32
+}
+
+/// The longest walk to suggest, counting everything between two rides, when any other trip exists.
+const LONGEST_WALK: i32 = 900
+
+/// How much sooner a trip must be for each extra ride before the simpler trip isn't worth showing.
+const WORTH_A_RIDE: i32 = 1_800
+
+/// How much walking each extra ride must save when it gets the rider there no sooner.
+const WALK_FOR_A_RIDE: i32 = 300
+
+/// A search in rounds, with one more ride in each. At every stop it keeps each label that no
+/// other beats on both time and walking.
 struct Search {
+    /// The longest walk allowed, in seconds.
+    limit: i32
+    /// Whether to look for less walking too. Without it every label counts as having walked nowhere.
+    weighs_walking: bool
+    /// Labels after this can't be part of a journey worth having.
+    latest: i32
     labels: Vec<Label>
-    /// The soonest label at each place, now and at the end of the last round. Places start with
-    /// one per stop. A stop gets more when a rule treats riders differently by their last ride.
-    now: Vec<Reached>
-    last_round: Vec<Reached>
-    places: Map<(u32, u32), u32>
-    others: Map<u32, Vec<u32>>
+    /// Labels for riders getting off at each stop, who can still walk as far as the limit.
+    off: Vec<Vec<Reached>>
+    /// Labels for riders ready to board at each stop, on foot or straight off another ride.
+    ready: Vec<Vec<Reached>>
     alightings: Map<Alighted, bool>
-    /// Labels added since the last round of riding.
+    /// Labels from the last round of riding, whose walks are still to be followed.
     fresh: Vec<u32>
-    waiting: std.BinaryHeap<std.Reverse<(i32, u32)>>
+    /// Stops where someone new is ready to board, and the first label that counts as new.
+    boarding: Vec<u32>
+    since: u32
+    /// Every stop within the limit of a stop already walked from, nearest first. `strolls_at`
+    /// says where each stop's list starts and ends, and is empty until someone walks from it.
+    strolls: Vec<(u32, i32)>
+    strolls_at: Vec<(u64, u64)>
+    /// Scratch space for making those lists: the shortest walk to each stop, or `NEVER`.
+    least: Vec<i32>
     /// Seconds from each stop to the goal, or `NEVER`.
     goal: Vec<i32>
     best: Reached
-    /// Runs already followed by staying on board.
-    stayed: Set<u32>
+    /// The least walking by anyone who stayed on board into each run.
+    stayed: Map<u32, i32>
 }
 
-/// The best journeys for one question, fewest rides first. Each later one beats those before
-/// it by arriving sooner, or by leaving later when the rider said when to arrive.
+/// The journeys worth choosing between, fewest rides first. Each later one gets there sooner, or
+/// leaves later when the rider said when to arrive.
 pub fn plan(t: ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> Vec<Journey> fails { NotCovered } {
     let v = View.new(t, zone, q)?
-    let s = if v.reverse { Search.new(v, q.to, q.from) } else { Search.new(v, q.from, q.to) }
-    let found: Vec<Journey> = []
-    let soonest = NEVER
-    loop {
-        s.walk(v)
-        if s.best.at < soonest {
-            soonest = s.best.at
-            found.push(s.journey(v))
-        }
-        if s.fresh.is_empty() { return found }
-        s.ride(v)
-    }
+    let found = v.search(q, LONGEST_WALK)
+    if found.is_empty() { v.search(q, NEVER) } else { found }
 }
 
-fn Search.new(v: View, from: [Access], to: [Access]) -> Search {
+fn View.search(v: View, q: Query, limit: i32) -> Vec<Journey> {
+    // Looking for the soonest arrival alone is quick, and says how late is too late in each
+    // round of the slower search that weighs walking.
+    let quick = Search.new(v, q, limit, false)
+    let soonest: Vec<i32> = []
+    let first = NEVER
+    loop {
+        quick.walk(v)
+        soonest.push(quick.best.at)
+        if first == NEVER { first = quick.best.at }
+        if quick.boarding.is_empty() { break }
+        quick.ride(v)
+    }
+    if first == NEVER { return [] }
+
+    let s = Search.new(v, q, limit, true)
+    s.strolls = std.mem.take(mut quick.strolls)
+    s.strolls_at = std.mem.take(mut quick.strolls_at)
+    let found: Vec<Journey> = []
+    // The rides each journey takes and when it gets there.
+    let costs: Vec<(i32, i32)> = []
+    let rides: i32 = 0
+    let last = s.best
+    loop {
+        s.latest = std.num.min(first, soonest[std.num.min(rides.to_u64(), soonest.len() - 1)])
+        if rides > 0 { s.ride(v) }
+        s.walk(v)
+        let sooner = s.best.at < last.at
+        let easier = !sooner && !costs.is_empty() && last.walked - s.best.walked >= WALK_FOR_A_RIDE * (rides - costs[costs.len() - 1].0)
+        if easier {
+            found.truncate(found.len() - 1)
+            costs.truncate(costs.len() - 1)
+        }
+        if sooner || easier {
+            last = s.best
+            found.push(s.journey(v))
+            costs.push((rides, last.at))
+        }
+        if s.boarding.is_empty() { break }
+        rides += 1
+    }
+    [found[i].clone() for i in 0..found.len() if worth_showing(costs, i)]
+}
+
+/// Whether no later journey is so much sooner that its extra rides pay for themselves.
+fn worth_showing(costs: [(i32, i32)], i: u64) -> bool {
+    for j in i + 1..costs.len() {
+        if costs[i].1 - costs[j].1 > WORTH_A_RIDE * (costs[j].0 - costs[i].0) { return false }
+    }
+    true
+}
+
+fn Search.new(v: View, q: Query, limit: i32, weighs_walking: bool) -> Search {
+    let (from, to) = if v.reverse { (q.to.view_of(), q.from.view_of()) } else { (q.from.view_of(), q.to.view_of()) }
     let stops = v.t.stops.len()
-    let nowhere = Reached { at: NEVER, label: NONE }
     let s = Search {
-        labels: [], now: [nowhere for _ in 0..stops], last_round: []
-        places: Map.new(), others: Map.new(), alightings: Map.new()
-        fresh: [], waiting: std.BinaryHeap.new(), goal: [NEVER for _ in 0..stops], best: nowhere, stayed: Set.new()
+        limit, weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
+        fresh: [], boarding: [], since: 0, strolls: [], strolls_at: [(0, 0) for _ in 0..stops], least: [NEVER for _ in 0..stops]
+        goal: [NEVER for _ in 0..stops], best: Reached { at: NEVER, walked: NEVER, last: NONE, label: NONE }, stayed: Map.new()
     }
     for a in to { s.goal[a.stop] = std.num.min(s.goal[a.stop], a.seconds.to_i32()) }
     for a in from {
-        s.reach(Label { stop: a.stop.to_u32(), at: a.seconds.to_i32(), alighted: 0, last: NONE, before: NONE, step: .Start })
+        let seconds = a.seconds.to_i32()
+        s.fresh.push(s.labels.len().to_u32())
+        s.labels.push(Label { stop: a.stop.to_u32(), at: seconds, walked: s.on_foot(seconds), alighted: 0, last: NONE, before: NONE, step: .Start })
     }
     s
 }
 
-/// Keeps a label if nothing already known gets there as soon.
-fn Search.reach(mut s: Search, l: Label) {
-    let stop = l.stop.to_u64()
-    if l.at >= s.now[stop].at || l.at >= s.best.at { return }
-    let place = stop
-    if l.last != NONE {
-        place = s.place_for(l.stop, l.last)
-        if l.at >= s.now[place].at { return }
-    }
-    let n = s.labels.len().to_u32()
-    s.labels.push(l)
-    s.now[place] = Reached { at: l.at, label: n }
-    s.fresh.push(n)
-    s.waiting.push(std.Reverse { value: (l.at, n) })
-    if s.goal[stop] != NEVER && l.at + s.goal[stop] < s.best.at { s.best = Reached { at: l.at + s.goal[stop], label: n } }
+/// What a walk adds to a label's walking.
+@inline
+fn Search.on_foot(s: Search, seconds: i32) -> i32 { if s.weighs_walking { seconds } else { 0 } }
+
+/// Adds a label unless another beats it, and drops those it beats.
+fn keep(mut bag: Vec<Reached>, r: Reached) -> bool {
+    for k in bag.view_of() { if beats(k, r) { return false } }
+    bag.retain { k => !beats(r, k) }
+    bag.push(r)
+    true
 }
 
-fn Search.place_for(mut s: Search, stop: u32, last: u32) -> u64 {
-    if s.places.lookup((stop, last)) is .Some(place) { return place.to_u64() }
-    let place = s.now.len()
-    s.now.push(Reached { at: NEVER, label: NONE })
-    s.places.insert((stop, last), place.to_u32())
-    s.others.push_entry(stop, place.to_u32())
-    place
+/// Whether a rider with one label can do everything a rider with the other can. A label that
+/// published rules may hold back only beats others from the same ride.
+@inline
+fn beats(a: Reached, b: Reached) -> bool {
+    a.at <= b.at && a.walked <= b.walked && (a.last == NONE || a.last == b.last)
 }
 
-/// Follows walks from every new label, however many it takes.
+/// Whether the goal is already reached at least this well, or this is too late to be any use.
+@inline
+fn Search.is_late(s: Search, at: i32, walked: i32) -> bool {
+    at > s.latest || at > s.best.at || (at == s.best.at && walked >= s.best.walked)
+}
+
+/// Follows every walk from each new label.
 fn Search.walk(mut s: Search, v: View) {
-    while s.waiting.pop() is .Some(next) {
-        let n = next.value.1
+    let fresh = std.mem.take(mut s.fresh)
+    for n in fresh {
         let l = s.labels[n.to_u64()]
-        if s.soonest(l) != n { continue }
-        for w in v.walks_from[l.stop.to_u64()].to_u64()..v.walks_from[l.stop.to_u64() + 1].to_u64() {
-            let (to, seconds) = v.walks[w]
-            s.reach(Label { stop: to, at: l.at + seconds.to_i32(), before: n, step: .Walk, ..l })
+        let start = l.step is .Start
+        if !start && !(s.off[l.stop.to_u64()].any { r => r.label == n }) { continue }
+        // The way to the first stop is part of the first walk.
+        let already = if start { l.at } else { 0 }
+        let (from, until) = s.strolls_from(v, l.stop)
+        for i in from..until {
+            let (stop, seconds) = s.strolls[i]
+            if already > s.limit - seconds { break }
+            let to = stop.to_u64()
+            let at = l.at + seconds
+            let walked = l.walked + s.on_foot(seconds)
+            if s.is_late(at, walked) { break }
+            let label = if seconds == 0 { n } else { s.labels.len().to_u32() }
+            let goal = s.goal[to]
+            let ends = goal <= s.limit - seconds - already && goal != NEVER && !s.is_late(at + goal, walked + s.on_foot(goal))
+            let boards = keep(mut s.ready[to], Reached { at, walked, last: l.last, label })
+            if !ends && !boards { continue }
+            if seconds > 0 { s.labels.push(Label { stop, at, walked, before: n, step: .Walk, ..l }) }
+            if ends { s.best = Reached { at: at + goal, walked: walked + s.on_foot(goal), last: NONE, label } }
+            if boards { s.boarding.push(stop) }
         }
     }
 }
 
-/// The label that now holds the place a label was made for.
-fn Search.soonest(s: Search, l: Label) -> u32 {
-    if l.last == NONE { return s.now[l.stop.to_u64()].label }
-    let .Some(place) = s.places.lookup((l.stop, l.last)) else { return NONE }
-    s.now[place.to_u64()].label
+/// Where in `strolls` to find every stop within the limit of a stop, itself included.
+fn Search.strolls_from(mut s: Search, v: View, stop: u32) -> (u64, u64) {
+    let known = s.strolls_at[stop.to_u64()]
+    if known.1 > 0 { return known }
+    let from = s.strolls.len()
+    let waiting: std.BinaryHeap<std.Reverse<(i32, u32)>> = std.BinaryHeap.new()
+    s.least[stop.to_u64()] = 0
+    waiting.push(std.Reverse { value: (0, stop) })
+    while waiting.pop() is .Some(next) {
+        let (seconds, here) = next.value
+        if s.least[here.to_u64()] < seconds { continue }
+        s.strolls.push((here, seconds))
+        for w in v.walks_from[here.to_u64()].to_u64()..v.walks_from[here.to_u64() + 1].to_u64() {
+            let (to, more) = v.walks[w]
+            let there = seconds + more.to_i32()
+            if there > s.limit || there >= s.least[to.to_u64()] { continue }
+            s.least[to.to_u64()] = there
+            waiting.push(std.Reverse { value: (there, to) })
+        }
+    }
+    for i in from..s.strolls.len() { s.least[s.strolls[i].0.to_u64()] = NEVER }
+    s.strolls_at[stop.to_u64()] = (from, s.strolls.len())
+    (from, s.strolls.len())
 }
 
-/// Takes one more ride from everywhere the last round reached sooner.
+/// Takes one more ride from everywhere someone new is ready to board.
 fn Search.ride(mut s: Search, v: View) {
-    s.last_round = s.now.clone()
+    let boarding = std.mem.take(mut s.boarding)
+    let since = s.since
+    s.since = s.labels.len().to_u32()
     // The first call of each pattern worth boarding at.
     let first: Map<u32, u32> = Map.new()
-    for n in s.fresh {
-        let l = s.labels[n.to_u64()]
-        if s.soonest(l) != n { continue }
-        for i in v.visits_from[l.stop.to_u64()].to_u64()..v.visits_from[l.stop.to_u64() + 1].to_u64() {
+    for stop in boarding {
+        for i in v.visits_from[stop.to_u64()].to_u64()..v.visits_from[stop.to_u64() + 1].to_u64() {
             let (pattern, call) = v.visits[i]
             if first.lookup(pattern) is .Some(sooner) && sooner <= call { continue }
             first.insert(pattern, call)
         }
     }
-    s.fresh.clear()
-    // Runs reached by staying on board, with the label for the ride before.
-    let onward: Vec<(u32, u32)> = []
+    // Riders who stayed on board into another run.
+    let onward: Vec<Rider> = []
     for i in 0..first.len() {
         let pattern = first.keys_view()[i]
         let call = first.values_view()[i]
         for chain in v.chains_from[pattern.to_u64()]..v.chains_from[pattern.to_u64() + 1] {
-            s.ride_chain(v, pattern.to_u64(), chain.to_u64(), call.to_u64(), mut onward)
+            s.ride_chain(v, pattern.to_u64(), chain.to_u64(), call.to_u64(), since, mut onward)
         }
     }
     let next: u64 = 0
     while next < onward.len() {
-        let (run, before) = onward[next]
+        let r = onward[next]
         next += 1
-        let pattern = pattern_of(v.t, v.runs[run.to_u64()].trip.to_u64())
-        let aboard = Aboard { run, on: 0, off: 0, stay: true }
-        for i in 1..v.calls_in(v.runs[run.to_u64()]) { s.alight(v, pattern, aboard, i, before) }
-        s.stay_on(v, aboard, before, mut onward)
+        let run = v.runs[r.aboard.run.to_u64()]
+        let pattern = pattern_of(v.t, run.trip.to_u64())
+        for i in 1..v.calls_in(run) { s.alight(v, pattern, r, i) }
+        s.stay_on(v, r, mut onward)
     }
 }
 
-/// Rides the best run of one chain from each call, starting at `first`.
-fn Search.ride_chain(mut s: Search, v: View, pattern: u64, chain: u64, first: u64, mut onward: Vec<(u32, u32)>) {
+/// Rides one chain from its `first` call, keeping each rider whom nobody beats on both run and walking.
+fn Search.ride_chain(mut s: Search, v: View, pattern: u64, chain: u64, first: u64, since: u32, mut onward: Vec<Rider>) {
     let from = v.chains[chain].to_u64()
-    // Only runs before this one would improve on the run the rider is on.
-    let until = v.chains[chain + 1].to_u64()
-    let riding: Option<(Aboard, u32)> = .None
+    let riders: Vec<Rider> = []
     let last = v.calls_in(v.runs[from]) - 1
     for i in first..=last {
-        if riding is .Some(r) { s.alight(v, pattern, r.0, i, r.1) }
+        for r in riders { s.alight(v, pattern, r, i) }
         let (stop, boards, _) = v.call(pattern, i)
-        if !boards || i == last || until == from { continue }
-        if s.catch_run(v, pattern, stop, i, from, until) is .Some(caught) {
-            until = caught.0
-            riding = .Some((Aboard { run: caught.0.to_u32(), on: i.to_u32(), off: 0, stay: false }, caught.1))
+        if !boards || i == last { continue }
+        for k in 0..s.ready[stop].len() {
+            let r = s.ready[stop][k]
+            if r.label < since || r.at > HORIZON { continue }
+            // Only a run before those of riders who walked no further is any use.
+            let until = v.chains[chain + 1].to_u64()
+            for other in riders { if other.walked <= r.walked { until = std.num.min(until, other.aboard.run.to_u64()) } }
+            let .Some(run) = s.catch_run(v, pattern, stop, i, from, until, r) else { continue }
+            riders.retain { other => other.aboard.run < run || other.walked < r.walked }
+            riders.push(Rider { aboard: Aboard { run, on: i.to_u32(), off: 0, stay: false }, walked: r.walked, before: r.label })
         }
     }
-    if riding is .Some(r) { s.stay_on(v, r.0, r.1, mut onward) }
+    for r in riders { s.stay_on(v, r, mut onward) }
 }
 
-/// The first run in a range that a rider waiting at its `i`th call can board, and their label.
-fn Search.catch_run(s: Search, v: View, pattern: u64, stop: u64, i: u64, from: u64, until: u64) -> Option<(u64, u32)> {
-    let best: Option<(u64, u32)> = .None
-    let end = until
-    let ready = s.last_round[stop]
-    if ready.at <= HORIZON {
-        let run = v.first_after(from, end, i, ready.at)
-        if run < end && v.depart(v.runs[run], i) <= HORIZON {
-            best = .Some((run, ready.label))
-            end = run
+/// The first run in a range that a rider waiting at its `i`th call can board.
+fn Search.catch_run(s: Search, v: View, pattern: u64, stop: u64, i: u64, from: u64, until: u64, r: Reached) -> Option<u32> {
+    for run in v.first_after(from, until, i, r.at)..until {
+        let leaves = v.depart(v.runs[run], i)
+        if leaves > HORIZON { return .None }
+        if r.last == NONE { return .Some(run.to_u32()) }
+        let allowed = match v.rules.change(s.alightings.keys_view()[r.last.to_u64()], stop, v.t.pattern_route[pattern].to_u64(), v.runs[run].trip.to_u64()) {
+            .Allowed => true
+            .Minimum(seconds) => leaves >= s.labels[r.label.to_u64()].alighted + seconds.to_i32()
+            .Forbidden => false
         }
+        if allowed { return .Some(run.to_u32()) }
     }
-    if s.others.is_empty() { return best }
-    let .Some(others) = s.others.get_view(stop.to_u32()) else { return best }
-    let route = v.t.pattern_route[pattern].to_u64()
-    for place in others.view_of() {
-        if place.to_u64() >= s.last_round.len() || s.last_round[place.to_u64()].at > HORIZON { continue }
-        let label = s.last_round[place.to_u64()].label
-        let l = s.labels[label.to_u64()]
-        let last = s.alightings.keys_view()[l.last.to_u64()]
-        for run in v.first_after(from, end, i, l.at)..end {
-            let leaves = v.depart(v.runs[run], i)
-            if leaves > HORIZON { break }
-            let allowed = match v.rules.change(last, stop, route, v.runs[run].trip.to_u64()) {
-                .Allowed => true
-                .Minimum(seconds) => leaves >= l.alighted + seconds.to_i32()
-                .Forbidden => false
-            }
-            if allowed {
-                best = .Some((run, label))
-                end = run
-                break
-            }
-        }
-    }
-    best
+    .None
 }
 
 /// Gets off at a run's `i`th call.
 @inline
-fn Search.alight(mut s: Search, v: View, pattern: u64, a: Aboard, i: u64, before: u32) {
-    let run = v.runs[a.run.to_u64()]
+fn Search.alight(mut s: Search, v: View, pattern: u64, r: Rider, i: u64) {
+    let run = v.runs[r.aboard.run.to_u64()]
     let at = v.arrive(run, i)
-    if at >= s.best.at { return }
+    if s.is_late(at, r.walked) { return }
     let (stop, _, alights) = v.call(pattern, i)
-    if !alights || at >= s.now[stop].at { return }
+    if !alights { return }
     let last = NONE
     if v.rules.from_stops.contains(stop) {
         let trip = run.trip.to_u64()
@@ -243,26 +335,30 @@ fn Search.alight(mut s: Search, v: View, pattern: u64, a: Aboard, i: u64, before
             s.alightings.insert(key, true)
         }
     }
-    s.reach(Label { stop: stop.to_u32(), at, alighted: at, last, before, step: .Ride(Aboard { off: i.to_u32(), ..a }) })
+    let label = s.labels.len().to_u32()
+    if !keep(mut s.off[stop], Reached { at, walked: r.walked, last, label }) { return }
+    s.fresh.push(label)
+    s.labels.push(Label { stop: stop.to_u32(), at, walked: r.walked, alighted: at, last, before: r.before, step: .Ride(Aboard { off: i.to_u32(), ..r.aboard }) })
 }
 
 /// Carries a rider who is on board at the end of a run into whatever it becomes.
-fn Search.stay_on(mut s: Search, v: View, a: Aboard, before: u32, mut onward: Vec<(u32, u32)>) {
-    let .Some(next) = v.becomes.get_view(a.run) else { return }
-    let run = v.runs[a.run.to_u64()]
+fn Search.stay_on(mut s: Search, v: View, r: Rider, mut onward: Vec<Rider>) {
+    let .Some(next) = v.becomes.get_view(r.aboard.run) else { return }
+    let run = v.runs[r.aboard.run.to_u64()]
     let end = v.calls_in(run) - 1
     let at = v.arrive(run, end)
-    if at >= s.best.at { return }
+    if s.is_late(at, r.walked) { return }
     let label = NONE
     for b in next.view_of() {
-        if !s.stayed.insert(b) { continue }
+        if (s.stayed.lookup(b) ?? NEVER) <= r.walked { continue }
+        s.stayed.insert(b, r.walked)
         if label == NONE {
-            // The rider never gets off here, so this label takes no place at the stop.
+            // The rider never gets off here, so nobody at the stop is compared with this label.
             label = s.labels.len().to_u32()
             let stop = v.call(pattern_of(v.t, run.trip.to_u64()), end).0
-            s.labels.push(Label { stop: stop.to_u32(), at, alighted: at, last: NONE, before, step: .Ride(Aboard { off: end.to_u32(), ..a }) })
+            s.labels.push(Label { stop: stop.to_u32(), at, walked: r.walked, alighted: at, last: NONE, before: r.before, step: .Ride(Aboard { off: end.to_u32(), ..r.aboard }) })
         }
-        onward.push((b, label))
+        onward.push(Rider { aboard: Aboard { run: b, on: 0, off: 0, stay: true }, walked: r.walked, before: label })
     }
 }
 
