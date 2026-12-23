@@ -44,11 +44,12 @@ pub fn Table.open(mode: u64, name: str, move data: Vec<u8>) -> Table fails { Ref
 /// Moves to the next record that has any content. Returns false at the end of the table.
 pub fn Table.next(mut t: Table) -> bool fails { Refused } {
     loop {
+        let line = t.cursor.line
         let row = t.cursor.next_record(t.data, csv.Options.rfc4180(), mut t.record) catch {
             _ => fail t.refused("is not valid CSV after this line")
         }
         let .Some(found) = row else { return false }
-        t.line = found.line
+        t.line = line
         let blank = found.fields == 0 || (found.fields == 1 && t.record.field(0).trim_ascii().is_empty())
         if !blank { return true }
     }
