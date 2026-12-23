@@ -25,16 +25,17 @@ enum Fit {
     NameWithSlips
 }
 
-/// Finds the places that fit a name, a PTV stop number or a stop ID. It never picks between
-/// places that fit equally well.
-pub fn find(t: ptv.pack.Timetable, text: str) -> Found {
-    if by_id(t, text.trim()) is .Some(p) { return .One(p) }
+/// Finds the places that fit a name, a PTV stop number or a stop ID, among those with a stop in
+/// one of `modes`. It never picks between places that fit equally well.
+pub fn find(t: ptv.pack.Timetable, text: str, modes: [u64]) -> Found {
+    if by_id(t, text.trim(), modes) is .Some(p) { return .One(p) }
     let typed = words(text)
     if typed.is_empty() { return .Nothing }
     let suburbs = [words(s) for s in t.suburbs]
     let best: Option<Fit> = .None
     let found: Vec<u64> = []
     for i in 0..t.places.len() {
+        if !serves(t, i, modes) { continue }
         let .Some(fit) = fit_of(t.places[i], suburbs, typed) else { continue }
         if best is .Some(b) {
             if fit > b { continue }
@@ -64,10 +65,15 @@ pub fn title(t: ptv.pack.Timetable, place: u64) -> str {
     if p.suburb is .Some(s) { "${p.name}, ${t.suburbs[s]}" } else { p.name.clone() }
 }
 
-fn by_id(t: ptv.pack.Timetable, id: str) -> Option<u64> {
+fn serves(t: ptv.pack.Timetable, place: u64, modes: [u64]) -> bool {
+    modes.is_empty() || t.places[place].stops.any({ s => ptv.lookup.wanted(modes, ptv.lookup.mode_of(t.stops[s].id)) })
+}
+
+fn by_id(t: ptv.pack.Timetable, id: str, modes: [u64]) -> Option<u64> {
     let number = std.num.parse_u64(id) ?? 0
     if number == 0 && !id.contains(":") { return .None }
     for i in 0..t.places.len() {
+        if !serves(t, i, modes) { continue }
         for s in t.places[i].stops {
             if t.stops[s].id == id { return .Some(i) }
             if t.stops[s].number is .Some(n) && n.to_u64() == number { return .Some(i) }

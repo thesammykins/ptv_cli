@@ -1,0 +1,75 @@
+namespace ptv.lookup
+
+/// The stop a list shows for this one: its station, or itself.
+pub fn listed(t: ptv.pack.Timetable, stop: u64) -> u64 { t.stops[stop].parent ?? stop }
+
+fn has_own_row(s: ptv.pack.Stop) -> bool { s.kind is .Station || (s.kind is .Platform && s.parent is .None) }
+
+/// The number at the front of a stop, route or trip ID, which says which mode published it.
+pub fn mode_of(id: str) -> u64 {
+    let mode: u64 = 0
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c < '0' || c > '9' { break }
+        mode = mode * 10 + (c - '0').to_u64()
+    }
+    mode
+}
+
+/// Whether a mode is one of those asked for. Asking for none means all of them.
+pub fn wanted(modes: [u64], mode: u64) -> bool { modes.is_empty() || modes.any({ m => m == mode }) }
+
+/// Stations and street stops whose names hold every word, best match first.
+pub fn search(t: ptv.pack.Timetable, text: str, modes: [u64]) -> Vec<u64> {
+    let whole = std.text.lower(text.trim())
+    let typed = [w.clone() for w in whole.split(" ") if !w.is_empty()]
+    if typed.is_empty() { return [] }
+    let names = [std.text.lower(s.name) for s in t.stops]
+    let holds = [typed.all({ w => n.contains(w) }) for n in names]
+    let found = [s for s in 0..t.stops.len() if holds[s] && has_own_row(t.stops[s]) && wanted(modes, mode_of(t.stops[s].id))]
+    if found.is_empty() {
+        // Riders may know a platform's name, such as "Swanston St/Bourke St #6", and not its station's.
+        let stations: Set<u64> = Set.new()
+        for s in 0..t.stops.len() {
+            if !holds[s] || !(t.stops[s].kind is .Platform) || !wanted(modes, mode_of(t.stops[s].id)) { continue }
+            if t.stops[s].parent is .Some(p) && stations.insert(p) { found.push(p) }
+        }
+    }
+    let ranked = [((starts(names[s], typed), place_in_list(t.stops[s]), names[s].len()), t.stops[s].id.clone(), s) for s in found]
+    ranked.sort()
+    [r.2 for r in ranked]
+}
+
+/// Counts down from the number of words, so names that start with a typed word sort first.
+fn starts(name: str, typed: [str]) -> u64 {
+    let left = typed.len()
+    for w in typed { if name.starts_with(w) { left -= 1 } }
+    left
+}
+
+/// Stations come before stops, then Metro trains, trams, V/Line trains and everything else.
+fn place_in_list(s: ptv.pack.Stop) -> u64 {
+    let rank: u64 = match mode_of(s.id) { 2 => 0, 3 => 1, 1 => 2, _ => 10 }
+    if s.kind is .Station { rank } else { rank + 20 }
+}
+
+/// Stations and street stops within `metres`, nearest first.
+pub fn near(t: ptv.pack.Timetable, at: ptv.pack.Point, modes: [u64], metres: f64) -> Vec<(u64, f64)> {
+    let found: Vec<(f64, str, u64)> = []
+    for s in 0..t.stops.len() {
+        let stop = t.stops[s]
+        if !has_own_row(stop) || !wanted(modes, mode_of(stop.id)) { continue }
+        let .Some(there) = stop.at else { continue }
+        let away = ptv.pack.distance(at, there)
+        if away <= metres { found.push((away, stop.id.clone(), s)) }
+    }
+    found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) } }
+    [(f.2, f.0) for f in found]
+}
+
+/// The suburb each stop is in, for stops that belong to a place.
+pub fn suburbs(t: ptv.pack.Timetable) -> Vec<Option<u64>> {
+    let of = Vec.filled(t.stops.len(), Option.None<u64>)
+    for p in t.places { for s in p.stops { of[s] = p.suburb } }
+    of
+}
