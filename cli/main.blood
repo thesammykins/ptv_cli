@@ -56,6 +56,13 @@ pub enum Command {
     Vline { what: ModeCommand }
     @cli.Command(help: "Manage the local GTFS dataset used for journey planning")
     Gtfs { what: GtfsCommand }
+    @cli.Command(help: "Manage and verify API credentials")
+    Auth { what: AuthCommand }
+    @cli.Command(help: "Print the completion script for bash, zsh or fish")
+    Completion {
+        @cli.Command(positional: true, value_name: "SHELL")
+        shell: str
+    }
     @cli.Command(help: "Print version and build information")
     Version
 }
@@ -90,9 +97,18 @@ pub fn main() -> u8 {
                 .Bus { what } => by_mode(a.options, .Bus, what)?
                 .Vline { what } => by_mode(a.options, .Vline, what)?
                 .Gtfs { what } => gtfs(a.options, what)?
+                .Auth { what } => auth(a.options, what)?
+                .Completion { shell } => completion(shell)?
                 .Version => version(a.options)?
             }
             0
         } catch { Failed { why } => { note("error: $why"); 1 } }
+    }
+}
+
+/// The parser writes these scripts itself, for a hidden `--completions` option.
+fn completion(shell: str) needs { std.sys.Stdio } fails { Failed } {
+    let _: Args = cli.parse_versioned<Args>("ptv", VERSION, ["--completions", shell.clone()]) catch {
+        u => if u.kind is .Completion { .. } { return print(u.message)? } else { fail Failed { why: "ptv can complete commands in bash, zsh and fish, not \"$shell\"" } }
     }
 }

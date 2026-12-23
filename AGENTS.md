@@ -9,6 +9,7 @@
 - A place is a station with everything in it, or the stops on every side of a corner. `core/pack/places.blood` groups them by parent station, shared stop ID and PTV stop number, then by name within 250 m. Its ID is PTV's stop number.
 - `core/suburbs/boundaries.blood` is generated. Run `python3 tools/suburbs/main.py` to refresh it from Vicmap instead of editing it.
 - The commands keep the Go commands' names, options and JSON fields (`docs/json-contract.md`). `cli/` reaches the internet only through `cli/fetch.blood`, which runs the system's curl, because Blood's TLS is unaudited. Keys go to curl on stdin, never in its arguments.
+- `cli/keyring.blood` keeps credentials with the system's own tools: `security` on a Mac and `secret-tool` on Linux, under the names the Go CLI used. Windows has no keyring support yet.
 - `cli/outlets_saved.blood` is generated. Run `python3 tools/outlets/main.py` after the outlet snapshot changes.
 - `tools/install-blood.sh` installs the compiler that `workspace.blood` pins. `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD.
 - Build the Blood CLI with `blood build ptvcli.main -o /tmp/bptv`, and give it a timetable with `ptv gtfs update`, which takes about 10 seconds and writes `victoria.pack`.

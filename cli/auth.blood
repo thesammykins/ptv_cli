@@ -1,0 +1,195 @@
+namespace ptvcli
+
+@derive(cli.Command, Copy)
+pub enum AuthCommand {
+    @cli.Command(help: "Securely store PTV credentials in the OS secret store")
+    Login
+    @cli.Command(help: "Remove stored credentials from the OS secret store")
+    Logout
+    @cli.Command(help: "Show which credential source is active")
+    Status
+    @cli.Command(help: "Verify PTV API credentials with a signed request")
+    Check
+    @cli.Command(help: "Manage optional Transport Victoria Open Data credentials")
+    Opendata { of: OpenDataCommand }
+}
+
+@derive(cli.Command, Copy)
+pub enum OpenDataCommand {
+    @cli.Command(help: "Securely store Open Data credentials in the OS secret store")
+    Login
+    @cli.Command(help: "Remove stored Open Data credentials from the OS secret store")
+    Logout
+    @cli.Command(help: "Show whether Open Data credentials are configured")
+    Status
+    @cli.Command(help: "Verify Open Data credentials with a GTFS Realtime request")
+    Check
+}
+
+@derive(std.Json)
+struct AuthStatus {
+    configured: bool
+    @std.Json(omit_empty: true)
+    source: str = ""
+    @std.Json(omit_empty: true)
+    dev_id: str = ""
+}
+
+@derive(std.Json)
+struct AuthCheck {
+    route_types: Vec<ptv.api.Mode>
+    status: Status
+}
+
+@derive(std.Json)
+struct Stored {
+    credential: str
+    verified: bool = true
+    stored: bool = true
+}
+
+@derive(std.Json)
+struct Removed {
+    credential: str
+    removed: bool = true
+}
+
+// Earlier versions could also keep an API token that no feed asks for. Nothing reads or sends it
+// now, and scripts still look for the two fields about it.
+
+@derive(std.Json, Copy)
+struct OpenDataStatus {
+    configured: bool
+    has_api_id: bool = false
+    api_id_transmitted: bool = false
+}
+
+@derive(std.Json)
+struct OpenDataCheck {
+    ok: bool = true
+    feed_id: str
+    entities: u64
+    authentication_header: str
+    api_id_transmitted: bool = false
+}
+
+@derive(std.Json)
+struct OpenDataStored {
+    credential: str = "transport_victoria_open_data"
+    verified: bool = true
+    stored: bool = true
+    api_id_transmitted: bool = false
+}
+
+const TIMETABLE_CREDENTIAL: str = "ptv_timetable"
+
+fn auth(o: Options, what: AuthCommand) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let s = Settings.load(o)?
+    match what {
+        .Login => {
+            let typed = Typed { left: std.bytes.Bytes.new() }
+            let id = typed.line(o, "PTV User/Developer ID: ")?
+            let secret = typed.secret(o, "PTV API Key: ")?
+            if id.is_empty() || secret.is_empty() { fail Failed { why: "both User/Developer ID and API Key are required" } }
+            let api = Api { site: s.api_site()?, source: .Keyring, key: ptv.api.Key { id: id.clone(), secret: secret.clone() } }
+            let _ = api.ask<ptv.api.Modes>("/v3/route_types", [])?
+            keep(developer_id().kept_as, id)?
+            keep(developer_key().kept_as, secret)?
+            if o.json { return print_json(Stored { credential: TIMETABLE_CREDENTIAL.clone() })? }
+            print("Credentials verified and stored securely in the OS secret store.\n")?
+        }
+        .Logout => {
+            forget(developer_id().kept_as)?
+            forget(developer_key().kept_as)?
+            if o.json { return print_json(Removed { credential: TIMETABLE_CREDENTIAL.clone() })? }
+            print("Stored credentials removed from the OS secret store.\n")?
+        }
+        .Status => {
+            let .Some((source, values)) = s.credentials([developer_id(), developer_key()]) else {
+                if o.json { return print_json(AuthStatus { configured: false })? }
+                return print("No credentials configured.\nRun 'ptv auth login' to store them securely.\n")?
+            }
+            let id = masked(values[0])
+            if o.json { return print_json(AuthStatus { configured: true, source: source.name(), dev_id: id })? }
+            print("Credentials configured (source: ${source.name()})\nDeveloper ID: $id\n")?
+        }
+        .Check => {
+            let api = s.api()?
+            let got = api.ask<ptv.api.Modes>("/v3/route_types", [])?
+            let status = api_status(got.status)
+            if o.json { return print_json(AuthCheck { route_types: got.route_types.clone(), status })? }
+            let names = [tidy(m.route_type_name) for m in got.route_types]
+            print("Credentials OK (source ${api.source.name()})\nAPI version ${status.version}, health ${status.health}\nAvailable modes: ${std.text.join(names, ", ")}\n")?
+        }
+        .Opendata { of } => auth_open_data(o, s, of)?
+    }
+}
+
+fn auth_open_data(o: Options, s: Settings, what: OpenDataCommand) needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    match what {
+        .Login => {
+            let typed = Typed { left: std.bytes.Bytes.new() }
+            let key = typed.secret(o, "Open Data subscription key (PTV_OPENDATA_KEY_ID): ")?
+            if key.is_empty() { fail Failed { why: "Open Data subscription key is required" } }
+            let _ = live(key, trial_feed())?
+            keep(open_data_key().kept_as, key)?
+            if o.json { return print_json(OpenDataStored {})? }
+            print("Open Data credentials verified and stored securely in the OS secret store.\n")?
+        }
+        .Logout => {
+            forget(open_data_key().kept_as)?
+            forget("PTV_OPENDATA_API_ID")?
+            if o.json { return print_json(Removed { credential: "transport_victoria_open_data" })? }
+            print("Stored Open Data credentials removed from the OS secret store.\n")?
+        }
+        .Status => {
+            let configured = s.open_data() is .Some(_)
+            if o.json { return print_json(OpenDataStatus { configured })? }
+            print(if configured { "Open Data credentials configured.\n" } else { "No Open Data credentials configured.\nRun 'ptv auth opendata login' to store them securely.\n" })?
+        }
+        .Check => {
+            let f = trial_feed()
+            let l = live(s.live_key()?, f)?
+            if o.json { return print_json(OpenDataCheck { feed_id: f.id.clone(), entities: l.now.entities, authentication_header: ptv.realtime.KEY_HEADER.clone() })? }
+            print("Open Data credentials OK (${f.title}, ${l.now.entities} entities)\n")?
+        }
+    }
+}
+
+/// The feed that shows whether a key works.
+fn trial_feed() -> ptv.realtime.Feed { ptv.realtime.feed_for(4, .VehiclePositions) ?? ptv.realtime.FEEDS[0].clone() }
+
+/// Enough of a developer ID to tell two accounts apart.
+fn masked(id: str) -> str { if id.len() <= 2 { std.text.repeat("*", id.len()) } else { "${std.text.repeat("*", id.len() - 2)}${id[id.len() - 2..]}" } }
+
+/// What someone types, or what a script pipes in, one line at a time.
+struct Typed { left: std.bytes.Bytes }
+
+fn Typed.line(mut t: Typed, o: Options, prompt: str) -> str needs { std.sys.Stdio } fails { Failed } {
+    try { if o.json { std.sys.Stdio.write_err_bytes(prompt)? } else { std.sys.Stdio.write_out(prompt)? } } catch { std.sys.IoError { .. } => fail Failed { why: "couldn't ask for the credentials" } }
+    loop {
+        let all = t.left.view_of()
+        if all.find_index({ c => c == '\n' }) is .Some(end) {
+            let line = std.text.from_utf8_lossy(all[..end]).trim()
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(all[end + 1..])
+            t.left = rest
+            return line
+        }
+        let more = std.sys.Stdio.read_in(mut t.left) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't read what was typed" } }
+        if more == 0 {
+            let line = std.text.from_utf8_lossy(t.left.view_of()).trim()
+            t.left = std.bytes.Bytes.new()
+            return line
+        }
+    }
+}
+
+const LONGEST_SECRET: u64 = 4_096
+
+/// A terminal doesn't show a secret as it is typed.
+fn Typed.secret(mut t: Typed, o: Options, prompt: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { Failed } {
+    if !std.sys.Stdio.is_tty(0) { return t.line(o, prompt)? }
+    let got = std.sys.Tty.prompt_no_echo(prompt, LONGEST_SECRET) catch { std.sys.IoError { .. } => fail Failed { why: "nothing was stored" } }
+    std.text.from_utf8_lossy(got.view_of()).trim()
+}
