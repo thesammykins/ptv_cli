@@ -1,0 +1,49 @@
+namespace ptvcli
+
+@derive(cli.Command, Copy)
+pub struct FareArgs {
+    @cli.Command(help: "minimum zone travelled through", value_name: "INT", last_wins: true)
+    min_zone: Option<u64>
+    @cli.Command(help: "maximum zone travelled through", value_name: "INT", last_wins: true)
+    max_zone: Option<u64>
+}
+
+/// How long a two-hour fare lasts.
+const TWO_HOURS: i64 = 2 * HOUR
+
+fn fare(o: Options, a: FareArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let (first, last) = (a.min_zone ?? 0, a.max_zone ?? 0)
+    if first == 0 || last == 0 { fail Failed { why: "say which zones with --min-zone and --max-zone, such as --min-zone 1 --max-zone 2" } }
+    if first > last { fail Failed { why: "--min-zone can't be more than --max-zone" } }
+    let api = Settings.load(o)?.api()?
+    let touch_on = now()
+    let f = api.ask<ptv.api.Fares>("/v3/fare_estimate/min_zone/$first/max_zone/$last", [
+        ("journey_touch_on_utc", fare_time(touch_on)), ("journey_touch_off_utc", fare_time(touch_on + TWO_HOURS))
+    ])?
+    if f.status.code != 0 {
+        let said = tidy(f.status.message)
+        fail Failed { why: "PTV couldn't estimate the fare: ${if said.is_empty() { "it didn't say why" } else { said }}" }
+    }
+    // PTV answers with zeros when it has no prices for the zones.
+    if f.result.fares.all({ p => p.two_hours == 0.0 && p.two_hours_off_peak == 0.0 && p.day == 0.0 && p.day_off_peak == 0.0 }) {
+        fail Failed { why: "PTV has no fares for zones $first to $last" }
+    }
+    f.status.message = tidy(f.status.message)
+    for p in mut f.result.fares { p.passenger = tidy(p.passenger) }
+    f.result.fares.sort_by { x, y => x.passenger.cmp(y.passenger) }
+    if o.json { return print_json(f)? }
+    let table = Table.of(["PASSENGER", "2HR PEAK", "2HR OFF-PEAK", "DAILY PEAK", "DAILY OFF-PEAK"])
+    for p in f.result.fares { table.row([p.passenger.clone(), dollars(p.two_hours), dollars(p.two_hours_off_peak), dollars(p.day), dollars(p.day_off_peak)]) }
+    print("Fare estimate, zones $first–$last\n\n${table.show()}")?
+}
+
+/// Such as `2026-12-3 05:07`, the one form the fare endpoint reads.
+fn fare_time(at: i64) -> str {
+    let (y, m, d) = (ptv.clock.Day { n: at / DAY }).ymd()
+    "$y-$m-$d ${two(at % DAY / HOUR)}:${two(at / 60 % 60)}"
+}
+
+fn dollars(n: f64) -> str {
+    let cents = (n * 100.0).round().to_i64()
+    "$$${cents / 100}.${two(cents % 100)}"
+}

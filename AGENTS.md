@@ -2,7 +2,7 @@
 
 `ptv` is a Go CLI for Victorian public transport. It answers from a local SQLite copy of the Transport Victoria GTFS Schedule feed, and adds live data from GTFS Realtime and the PTV Timetable API v3 when their credentials are present.
 
-`ptv` is moving to Blood. `core/` holds the new feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), which is one file that replaces the SQLite database, the lists that commands show (`lookup/`), the place finder (`place/`), Victoria's suburb boundaries (`suburbs/`) and the trip planner (`plan/`). Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change. `cli/` holds the Blood commands, one file each, and `cli/main.blood` lists the ones ported so far. The Go code still ships, and it is the reference the Blood code is checked against until the Blood commands replace it.
+`ptv` is moving to Blood. `core/` holds the new feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), which is one file that replaces the SQLite database, the lists that commands show (`lookup/`), the Timetable API (`api/`), the GTFS Realtime reader (`realtime/`), the place finder (`place/`), Victoria's suburb boundaries (`suburbs/`) and the trip planner (`plan/`). Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change. `cli/` holds the Blood commands, one file each, and `cli/main.blood` lists the ones ported so far. The Go code still ships, and it is the reference the Blood code is checked against until the Blood commands replace it.
 
 ## Blood
 

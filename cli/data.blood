@@ -23,7 +23,8 @@ struct StaticAge {
 @derive(std.Json)
 struct LiveAge {
     state: str
-    age_seconds: f64
+    @std.Json(omit_empty: true)
+    age_seconds: Option<i64>
 }
 
 @derive(std.Json)

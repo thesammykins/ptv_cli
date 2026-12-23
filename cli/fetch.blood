@@ -16,13 +16,42 @@ struct FileFacts {
 
 const MEGABYTE: u64 = 1_048_576
 
-/// Fetches an address. `headers` may hold keys, so they go to curl through a pipe, where other
-/// programs on the computer can't see them, and curl never follows a redirect with them.
-fn fetch(url: str, headers: [str], seconds: u64) -> Answer needs { std.sys.Process } fails { Failed } {
-    let ask = request(url, seconds)
-    for h in headers { ask.push("header = ${quoted(h)}\n") }
-    ask.push("compressed\nmax-filesize = ${64 * MEGABYTE}\nwrite-out = \"%{http_code}\"\n")
-    let out = curl(url, ask, seconds)?
+/// One question for a web server. `headers` may hold keys, so they go to curl through a pipe,
+/// where other programs on the computer can't see them, and curl never follows a redirect with them.
+struct Ask {
+    url: str
+    headers: Vec<str>
+    seconds: u64
+}
+
+fn fetch(ask: Ask) -> Answer needs { std.sys.Process } fails { Failed } {
+    let ran = run(ask.job()) catch { why => fail no_curl(ask.url, why) }
+    answer(ask.url, ran)?
+}
+
+/// Asks several questions at once.
+fn fetch_all(asks: [Ask]) -> Vec<Result<Answer, Failed>> needs { std.sys.Process } {
+    let ran = run_all([a.job() for a in asks])
+    let out: Vec<Result<Answer, Failed>> = []
+    for i in 0..asks.len() {
+        out.push(match ran[i] {
+            .Err(why) => Result.Err(no_curl(asks[i].url, why))
+            .Ok(r) => try { Result.Ok(answer(asks[i].url, r)?) } catch { why => Result.Err(why) }
+        })
+    }
+    out
+}
+
+fn Ask.job(a: Ask) -> Job {
+    let config = request(a.url, a.seconds)
+    for h in a.headers { config.push("header = ${quoted(h)}\n") }
+    config.push("compressed\nmax-filesize = ${64 * MEGABYTE}\nwrite-out = \"%{http_code}\"\n")
+    curl_job(config, a.seconds)
+}
+
+/// curl prints the three digits of the status after the body.
+fn answer(url: str, ran: Ran) -> Answer fails { Failed } {
+    let out = checked(url, ran)?
     let end = out.len() - 3
     let body = std.bytes.Bytes.new()
     body.push_bytes(out.view_of()[..end])
@@ -46,38 +75,32 @@ fn request(url: str, seconds: u64) -> str {
 /// A value for curl's config, which reads backslashes and quotes specially.
 fn quoted(text: str) -> str { "\"${clean(text).replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
 
-/// Runs the computer's own curl. It brings TLS and the certificates that the system keeps up to
-/// date, where Blood's TLS is new and nobody has audited it.
 fn curl(url: str, config: str, seconds: u64) -> std.bytes.Bytes needs { std.sys.Process } fails { Failed } {
-    let cmd = std.sys.command("curl")
-    cmd.args = ["--disable", "--config", "-"]
-    cmd.timeout_ns = (seconds + 5) * 1_000_000_000
+    let ran = run(curl_job(config, seconds)) catch { why => fail no_curl(url, why) }
+    checked(url, ran)?.to_owned()
+}
+
+/// The computer's own curl brings TLS and the certificates that the system keeps up to date, where
+/// Blood's TLS is new and nobody has audited it.
+fn curl_job(config: str, seconds: u64) -> Job {
+    Job { program: "curl", args: ["--disable", "--config", "-"], input: config.clone(), seconds: seconds + 5 }
+}
+
+fn no_curl(url: str, why: NoRun) -> Failed {
+    Failed { why: match why { .Missing => "ptv needs curl to reach the internet, and it isn't installed", .Broke => "the connection to ${site(url)} broke" } }
+}
+
+/// What curl printed, when it reached the server.
+fn checked(url: str, ran: Ran) -> view std.bytes.Bytes fails { Failed } {
     let host = site(url)
-    let broken = "the connection to $host broke"
-    let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
-    let child = std.sys.spawn_io(cmd, options) catch {
-        std.sys.IoError { kind, .. } => fail Failed { why: if kind is .NotFound { "ptv needs curl to reach the internet, and it isn't installed" } else { "couldn't start curl" } }
-    }
-    let out = std.bytes.Bytes.new()
-    let heard = try {
-        child.write_all(config)?
-        child.close_stdin()
-        while child.read_stdout_some(mut out)? > 0 {}
-        true
-    } catch { std.sys.IoError { .. } => false }
-    if !heard {
-        std.sys.IoChild.abort(move child)
-        fail Failed { why: broken }
-    }
-    let status = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => fail Failed { why: broken } }
-    match status {
-        .Code { code: 0 } => out
-        .Code { code: 6 } => fail Failed { why: "couldn't find $host; check the internet connection" }
-        .Code { code: 7 } => fail Failed { why: "couldn't connect to $host" }
-        .Code { code: 28 } => fail Failed { why: "$host took too long to answer" }
-        .Code { code: 35 } | .Code { code: 60 } => fail Failed { why: "couldn't make a secure connection to $host" }
-        .Code { code: 63 } => fail Failed { why: "$host sent more than ptv accepts" }
-        _ => fail Failed { why: broken }
+    match ran.code {
+        0 => ran.out
+        6 => fail Failed { why: "couldn't find $host; check the internet connection" }
+        7 => fail Failed { why: "couldn't connect to $host" }
+        28 => fail Failed { why: "$host took too long to answer" }
+        35 | 60 => fail Failed { why: "couldn't make a secure connection to $host" }
+        63 => fail Failed { why: "$host sent more than ptv accepts" }
+        _ => fail Failed { why: "the connection to $host broke" }
     }
 }
 

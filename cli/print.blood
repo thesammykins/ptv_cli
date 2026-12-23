@@ -18,7 +18,20 @@ fn print_json<T: std.Json>(x: T) needs { std.sys.Stdio } fails { Failed } {
 /// Drops control characters, so text from a feed or an API can't drive the terminal.
 fn clean(text: str) -> str {
     let out = ""
-    for c in text.chars() { if c >= 32 && c != 127 { std.text.push_char(mut out, c) } }
+    for c in text.chars() { if c >= 32 && (c < 127 || c > 159) { std.text.push_char(mut out, c) } }
+    out
+}
+
+/// One line of text with single spaces. PTV's own text has stray line breaks and hard spaces.
+fn tidy(text: str) -> str {
+    let out = ""
+    let gap = false
+    for c in text.chars() {
+        if c <= 32 || (c >= 127 && c <= 160) { gap = !out.is_empty(); continue }
+        if gap { out.push(" ") }
+        gap = false
+        std.text.push_char(mut out, c)
+    }
     out
 }
 

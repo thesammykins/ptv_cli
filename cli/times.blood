@@ -56,3 +56,42 @@ fn service_day(zone: time.TimeZone, date: Option<str>) -> ptv.clock.Day needs { 
     if ptv.clock.Day.parse(digits) is .Some(d) { return d }
     fail Failed { why: "invalid service date \"$raw\" (want YYYY-MM-DD)" }
 }
+
+/// Reads a time such as `2026-12-23T13:15:00Z` or `2026-12-23T06:03:00.25+11:00`.
+fn read_time(text: str) -> Option<i64> {
+    let b: [u8] = text
+    if b.len() < 20 || b[4] != '-' || b[7] != '-' || (b[10] != 'T' && b[10] != 't') || b[13] != ':' || b[16] != ':' { return .None }
+    let .Some(year) = digits(b[0..4]) else { return .None }
+    let .Some(month) = digits(b[5..7]) else { return .None }
+    let .Some(date) = digits(b[8..10]) else { return .None }
+    let .Some(hour) = digits(b[11..13]) else { return .None }
+    let .Some(minute) = digits(b[14..16]) else { return .None }
+    let .Some(second) = digits(b[17..19]) else { return .None }
+    let .Some(day) = ptv.clock.Day.from_ymd(year, month, date) else { return .None }
+    if hour > 23 || minute > 59 || second > 60 { return .None }
+    let at = 19u64
+    if b[at] == '.' {
+        at += 1
+        while at < b.len() && b[at] >= '0' && b[at] <= '9' { at += 1 }
+    }
+    let local = day.n * DAY + hour * HOUR + minute * MINUTE + second
+    let zone = b[at..]
+    if zone.len() == 1 && (zone[0] == 'Z' || zone[0] == 'z') { return .Some(local) }
+    if zone.len() != 6 || (zone[0] != '+' && zone[0] != '-') || zone[3] != ':' { return .None }
+    let .Some(hours) = digits(zone[1..3]) else { return .None }
+    let .Some(minutes) = digits(zone[4..6]) else { return .None }
+    let ahead = hours * HOUR + minutes * MINUTE
+    .Some(if zone[0] == '+' { local - ahead } else { local + ahead })
+}
+
+fn digits(b: [u8]) -> Option<i64> {
+    let n: i64 = 0
+    for c in b {
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_i64()
+    }
+    .Some(n)
+}
+
+/// A time from the Timetable API as it reads in Melbourne, or empty when it isn't one.
+fn local_time(zone: time.TimeZone, text: str) -> str { if read_time(text) is .Some(at) { stamp(zone, at) } else { "" } }

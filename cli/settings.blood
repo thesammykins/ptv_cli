@@ -21,12 +21,44 @@ fn Settings.load(o: Options) -> Settings needs { std.sys.Fs } fails { Failed } {
     s
 }
 
-/// The first of these names that is set.
+/// The first of these names that is set. Credentials have `Settings.credentials`.
 fn Settings.get(s: Settings, names: [str]) -> Option<str> needs { std.sys.Env } {
     for name in names { if std.sys.Env.var_non_empty(name) is .Some(v) { return .Some(v) } }
     for name in names { if s.file.lookup(name) is .Some(v) && !v.is_empty() { return .Some(v.clone()) } }
     .None
 }
+
+/// Where a credential was found.
+@derive(Copy, Eq)
+enum Source { Environment, Keyring, EnvFile }
+
+fn Source.name(s: Source) -> str { match s { .Environment => "environment", .Keyring => "OS keyring", .EnvFile => "explicit env file" } }
+
+/// A set of credentials that belong together. They all have to come from the same place, which is
+/// the environment, then the keyring, then the file.
+fn Settings.credentials(s: Settings, wanted: [Credential]) -> Option<(Source, Vec<str>)> needs { std.sys.Env, std.sys.Process } {
+    let here: Vec<str> = []
+    for w in wanted { for name in w.names { if std.sys.Env.var_non_empty(name) is .Some(v) { here.push(v); break } } }
+    if here.len() == wanted.len() { return .Some((.Environment, here)) }
+    here = []
+    for w in wanted { if kept(w.kept_as) is .Some(v) { here.push(v) } else { break } }
+    if here.len() == wanted.len() { return .Some((.Keyring, here)) }
+    here = []
+    for w in wanted { for name in w.names { if s.file.lookup(name) is .Some(v) && !v.is_empty() { here.push(v); break } } }
+    if here.len() == wanted.len() { .Some((.EnvFile, here)) } else { .None }
+}
+
+struct Credential {
+    /// Settings that may hold it, best first. The later ones are names that `ptv` used to use.
+    names: Vec<str>
+    kept_as: str
+}
+
+fn developer_id() -> Credential { Credential { names: ["PTV_TIMETABLE_DEV_ID", "PTV_USER_ID", "PTV_API_USERID", "PTV_DEV_ID"], kept_as: "PTV_API_USERID" } }
+
+fn developer_key() -> Credential { Credential { names: ["PTV_TIMETABLE_API_KEY", "PTV_API_KEY"], kept_as: "PTV_API_KEY" } }
+
+fn open_data_key() -> Credential { Credential { names: ["PTV_OPENDATA_KEY_ID", "PTV_OPENDATA_KEYID"], kept_as: "PTV_OPENDATA_KEY_ID" } }
 
 /// Where the timetable and the notes about it live.
 fn Settings.data_dir(s: Settings) -> str needs { std.sys.Env } fails { Failed } {

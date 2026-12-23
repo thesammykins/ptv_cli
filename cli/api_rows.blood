@@ -1,0 +1,103 @@
+namespace ptvcli
+
+// The Timetable API's lines, stops and runs as commands print them. Each `ptv_` field repeats an
+// ID to say whose it is, because the timetable feed numbers the same things differently.
+
+@derive(std.Json)
+struct ApiLine {
+    route_type: i64
+    route_id: i64
+    ptv_route_id: i64
+    route_name: str
+    route_number: str
+    @std.Json(omit_empty: true)
+    route_gtfs_id: str
+}
+
+fn api_line(r: ptv.api.Route) -> ApiLine {
+    ApiLine {
+        route_type: r.route_type, route_id: r.route_id, ptv_route_id: r.route_id
+        route_name: tidy(r.route_name), route_number: tidy(r.route_number), route_gtfs_id: tidy(r.route_gtfs_id)
+    }
+}
+
+@derive(std.Json)
+struct ApiDirection {
+    direction_id: i64
+    ptv_direction_id: i64
+    direction_name: str
+    @std.Json(omit_empty: true)
+    route_direction_description: str
+    route_id: i64
+    ptv_route_id: i64
+    route_type: i64
+}
+
+fn api_direction(d: ptv.api.Direction) -> ApiDirection {
+    ApiDirection {
+        direction_id: d.direction_id, ptv_direction_id: d.direction_id, direction_name: tidy(d.direction_name)
+        route_direction_description: tidy(d.route_direction_description), route_id: d.route_id, ptv_route_id: d.route_id, route_type: d.route_type
+    }
+}
+
+@derive(std.Json)
+struct ApiStop {
+    stop_id: i64
+    ptv_stop_id: i64
+    stop_name: str
+    stop_suburb: str
+    route_type: i64
+    stop_latitude: f64
+    stop_longitude: f64
+    @std.Json(omit_empty: true)
+    stop_landmark: str
+    @std.Json(omit_empty: true)
+    stop_distance: Option<f64>
+    stop_sequence: i64
+    @std.Json(omit_empty: true)
+    gtfs_stop_id: str
+}
+
+fn api_stop(s: ptv.api.Stop) -> ApiStop {
+    ApiStop {
+        stop_id: s.stop_id, ptv_stop_id: s.stop_id, stop_name: tidy(s.stop_name), stop_suburb: tidy(s.stop_suburb), route_type: s.route_type
+        stop_latitude: s.stop_latitude, stop_longitude: s.stop_longitude, stop_landmark: tidy(s.stop_landmark)
+        stop_distance: if s.stop_distance == 0.0 { .None } else { .Some(s.stop_distance) }, stop_sequence: s.stop_sequence, gtfs_stop_id: ""
+    }
+}
+
+@derive(std.Json)
+struct ApiRun {
+    run_id: i64
+    @std.Json(omit_empty: true)
+    run_ref: str
+    @std.Json(omit_empty: true)
+    ptv_run_ref: str
+    route_id: i64
+    ptv_route_id: i64
+    route_type: i64
+    final_stop_id: i64
+    ptv_final_stop_id: i64
+    destination_name: str
+    @std.Json(omit_empty: true)
+    status: str
+    direction_id: i64
+    ptv_direction_id: i64
+    run_sequence: i64
+    express_stop_count: i64
+    @std.Json(omit_empty: true)
+    run_note: str
+}
+
+fn api_run(r: ptv.api.Run) -> ApiRun {
+    ApiRun {
+        run_id: r.run_id, run_ref: tidy(r.run_ref), ptv_run_ref: tidy(r.run_ref), route_id: r.route_id, ptv_route_id: r.route_id, route_type: r.route_type
+        final_stop_id: r.final_stop_id, ptv_final_stop_id: r.final_stop_id, destination_name: tidy(r.destination_name), status: tidy(r.status)
+        direction_id: r.direction_id, ptv_direction_id: r.direction_id, run_sequence: r.run_sequence, express_stop_count: r.express_stop_count, run_note: tidy(r.run_note)
+    }
+}
+
+fn api_status(s: ptv.api.Status) -> Status { Status { version: tidy(s.version), health: std.num.max(s.health, 0).to_u64() } }
+
+/// The Timetable API's name for a mode, as people say it.
+fn api_mode_name(mode: i64) -> str { match mode { 0 => "Train", 1 => "Tram", 2 => "Bus", 3 => "V/Line", 4 => "Night Bus", _ => "Mode $mode" } }

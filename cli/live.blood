@@ -1,0 +1,68 @@
+namespace ptvcli
+
+/// A live feed as it stood when this command asked for it.
+struct Live {
+    now: ptv.realtime.Snapshot
+    fetched: i64
+}
+
+const LIVE_SECONDS: u64 = 30
+
+fn Settings.open_data(s: Settings) -> Option<str> needs { std.sys.Env, std.sys.Process } {
+    let .Some(found) = s.credentials([open_data_key()]) else { return .None }
+    .Some(found.1[0].trim())
+}
+
+/// Fetches a live feed. Transport Victoria allows about 24 questions a minute for each one.
+fn live(key: str, f: ptv.realtime.Feed) -> Live needs { std.sys.Process, std.sys.Clock } fails { Failed } {
+    hear(f, fetch(live_question(key, f))?)?
+}
+
+fn live_question(key: str, f: ptv.realtime.Feed) -> Ask {
+    Ask { url: f.url(), headers: ["${ptv.realtime.KEY_HEADER}: $key", "Accept: application/x-protobuf"], seconds: LIVE_SECONDS }
+}
+
+/// Reads a live feed's answer. The gateway repeats the key when it refuses it, so nothing it says is shown.
+fn hear(f: ptv.realtime.Feed, a: Answer) -> Live needs { std.sys.Clock } fails { Failed } {
+    if a.status != 200 {
+        let why = match a.status { 401 | 403 => "didn't accept the Open Data key", 429 => "has had too many questions; wait a minute", _ => "isn't working" }
+        fail Failed { why: "${f.title} $why (error ${a.status})" }
+    }
+    let heard = ptv.realtime.read(a.body.view_of()) catch { ptv.realtime.Broken {} => fail Failed { why: "${f.title} didn't make sense" } }
+    Live { now: heard, fetched: now() }
+}
+
+/// How far to trust something seen in a feed, best first.
+@derive(Copy, Eq, Ord)
+enum Seen {
+    Current
+    /// The feed doesn't say when.
+    Unknown
+    /// Too long ago to act on.
+    Stale
+    /// Later than now, so its clock is wrong.
+    Future
+}
+
+fn Seen.name(s: Seen) -> str { match s { .Current => "current", .Unknown => "unknown", .Stale => "stale", .Future => "future" } }
+
+const RECENT: i64 = 90
+/// How far ahead of ours the feed's clock can be.
+const CLOCK_SKEW: i64 = 30
+
+fn seen(at: Option<i64>, fetched: i64) -> Seen {
+    let .Some(then) = at else { return .Unknown }
+    if then > fetched + CLOCK_SKEW { .Future } else if fetched - then > RECENT { .Stale } else { .Current }
+}
+
+fn Live.age(l: Live) -> LiveAge {
+    LiveAge { state: seen(l.now.at, l.fetched).name(), age_seconds: if l.now.at is .Some(at) { .Some(l.fetched - at) } else { .None } }
+}
+
+/// Of two feeds that went into one answer, the age of the one to trust less.
+fn worse(a: Option<LiveAge>, b: LiveAge) -> LiveAge {
+    let .Some(first) = a else { return b.clone() }
+    let order = ["current", "unknown", "stale", "future"]
+    let rank = (order.find_index({ x => x == first.state }), first.age_seconds)
+    if (order.find_index({ x => x == b.state }), b.age_seconds) > rank { b.clone() } else { first.clone() }
+}

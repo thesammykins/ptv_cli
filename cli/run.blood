@@ -1,0 +1,66 @@
+namespace ptvcli
+
+/// What another program printed, and the code it ended with.
+struct Ran {
+    code: i64
+    out: std.bytes.Bytes
+}
+
+@derive(Copy)
+enum NoRun {
+    /// The program isn't on this computer.
+    Missing
+    Broke
+}
+
+struct Job {
+    program: str
+    args: Vec<str>
+    /// Goes through a pipe, so it may hold secrets. `args` may not, because other programs on the
+    /// computer can see them.
+    input: str
+    seconds: u64
+}
+
+fn run(move job: Job) -> Ran needs { std.sys.Process } fails { NoRun } {
+    let child = start(job)?
+    finish(move child)?
+}
+
+/// Runs programs side by side, and gives back how each of them went.
+fn run_all(move jobs: Vec<Job>) -> Vec<Result<Ran, NoRun>> needs { std.sys.Process } {
+    let started: Vec<Result<std.sys.IoChild, NoRun>> = []
+    for j in jobs { started.push(try { Result.Ok(start(j)?) } catch { why => Result.Err(why) }) }
+    let ended: Vec<Result<Ran, NoRun>> = []
+    for s in move started {
+        ended.push(match move s {
+            .Err(why) => Result.Err(why)
+            .Ok(child) => try { Result.Ok(finish(move child)?) } catch { why => Result.Err(why) }
+        })
+    }
+    ended
+}
+
+fn start(job: Job) -> std.sys.IoChild needs { std.sys.Process } fails { NoRun } {
+    let cmd = std.sys.command(job.program)
+    cmd.args = job.args.clone()
+    cmd.timeout_ns = job.seconds * 1_000_000_000
+    let options = std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => if kind is .NotFound { fail NoRun.Missing } else { fail NoRun.Broke } }
+    let told = try { child.write_all(job.input)?; child.close_stdin(); true } catch { std.sys.IoError { .. } => false }
+    if told { return child }
+    std.sys.IoChild.abort(move child)
+    fail NoRun.Broke
+}
+
+fn finish(move child: std.sys.IoChild) -> Ran needs { std.sys.Process } fails { NoRun } {
+    let out = std.bytes.Bytes.new()
+    let heard = try { while child.read_stdout_some(mut out)? > 0 {}; true } catch { std.sys.IoError { .. } => false }
+    if !heard {
+        std.sys.IoChild.abort(move child)
+        fail NoRun.Broke
+    }
+    let ended = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => fail NoRun.Broke }
+    let .Code { code } = ended else { fail NoRun.Broke }
+    Ran { code: code.to_i64(), out }
+}

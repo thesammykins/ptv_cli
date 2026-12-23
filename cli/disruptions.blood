@@ -1,0 +1,256 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub struct DisruptionArgs {
+    @cli.Command(help: "filter by mode(s)", delimiter: ",", value_name: "MODES")
+    mode: Vec<str>
+    @cli.Command(help: "filter by route id or name", value_name: "LINE", last_wins: true)
+    route: Option<str>
+}
+
+@derive(std.Json)
+struct DisruptionList {
+    disruptions: Map<str, Vec<Disruption>>
+    status: Status
+    time_zone: str = "Australia/Melbourne"
+    @std.Json(omit_empty: true)
+    data_source: str = ""
+    @std.Json(omit_empty: true)
+    freshness: Option<Freshness> = .None
+    @std.Json(omit_empty: true)
+    warnings: Vec<str> = []
+}
+
+@derive(std.Json)
+struct Disruption {
+    @std.Json(omit_empty: true)
+    disruption_id: Option<i64>
+    @std.Json(omit_empty: true)
+    ptv_disruption_id: Option<i64>
+    title: str
+    @std.Json(omit_empty: true)
+    url: str
+    @std.Json(omit_empty: true)
+    description: str
+    @std.Json(omit_empty: true)
+    disruption_status: str
+    @std.Json(omit_empty: true)
+    disruption_type: str
+    @std.Json(omit_empty: true)
+    published_on: str
+    @std.Json(omit_empty: true)
+    last_updated: str
+    @std.Json(omit_empty: true)
+    from_date: str
+    @std.Json(omit_empty: true)
+    to_date: str
+    routes: Vec<DisruptedLine>
+    stops: Vec<DisruptedStop>
+    @std.Json(omit_empty: true)
+    id: str
+    /// `v3` for the Timetable API, `opendata` for the live feeds.
+    @std.Json(omit_empty: true)
+    source: str
+    @std.Json(omit_empty: true)
+    cause: str
+    @std.Json(omit_empty: true)
+    effect: str
+}
+
+@derive(std.Json)
+struct DisruptedLine {
+    route_type: i64
+    route_id: i64
+    ptv_route_id: i64
+    route_name: str
+    route_number: str
+    @std.Json(omit_empty: true)
+    direction: Option<DisruptedWay>
+    @std.Json(omit_empty: true)
+    gtfs_route_id: str
+}
+
+@derive(std.Json)
+struct DisruptedWay {
+    direction_id: i64
+    ptv_direction_id: i64
+    direction_name: str
+}
+
+@derive(std.Json)
+struct DisruptedStop {
+    route_type: i64
+    stop_id: i64
+    ptv_stop_id: i64
+    stop_name: str
+    @std.Json(omit_empty: true)
+    gtfs_stop_id: str
+}
+
+/// Everything known to be wrong. The Timetable API covers every mode, and the live feeds add what
+/// trains and trams are saying now.
+fn disruptions(o: Options, a: DisruptionArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let modes = read_modes(a.mode)?
+    let zone = melbourne()?
+    let d = open(o)?
+    let s = Settings.load(o)?
+    let lines = if a.route is .Some(name) { some_routes(d.t, name, modes)? } else { [] }
+    let wanted = [m for m in [2u64, 3, 4, 6, 1, 5] if (modes.is_empty() || modes.contains(m)) && (lines.is_empty() || lines.any({ r => d.t.routes[r].mode == m }))]
+    let api = s.api_if_set()?
+    let key = s.open_data()
+    let feeds = [f.clone() for f in ptv.realtime.FEEDS if f.kind == .ServiceAlerts && wanted.any({ m => ptv.realtime.feed_for(m, .ServiceAlerts) is .Some(x) && x.id == f.id })]
+    let asks: Vec<Ask> = []
+    if api is .Some(x) { asks.push(x.question("/v3/disruptions", mode_query(api_modes(wanted)))) }
+    if key is .Some(k) { for f in feeds { asks.push(live_question(k, f)) } }
+    let answers = fetch_all(asks)
+
+    let list = DisruptionList { disruptions: Map.new(), status: Status {} }
+    let fresh = d.fresh.clone()
+    let groups: Vec<(str, Vec<Disruption>)> = [(name.clone(), []) for name in ["Train", "Tram", "Bus", "V/Line", "Other"]]
+    let used: Vec<str> = []
+    let next = 0u64
+    if api is .Some(_) {
+        next = 1
+        let got: Option<ptv.api.Disruptions> = try { .Some(api_answer<ptv.api.Disruptions>(answers[0])?) } catch { Failed { why } => { list.warnings.push("disruptions from the Timetable API are missing: $why"); .None } }
+        if got is .Some(all) {
+            used.push("ptv_api_v3")
+            for (mode, items) in api_groups(all) {
+                let into = match api_group(mode) { .Some(m) => m.to_u64(), .None => 4u64 }
+                for x in items {
+                    if !lines.is_empty() && !x.routes.any({ r => lines.any({ l => same_line(r, d.t.routes[l]) }) }) { continue }
+                    if groups[into].1.any({ y => y.disruption_id is .Some(n) && n == x.disruption_id }) { continue }
+                    let row = disruption(zone, x)
+                    row.id = "v3:${x.disruption_id}"
+                    row.source = "v3"
+                    groups[into].1.push(row)
+                }
+            }
+        }
+    } else {
+        list.warnings.push("only trains and trams are covered without Timetable API credentials; run 'ptv auth login'")
+    }
+    if key is .Some(_) {
+        for i in 0..feeds.len() {
+            let got: Option<Live> = try { .Some(hear(feeds[i], answered(answers[next + i])?)?) } catch { Failed { why } => { list.warnings.push("live alerts are missing: $why"); .None } }
+            let .Some(l) = got else { continue }
+            if !used.contains("opendata_alerts") { used.push("opendata_alerts") }
+            fresh.opendata_realtime = .Some(worse(fresh.opendata_realtime, l.age()))
+            let mode: u64 = if feeds[i].network == "tram" { 3 } else { 2 }
+            for x in l.now.alerts {
+                if !lines.is_empty() && !x.affects.any({ e => lines.any({ r => d.t.routes[r].id == "$mode:${e.route}" }) }) { continue }
+                groups[mode - 2].1.push(alert(d.t, zone, mode, x))
+            }
+        }
+    } else if !feeds.is_empty() {
+        list.warnings.push("live alerts need an Open Data key; run 'ptv auth opendata login'")
+    }
+    if used.is_empty() { fail Failed { why: std.text.join(list.warnings, "\n") } }
+    list.data_source = std.text.join(used, "+")
+    list.freshness = .Some(fresh)
+    let left = o.limit
+    for (name, items) in groups {
+        if items.is_empty() { continue }
+        list.disruptions.insert(name.clone(), if o.limit == 0 { items.clone() } else { items[..std.num.min(left, items.len())].to_vec() })
+        left -= std.num.min(left, items.len())
+    }
+    show_disruptions(o, list)?
+}
+
+fn show_disruptions(o: Options, list: DisruptionList) needs { std.sys.Stdio } fails { Failed } {
+    if o.json { return print_json(list)? }
+    for w in list.warnings { note(w) }
+    let sections: Vec<str> = []
+    for i in 0..list.disruptions.len() {
+        let items = list.disruptions.values_view()[i]
+        if items.is_empty() { continue }
+        let table = Table.of(["STATUS", "TITLE"])
+        for x in items { table.row([x.disruption_status.clone(), x.title.clone()]) }
+        sections.push("${clean(list.disruptions.keys_view()[i])}\n${table.show()}")
+    }
+    print(if sections.is_empty() { "No disruptions.\n" } else { std.text.join(sections, "\n") })?
+}
+
+/// The API's lists by its own names for the modes, each in the order they start.
+fn api_groups(all: ptv.api.Disruptions) -> Vec<(str, Vec<ptv.api.Disruption>)> {
+    let names = all.disruptions.keys()
+    names.sort()
+    let out: Vec<(str, Vec<ptv.api.Disruption>)> = []
+    for name in names {
+        let items = all.disruptions.get_view(name) ?? continue
+        let sorted = items.to_owned()
+        sorted.sort_by { a, b => a.from_date.cmp(b.from_date).then(tidy(a.title).cmp(tidy(b.title))).then(a.disruption_id.cmp(b.disruption_id)) }
+        out.push((name.clone(), sorted))
+    }
+    out
+}
+
+/// The mode for one of the API's own names, such as `metro_tram` or `regional_coach`.
+fn api_group(name: str) -> Option<i64> {
+    if name.contains("tram") { return .Some(1) }
+    if name.contains("coach") || name == "regional_train" || name == "interstate_train" { return .Some(3) }
+    if name.contains("train") { return .Some(0) }
+    if name.contains("bus") { .Some(2) } else { .None }
+}
+
+/// Whether the API and the timetable mean the same line. Their IDs differ, so its mode has to
+/// match with its number, or its name where it has no number.
+fn same_line(a: ptv.api.Route, r: ptv.pack.Route) -> bool {
+    if a.route_type != route_type(r.mode).to_i64() { return false }
+    let (number, name) = (tidy(a.route_number), tidy(a.route_name))
+    if !number.is_empty() { return std.text.eq_fold(number, r.short_name) }
+    !name.is_empty() && (std.text.eq_fold(name, r.short_name) || std.text.eq_fold(name, r.long_name))
+}
+
+fn disruption(zone: time.TimeZone, d: ptv.api.Disruption) -> Disruption {
+    Disruption {
+        disruption_id: .Some(d.disruption_id), ptv_disruption_id: .Some(d.disruption_id), title: tidy(d.title), url: public_url(d.url), description: tidy(d.description)
+        disruption_status: tidy(d.disruption_status), disruption_type: tidy(d.disruption_type), published_on: local_time(zone, d.published_on)
+        last_updated: local_time(zone, d.last_updated), from_date: local_time(zone, d.from_date), to_date: local_time(zone, d.to_date)
+        routes: [DisruptedLine {
+            route_type: r.route_type, route_id: r.route_id, ptv_route_id: r.route_id, route_name: tidy(r.route_name), route_number: tidy(r.route_number), gtfs_route_id: ""
+            direction: if r.direction is .Some(w) { .Some(DisruptedWay { direction_id: w.direction_id, ptv_direction_id: w.direction_id, direction_name: tidy(w.direction_name) }) } else { .None }
+        } for r in d.routes]
+        stops: [DisruptedStop { route_type: s.route_type, stop_id: s.stop_id, ptv_stop_id: s.stop_id, stop_name: tidy(s.stop_name), gtfs_stop_id: "" } for s in d.stops]
+        id: "", source: "", cause: "", effect: ""
+    }
+}
+
+fn alert(t: ptv.pack.Timetable, zone: time.TimeZone, mode: u64, a: ptv.realtime.Alert) -> Disruption {
+    let x = Disruption {
+        disruption_id: .None, ptv_disruption_id: .None, title: tidy(a.title), url: public_url(a.url), description: tidy(a.description), disruption_status: "Current", disruption_type: ""
+        published_on: "", last_updated: "", from_date: "", to_date: "", routes: [], stops: [], id: a.entity.clone(), source: "opendata", cause: a.cause.clone(), effect: a.effect.clone()
+    }
+    if !a.periods.is_empty() {
+        let p = a.periods[0]
+        if p.start is .Some(at) { x.from_date = stamp(zone, at) }
+        if p.end is .Some(at) { x.to_date = stamp(zone, at) }
+    }
+    for e in a.affects {
+        let route = "$mode:${e.route}"
+        if !e.route.is_empty() && !x.routes.any({ r => r.gtfs_route_id == route }) {
+            let known = t.routes.find_index({ r => r.id == route })
+            x.routes.push(DisruptedLine {
+                route_type: route_type(mode).to_i64(), route_id: 0, ptv_route_id: 0, direction: .None
+                route_name: if known is .Some(i) { t.routes[i].long_name.clone() } else { e.route.clone() }
+                route_number: if known is .Some(i) { t.routes[i].short_name.clone() } else { "" }, gtfs_route_id: route
+            })
+        }
+        let stop = "$mode:${e.stop}"
+        if !e.stop.is_empty() && !x.stops.any({ s => s.gtfs_stop_id == stop }) {
+            let known = t.stops.find_index({ s => s.id == stop })
+            let number: i64 = if known is .Some(i) { ptv_number(t.stops[i]).to_i64() } else { 0 }
+            x.stops.push(DisruptedStop {
+                route_type: route_type(mode).to_i64(), stop_id: number, ptv_stop_id: number
+                stop_name: if known is .Some(i) { t.stops[i].name.clone() } else { e.stop.clone() }, gtfs_stop_id: stop
+            })
+        }
+    }
+    x
+}
+
+/// A web address without anything that could identify the person asking.
+fn public_url(text: str) -> str {
+    let url = std.url.parse(tidy(text)) catch { std.Malformed { .. } => return "" }
+    if (url.scheme != "http" && url.scheme != "https") || url.host.is_empty() { return "" }
+    "${url.origin()}${url.path}"
+}

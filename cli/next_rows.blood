@@ -1,0 +1,114 @@
+namespace ptvcli
+
+@derive(std.Json)
+struct NextPage {
+    departures: Vec<NextRow> = []
+    stops: Map<str, ApiStop> = Map.new()
+    routes: Map<str, ApiLine> = Map.new()
+    runs: Map<str, ApiRun> = Map.new()
+    directions: Map<str, ApiDirection> = Map.new()
+    disruptions: Map<str, Disruption> = Map.new()
+    status: Status = Status {}
+    time_zone: str = "Australia/Melbourne"
+    @std.Json(omit_empty: true)
+    data_source: str = ""
+    @std.Json(omit_empty: true)
+    freshness: Option<Freshness> = .None
+    @std.Json(omit_empty: true)
+    warnings: Vec<str> = []
+}
+
+/// The API's own IDs stay 0 on a departure that only the timetable knows.
+@derive(std.Json)
+struct NextRow {
+    stop_id: i64 = 0
+    ptv_stop_id: i64 = 0
+    route_id: i64 = 0
+    ptv_route_id: i64 = 0
+    run_id: i64 = 0
+    @std.Json(omit_empty: true)
+    run_ref: str = ""
+    @std.Json(omit_empty: true)
+    ptv_run_ref: str = ""
+    direction_id: i64 = 0
+    ptv_direction_id: i64 = 0
+    disruption_ids: Vec<i64> = []
+    ptv_disruption_ids: Vec<i64> = []
+    @std.Json(omit_empty: true)
+    scheduled_departure_utc: str = ""
+    @std.Json(omit_empty: true)
+    estimated_departure_utc: str = ""
+    @std.Json(omit_empty: true)
+    scheduled_departure: str = ""
+    @std.Json(omit_empty: true)
+    estimated_departure: str = ""
+    at_platform: bool = false
+    platform_number: Option<str> = .None
+    @std.Json(omit_empty: true)
+    flags: str = ""
+    departure_sequence: i64 = 0
+    @std.Json(omit_empty: true)
+    departure_note: str = ""
+    @std.Json(omit_empty: true)
+    route_label: str = ""
+    @std.Json(omit_empty: true)
+    towards: str = ""
+    service_status: str = "scheduled"
+    @std.Json(omit_empty: true)
+    gtfs_stop_id: str = ""
+    @std.Json(omit_empty: true)
+    gtfs_route_id: str = ""
+    @std.Json(omit_empty: true)
+    service_date: str = ""
+    @std.Json(omit_empty: true)
+    trip_id: str = ""
+    @std.Json(omit_empty: true)
+    delay_seconds: Option<i64> = .None
+    @std.Json(omit_empty: true)
+    schedule_relationship: str = ""
+    @std.Json(omit_empty: true)
+    freshness: Option<LiveAge> = .None
+}
+
+/// A departure with the times its row prints.
+struct Leaving {
+    row: NextRow
+    planned: Option<i64>
+    expected: Option<i64>
+}
+
+fn Leaving.at(l: Leaving) -> Option<i64> { if l.expected is .Some(_) { l.expected } else { l.planned } }
+
+fn Leaving.set_times(mut l: Leaving, zone: time.TimeZone, planned: Option<i64>, expected: Option<i64>) {
+    l.planned = planned
+    l.expected = expected
+    if planned is .Some(at) { l.row.scheduled_departure_utc = utc(at); l.row.scheduled_departure = stamp(zone, at) }
+    if expected is .Some(at) { l.row.estimated_departure_utc = utc(at); l.row.estimated_departure = stamp(zone, at) }
+}
+
+/// What a rider calls how late something is.
+fn lateness(seconds: i64) -> str {
+    let minutes = (if seconds >= 0 { seconds + 30 } else { seconds - 30 }) / 60
+    if minutes == 0 { "on time" } else if minutes > 0 { "+$minutes min late" } else { "${-minutes} min early" }
+}
+
+/// How long until something happens.
+fn countdown(seconds: i64) -> str {
+    let minutes = seconds / 60
+    if seconds < 0 { "now" } else if minutes < 1 { "<1 min" } else if minutes < 60 { "$minutes min" } else { "${minutes / 60}h ${minutes % 60}m" }
+}
+
+fn departure_board(zone: time.TimeZone, title: str, all: [Leaving], at: i64) -> str {
+    let head = "Next departures — ${clean(title)}\n\n"
+    if all.is_empty() { return "${head}No upcoming departures.\n" }
+    let table = Table.of(["IN", "SCHEDULED", "EST", "PLAT", "ROUTE", "TOWARDS", "STATUS"])
+    for l in all {
+        table.row([
+            if l.at() is .Some(then) { countdown(then - at) } else { "-" }, clock_or_dash(zone, l.planned), clock_or_dash(zone, l.expected)
+            (l.row.platform_number ?? "-").clone(), l.row.route_label.clone(), l.row.towards.clone(), l.row.service_status.clone()
+        ])
+    }
+    "$head${table.show()}"
+}
+
+fn clock_or_dash(zone: time.TimeZone, at: Option<i64>) -> str { if at is .Some(n) { clock(zone, n) } else { "-" } }

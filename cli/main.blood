@@ -34,6 +34,18 @@ pub enum Command {
     Timetable { of: TimetableArgs }
     @cli.Command(help: "Show a scheduled trip stopping pattern")
     Trip { of: TripArgs }
+    @cli.Command(help: "View current and planned service disruptions")
+    Disruptions { of: DisruptionArgs }
+    @cli.Command(help: "Estimate a myki fare by zone")
+    Fare { of: FareArgs }
+    @cli.Command(help: "Train route info, stops, departures and disruptions")
+    Train { what: ModeCommand }
+    @cli.Command(help: "Tram route info, stops, departures and disruptions")
+    Tram { what: ModeCommand }
+    @cli.Command(help: "Bus route info, stops, departures and disruptions")
+    Bus { what: ModeCommand }
+    @cli.Command(help: "V/Line route info, stops, departures and disruptions")
+    Vline { what: ModeCommand }
     @cli.Command(help: "Manage the local GTFS dataset used for journey planning")
     Gtfs { what: GtfsCommand }
     @cli.Command(help: "Print version and build information")
@@ -59,6 +71,12 @@ pub fn main() -> u8 {
                 .Outlets { of } => outlets(a.options, of)?
                 .Timetable { of } => timetable(a.options, of)?
                 .Trip { of } => trip(a.options, of)?
+                .Disruptions { of } => disruptions(a.options, of)?
+                .Fare { of } => fare(a.options, of)?
+                .Train { what } => by_mode(a.options, .Train, what)?
+                .Tram { what } => by_mode(a.options, .Tram, what)?
+                .Bus { what } => by_mode(a.options, .Bus, what)?
+                .Vline { what } => by_mode(a.options, .Vline, what)?
                 .Gtfs { what } => gtfs(a.options, what)?
                 .Version => version(a.options)?
             }

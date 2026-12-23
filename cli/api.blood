@@ -1,0 +1,96 @@
+namespace ptvcli
+
+/// The Timetable API, as one developer.
+struct Api {
+    site: str
+    key: ptv.api.Key
+    source: Source
+}
+
+const API_SECONDS: u64 = 30
+
+fn Settings.api_site(s: Settings) -> str needs { std.sys.Env } fails { Failed } { s.address("PTV_BASE_URL", ptv.api.SITE)? }
+
+/// The Timetable API, for commands that only add to their answer with it.
+fn Settings.api_if_set(s: Settings) -> Option<Api> needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let site = s.api_site()?
+    let .Some(found) = s.credentials([developer_id(), developer_key()]) else { return .None }
+    let (source, values) = found
+    .Some(Api { site, source, key: ptv.api.Key { id: values[0].clone(), secret: values[1].clone() } })
+}
+
+/// The Timetable API, for commands that can't answer without it.
+fn Settings.api(s: Settings) -> Api needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let .Some(a) = s.api_if_set()? else {
+        fail Failed { why: "missing credentials: run 'ptv auth login' to store them securely, or set PTV_TIMETABLE_DEV_ID and PTV_TIMETABLE_API_KEY" }
+    }
+    a
+}
+
+/// Asks one question. `path` starts with `/v3/`.
+fn Api.ask<T: std.Json>(a: Api, path: str, query: [(str, str)] = []) -> T needs { std.sys.Process } fails { Failed } {
+    let answer = a.send(path, query)?
+    if answer.status != 200 { fail refusal(answer) }
+    read_answer<T>(answer)?
+}
+
+/// Asks about something that may not exist.
+fn Api.find<T: std.Json>(a: Api, path: str, query: [(str, str)] = []) -> Option<T> needs { std.sys.Process } fails { Failed } {
+    let answer = a.send(path, query)?
+    if answer.status == 404 { return .None }
+    if answer.status != 200 { fail refusal(answer) }
+    .Some(read_answer<T>(answer)?)
+}
+
+/// A question to send later, beside others.
+fn Api.question(a: Api, path: str, query: [(str, str)]) -> Ask {
+    Ask { url: ptv.api.address(a.site, a.key, path, query), headers: ["Accept: application/json"], seconds: API_SECONDS }
+}
+
+fn Api.send(a: Api, path: str, query: [(str, str)]) -> Answer needs { std.sys.Process } fails { Failed } {
+    fetch(a.question(path, query))?
+}
+
+fn read_answer<T: std.Json>(a: Answer) -> T fails { Failed } {
+    ptv.api.read<T>(a.body.view_of()) catch { std.json.Bad { .. } => fail Failed { why: "the PTV API's answer didn't make sense" } }
+}
+
+fn refusal(a: Answer) -> Failed {
+    let said = (ptv.api.read<ptv.api.Problem>(a.body.view_of()) ?? ptv.api.Problem {}).message
+    let why = match a.status {
+        400 => "it didn't accept the question"
+        403 => "it didn't accept the credentials"
+        404 => "it has nothing by that number"
+        429 => "it has had too many questions; wait a minute"
+        _ => "it isn't working"
+    }
+    // Only a developer ID or a signature has an equals sign after it, and neither belongs on a screen.
+    Failed { why: "PTV API error (${a.status}): ${if said.trim().is_empty() || said.contains("=") { why } else { tidy(said) }}" }
+}
+
+/// Reads one of several answers that were asked for together.
+fn api_answer<T: std.Json>(a: Result<Answer, Failed>) -> T fails { Failed } {
+    let got = answered(a)?
+    if got.status != 200 { fail refusal(got) }
+    read_answer<T>(got)?
+}
+
+fn answered(a: Result<Answer, Failed>) -> Answer fails { Failed } {
+    match a {
+        .Ok(got) => got.clone()
+        .Err(Failed { why }) => fail Failed { why: why.clone() }
+    }
+}
+
+/// The API's modes for the timetable's.
+fn api_modes(modes: [u64]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for m in modes {
+        let x = route_type(m).to_i64()
+        if !out.contains(x) { out.push(x) }
+    }
+    out
+}
+
+/// A question about these modes, or about all of them when there are none.
+fn mode_query(modes: [i64]) -> Vec<(str, str)> { [("route_types", "$m") for m in modes] }

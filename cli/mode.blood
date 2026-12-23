@@ -1,0 +1,231 @@
+namespace ptvcli
+
+@derive(cli.Command)
+pub enum ModeCommand {
+    @cli.Command(root: true, help: "Show a line's directions, stops and disruptions")
+    Show {
+        @cli.Command(positional: true, value_name: "LINE")
+        line: Vec<str>
+    }
+    @cli.Command(help: "List every line")
+    Lines
+    @cli.Command(help: "Live departures from a stop")
+    Next {
+        @cli.Command(help: "filter to a specific route id or name", value_name: "LINE", last_wins: true)
+        route: Option<str>
+        @cli.Command(help: "filter to a specific platform number", value_name: "PLATFORM", last_wins: true)
+        platform: Option<str>
+        @cli.Command(positional: true, value_name: "STOP")
+        stop: Vec<str>
+    }
+    @cli.Command(help: "List active disruptions")
+    Disruptions
+}
+
+/// One of the Timetable API's modes.
+@derive(Copy, Eq)
+enum Mode { Train, Tram, Bus, Vline }
+
+fn Mode.number(m: Mode) -> i64 { match m { .Train => 0, .Tram => 1, .Bus => 2, .Vline => 3 } }
+
+/// The timetable's modes for it.
+fn Mode.feeds(m: Mode) -> Vec<u64> { match m { .Train => [2], .Tram => [3], .Bus => [4, 6], .Vline => [1, 5] } }
+
+@derive(std.Json)
+struct ModeLines {
+    routes: Vec<ApiLine>
+    route: Option<ApiLine> = .None
+    status: Status
+}
+
+@derive(std.Json)
+struct ModeLine {
+    route: ApiLine
+    directions: Vec<ApiDirection>
+    stops: Map<str, Vec<ApiStop>>
+    disruptions: Vec<Disruption>
+    time_zone: str = "Australia/Melbourne"
+}
+
+fn by_mode(o: Options, m: Mode, what: ModeCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    match what {
+        .Show { line } => mode_line(o, m, words(line, "LINE")?)?
+        .Lines => mode_lines(o, m)?
+        .Next { route, platform, stop } => mode_next(o, m, words(stop, "STOP")?, route, platform)?
+        .Disruptions => mode_disruptions(o, m)?
+    }
+}
+
+fn api_lines(api: Api, m: Mode) -> ptv.api.Routes needs { std.sys.Process } fails { Failed } {
+    api.ask<ptv.api.Routes>("/v3/routes", mode_query([m.number()]))?
+}
+
+fn mode_lines(o: Options, m: Mode) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let all = api_lines(Settings.load(o)?.api()?, m)?
+    let rows = [api_line(r) for r in all.routes]
+    rows.sort_by { a, b => a.route_number.cmp(b.route_number).then(a.route_name.cmp(b.route_name)).then(a.route_id.cmp(b.route_id)) }
+    rows = limited(rows, o.limit)
+    if o.json { return print_json(ModeLines { routes: rows, status: api_status(all.status) })? }
+    let table = Table.of(["ID", "NUMBER", "NAME"])
+    for r in rows { table.row(["${r.route_id}", r.route_number.clone(), r.route_name.clone()]) }
+    print("${table.show()}\n${rows.len()} ${api_mode_name(m.number())} routes\n")?
+}
+
+/// The one line with this number, name or ID, or with this in its name.
+fn one_api_line(all: [ptv.api.Route], m: Mode, text: str) -> ptv.api.Route fails { Failed } {
+    let part = std.text.lower(text)
+    let found: Vec<ptv.api.Route> = []
+    for by in 0u64..4 {
+        for r in all {
+            let fits = match by {
+                0 => std.text.eq_fold(tidy(r.route_number), text)
+                1 => std.text.eq_fold(tidy(r.route_name), text)
+                2 => "${r.route_id}" == text
+                _ => std.text.lower(tidy(r.route_name)).contains(part) || std.text.lower(r.route_number).contains(part)
+            }
+            if fits { found.push(r.clone()) }
+        }
+        if !found.is_empty() { break }
+    }
+    if found.len() == 1 { return found[0].clone() }
+    let mode = api_mode_name(m.number())
+    if found.is_empty() { fail Failed { why: "there's no $mode route called \"$text\"" } }
+    let table = Table { rows: [["  ${r.route_id}", tidy(r.route_number), tidy(r.route_name)] for r in limited(found, MOST_CHOICES)] }
+    let more = if found.len() > MOST_CHOICES { "  and ${found.len() - MOST_CHOICES} more\n" } else { "" }
+    fail Failed { why: "which $mode route \"$text\"? Use its ID.\n${table.show()}$more".trim_end() }
+}
+
+fn mode_line(o: Options, m: Mode, name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let api = Settings.load(o)?.api()?
+    let line = one_api_line(api_lines(api, m)?.routes, m, name)?
+    let first = fetch_all([api.question("/v3/directions/route/${line.route_id}", []), api.question("/v3/disruptions/route/${line.route_id}", [])])
+    let ways = api_answer<ptv.api.Directions>(first[0])?.directions
+    ways.sort_by { a, b => a.direction_id.cmp(b.direction_id).then(tidy(a.direction_name).cmp(tidy(b.direction_name))) }
+    let notices = try { line_disruptions(melbourne()?, api_answer<ptv.api.Disruptions>(first[1])?) } catch { Failed { why } => { note("disruptions are missing: $why"); [] } }
+    // People read the stops one way, and programs get both.
+    let shown = if o.json { ways.len() } else { std.num.min(ways.len(), 1) }
+    let asks = [api.question("/v3/stops/route/${line.route_id}/route_type/${line.route_type}", [("direction_id", "${w.direction_id}")]) for w in ways[..shown]]
+    let answers = fetch_all(asks)
+    let stops: Map<str, Vec<ApiStop>> = Map.new()
+    for i in 0..shown { stops.insert("${ways[i].direction_id}", limited(in_order(api_answer<ptv.api.Stops>(answers[i])?.stops), o.limit)) }
+    if o.json { return print_json(ModeLine { route: api_line(line), directions: [api_direction(w) for w in ways], stops, disruptions: notices })? }
+    let (number, title) = (tidy(line.route_number), tidy(line.route_name))
+    let out = "${if number.is_empty() { title } else { "$number — $title" }} (${api_mode_name(line.route_type)})\nRoute ID: ${line.route_id}\n"
+    let names = Table.of(["ID", "NAME"])
+    for w in ways { names.row(["${w.direction_id}", tidy(w.direction_name)]) }
+    out.push("\nDirections\n${names.show()}")
+    if shown > 0 {
+        let table = Table.of(["SEQ", "ID", "STOP", "SUBURB"])
+        for s in stops.values_view()[0] { table.row([if s.stop_sequence > 0 { "${s.stop_sequence}" } else { "-" }, "${s.stop_id}", s.stop_name.clone(), s.stop_suburb.clone()]) }
+        out.push("\nStops (towards ${tidy(ways[0].direction_name)})\n${table.show()}")
+    }
+    if !notices.is_empty() { out.push("\nDisruptions\n") }
+    for d in notices {
+        out.push("  • [${d.disruption_status}] ${d.title}\n")
+        if !d.url.is_empty() { out.push("    ${d.url}\n") }
+    }
+    print(out)?
+}
+
+/// Stops in the order the line reaches them, then the ones PTV gives no place to.
+fn in_order(all: [ptv.api.Stop]) -> Vec<ApiStop> {
+    let rows = [api_stop(s) for s in all]
+    rows.sort_by { a, b => (a.stop_sequence == 0).cmp(b.stop_sequence == 0).then(a.stop_sequence.cmp(b.stop_sequence)).then(a.stop_name.cmp(b.stop_name)) }
+    rows
+}
+
+/// One line's disruptions, each once, in the order they start.
+fn line_disruptions(zone: time.TimeZone, all: ptv.api.Disruptions) -> Vec<Disruption> {
+    let found: Vec<ptv.api.Disruption> = []
+    for (_, items) in api_groups(all) { for d in items { if !found.any({ x => x.disruption_id == d.disruption_id }) { found.push(d.clone()) } } }
+    found.sort_by { a, b => a.from_date.cmp(b.from_date).then(tidy(a.title).cmp(tidy(b.title))).then(a.disruption_id.cmp(b.disruption_id)) }
+    [disruption(zone, d) for d in found]
+}
+
+fn mode_disruptions(o: Options, m: Mode) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let zone = melbourne()?
+    let all = Settings.load(o)?.api()?.ask<ptv.api.Disruptions>("/v3/disruptions", mode_query([m.number()]))?
+    let list = DisruptionList { disruptions: Map.new(), status: api_status(all.status) }
+    let left = o.limit
+    for (name, items) in api_groups(all) {
+        let rows = [disruption(zone, x) for x in if o.limit == 0 { items } else { items[..std.num.min(left, items.len())].to_vec() }]
+        left -= std.num.min(left, items.len())
+        list.disruptions.insert(name.clone(), rows)
+    }
+    show_disruptions(o, list)?
+}
+
+const USUAL_DEPARTURES: u64 = 8
+
+fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Option<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let zone = melbourne()?
+    let api = Settings.load(o)?.api()?
+    let mode = m.number()
+    // PTV's own number needs no looking up. A name could be several stops, so the timetable settles it.
+    let (title, numbers): (str, Vec<i64>) = if digits(name) is .Some(n) { ("Stop $n", [n]) } else { numbered_stops(o, m, name)? }
+    let only = if route is .Some(r) { "/route/${one_api_line(api_lines(api, m)?.routes, m, r)?.route_id}" } else { "" }
+    let most = if o.limit > 0 { o.limit } else { USUAL_DEPARTURES }
+    let query = [("max_results", "$most"), ("expand", "1"), ("expand", "2"), ("expand", "3"), ("expand", "4"), ("expand", "5")]
+    let asks = [api.question("/v3/departures/route_type/$mode/stop/$n$only", query) for n in numbers]
+    let answers = fetch_all(asks)
+    let page = NextPage {}
+    let all: Vec<Leaving> = []
+    for a in answers { all.append_move(add_departures(mut page, zone, api_answer<ptv.api.Departures>(a)?)) }
+    all.sort_by { a, b => by_time(a, b) }
+    if platform is .Some(p) { all = [l.clone() for l in all if (l.row.platform_number ?? "") == p.trim()] }
+    // PTV gives this many for each line, and a reader asked for this many in all.
+    all = limited(all, o.limit)
+    page.departures = [l.row.clone() for l in all]
+    if o.json { return print_json(page)? }
+    if numbers.len() == 1 && page.stops.lookup("${numbers[0]}") is .Some(s) && !s.stop_name.is_empty() { title = s.stop_name }
+    print(departure_board(zone, "$title (${api_mode_name(mode)})", all, now()))?
+}
+
+/// PTV's numbers for the stops of one mode at the place a rider names.
+fn numbered_stops(o: Options, m: Mode, name: str) -> (str, Vec<i64>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let d = open(o)?
+    let (title, stops) = stops_at(d.t, name, m.feeds())?
+    let numbers: Vec<i64> = []
+    for s in stops {
+        let n = ptv_number(d.t.stops[s]).to_i64()
+        if n > 0 && !numbers.contains(n) { numbers.push(n) }
+    }
+    if numbers.is_empty() { fail Failed { why: "PTV has no live departures for \"$name\"" } }
+    (title, numbers)
+}
+
+fn by_time(a: Leaving, b: Leaving) -> std.Ordering {
+    (a.at() is .None).cmp(b.at() is .None).then((a.at() ?? 0).cmp(b.at() ?? 0)).then(a.row.route_label.cmp(b.row.route_label)).then(a.row.run_ref.cmp(b.row.run_ref)).then(a.row.trip_id.cmp(b.row.trip_id))
+}
+
+/// Takes in one of the API's answers, and gives back its departures.
+fn add_departures(mut page: NextPage, zone: time.TimeZone, a: ptv.api.Departures) -> Vec<Leaving> {
+    page.status = api_status(a.status)
+    for i in 0..a.stops.len() { page.stops.insert(a.stops.keys_view()[i].clone(), api_stop(a.stops.values_view()[i])) }
+    for i in 0..a.routes.len() { page.routes.insert(a.routes.keys_view()[i].clone(), api_line(a.routes.values_view()[i])) }
+    for i in 0..a.runs.len() { page.runs.insert(a.runs.keys_view()[i].clone(), api_run(a.runs.values_view()[i])) }
+    for i in 0..a.directions.len() { page.directions.insert(a.directions.keys_view()[i].clone(), api_direction(a.directions.values_view()[i])) }
+    for i in 0..a.disruptions.len() { page.disruptions.insert(a.disruptions.keys_view()[i].clone(), disruption(zone, a.disruptions.values_view()[i])) }
+    [leaving(page, zone, d) for d in a.departures]
+}
+
+fn leaving(page: NextPage, zone: time.TimeZone, d: ptv.api.Departure) -> Leaving {
+    let line = page.routes.lookup("${d.route_id}")
+    let label = if line is .Some(r) { if r.route_number.is_empty() { r.route_name.clone() } else { r.route_number.clone() } } else { "" }
+    let run = page.runs.lookup(d.run_ref)
+    let bound = if run is .Some(r) { r.destination_name.clone() } else { "" }
+    if bound.is_empty() { if page.directions.lookup("${d.direction_id}") is .Some(w) { bound = w.direction_name.clone() } }
+    let platform = tidy(d.platform_number)
+    let l = Leaving { planned: .None, expected: .None, row: NextRow {
+        stop_id: d.stop_id, ptv_stop_id: d.stop_id, route_id: d.route_id, ptv_route_id: d.route_id, run_id: d.run_id, run_ref: tidy(d.run_ref), ptv_run_ref: tidy(d.run_ref)
+        direction_id: d.direction_id, ptv_direction_id: d.direction_id, disruption_ids: d.disruption_ids.clone(), ptv_disruption_ids: d.disruption_ids.clone()
+        at_platform: d.at_platform, platform_number: if platform.is_empty() { .None } else { .Some(platform) }, flags: tidy(d.flags)
+        departure_sequence: d.departure_sequence, departure_note: tidy(d.departure_note)
+        route_label: if label.is_empty() { "${d.route_id}" } else { label }, towards: if bound.is_empty() { "-" } else { bound }
+    } }
+    let planned = read_time(d.scheduled_departure_utc ?? "")
+    let expected = read_time(d.estimated_departure_utc ?? "")
+    l.set_times(zone, planned, expected)
+    if planned is .Some(p) && expected is .Some(e) { l.row.service_status = lateness(e - p) }
+    l
+}
