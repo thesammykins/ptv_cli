@@ -15,3 +15,12 @@ The bundled snapshot is a normalized, selected subset of PTV Timetable API
 data and may be out of date. The PTV Timetable API Data is provided as is. Use
 of this data is your responsibility; determine whether it is suitable for
 your purposes.
+
+Suburb boundaries included in `core/suburbs/boundaries.blood`:
+
+Source: Vicmap Admin - Locality Polygon Aligned to Property, State of
+Victoria (Department of Transport and Planning), licensed under a Creative
+Commons Attribution 4.0 International Licence. Boundaries are simplified.
+
+Licence: https://creativecommons.org/licenses/by/4.0/
+Source: https://discover.data.vic.gov.au/dataset/vicmap-admin-locality-polygon-aligned-to-property

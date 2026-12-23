@@ -8,6 +8,8 @@ pub struct Timetable {
     pub first_day: i64
     pub days: u64
     pub stops: Vec<Stop>
+    pub places: Vec<Place>
+    pub suburbs: Vec<str>
     pub routes: Vec<Route>
     pub headsigns: Vec<str>
     /// A bit per covered day, `Timetable.day_words` words to a service.
@@ -104,6 +106,9 @@ pub fn build(raw: [u8]) -> Built fails { ptv.feed.Refused } {
     }
     for w in nearby(t.stops, ruled) { walks.add(w, false) }
     t.add_walks(walks.sorted())
+    let suburbs = ptv.suburbs.read() catch { _ => fail ptv.feed.Refused { mode: 0, table: "suburbs", line: 0, why: "came damaged with this program" } }
+    t.places = places(t.stops, suburbs)
+    t.suburbs = suburbs.names.clone()
     Built { timetable: t, skipped }
 }
 
@@ -154,7 +159,7 @@ fn covered(modes: [Mode]) -> (ptv.clock.Day, ptv.clock.Day) fails { ptv.feed.Ref
 
 fn Timetable.empty(first: ptv.clock.Day, days: u64) -> Timetable {
     Timetable {
-        first_day: first.n, days, stops: [], routes: [], headsigns: [], service_days: []
+        first_day: first.n, days, stops: [], places: [], suburbs: [], routes: [], headsigns: [], service_days: []
         pattern_route: [], calls_from: [0], calls: [], times_from: [0], times: []
         trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_headsign: []
         trip_id_from: [0], trip_ids: [], walks_from: [], walk_to: [], walk_seconds: [], rules: [], links: []

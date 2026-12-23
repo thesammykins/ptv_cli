@@ -1,0 +1,208 @@
+namespace ptv.place
+
+/// What a rider's words could mean. Places are numbered as in `Timetable.places`.
+pub enum Found {
+    One(u64)
+    /// Every place that fits equally well, so the rider has to say which.
+    Several(Vec<u64>)
+    Nothing
+}
+
+/// How well a place fits what was typed, best first. A slip is one wrong letter in a word.
+@derive(Copy, Eq, Ord)
+enum Fit {
+    /// The whole name, with or without the suburb. "Station" can be left off a railway station.
+    Exact
+    /// Part of the name and then the whole suburb.
+    NameAndSuburb
+    /// Part of the name, such as one street of a corner.
+    Name
+    /// Only the suburb.
+    Suburb
+    /// Part of the name, with the last word unfinished.
+    Unfinished
+    ExactWithSlips
+    NameWithSlips
+}
+
+/// Finds the places that fit a name, a PTV stop number or a stop ID. It never picks between
+/// places that fit equally well.
+pub fn find(t: ptv.pack.Timetable, text: str) -> Found {
+    if by_id(t, text.trim()) is .Some(p) { return .One(p) }
+    let typed = words(text)
+    if typed.is_empty() { return .Nothing }
+    let suburbs = [words(s) for s in t.suburbs]
+    let best: Option<Fit> = .None
+    let found: Vec<u64> = []
+    for i in 0..t.places.len() {
+        let .Some(fit) = fit_of(t.places[i], suburbs, typed) else { continue }
+        if best is .Some(b) {
+            if fit > b { continue }
+            if fit < b { found.clear() }
+        }
+        best = .Some(fit)
+        found.push(i)
+    }
+    if found.is_empty() { return .Nothing }
+    if found.len() == 1 { return .One(found[0]) }
+    let ordered = [(order(t, p, suburbs, typed), p) for p in found]
+    ordered.sort()
+    .Several([o.1 for o in ordered])
+}
+
+/// Where a rider coming off the street goes in, or where they come out: a station's entrances,
+/// or the stop itself.
+pub fn doors(t: ptv.pack.Timetable, place: u64) -> Vec<ptv.plan.Access> {
+    let open = [ptv.plan.Access { stop: s, seconds: 0 } for s in t.places[place].stops if t.stops[s].street]
+    if !open.is_empty() { return open }
+    [ptv.plan.Access { stop: s, seconds: 0 } for s in t.places[place].stops if t.stops[s].kind is .Platform]
+}
+
+/// A place's name with its suburb, such as "Church St/Bridge Rd, Richmond".
+pub fn title(t: ptv.pack.Timetable, place: u64) -> str {
+    let p = t.places[place]
+    if p.suburb is .Some(s) { "${p.name}, ${t.suburbs[s]}" } else { p.name.clone() }
+}
+
+fn by_id(t: ptv.pack.Timetable, id: str) -> Option<u64> {
+    let number = std.num.parse_u64(id) ?? 0
+    if number == 0 && !id.contains(":") { return .None }
+    for i in 0..t.places.len() {
+        for s in t.places[i].stops {
+            if t.stops[s].id == id { return .Some(i) }
+            if t.stops[s].number is .Some(n) && n.to_u64() == number { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// Railway stations first, then the suburb that was typed, then the other suburbs by name.
+fn order(t: ptv.pack.Timetable, place: u64, suburbs: [Vec<str>], typed: [str]) -> (bool, bool, str, str) {
+    let p = t.places[place]
+    let .Some(s) = p.suburb else { return (!p.railway, true, "", p.name.clone()) }
+    (!p.railway, !same(typed, suburbs[s], .Whole), t.suburbs[s].clone(), p.name.clone())
+}
+
+fn fit_of(p: ptv.pack.Place, suburbs: [Vec<str>], typed: [str]) -> Option<Fit> {
+    let parts = [words(s) for s in p.name.split("/")]
+    let streets = parts.len()
+    let whole: Vec<str> = []
+    for part in parts { for w in part { whole.push(w.clone()) } }
+    let suburb: Vec<str> = if p.suburb is .Some(s) { suburbs[s].clone() } else { [] }
+    if !suburb.is_empty() { parts.push(suburb.clone()) }
+    let short_name = if p.railway && whole[whole.len() - 1] == "station" { whole.len() - 1 } else { whole.len() }
+    let exact = [whole.view_of()[..short_name].to_vec(), whole.clone()]
+    if exact.any({ name => is_all(typed, name, suburb, .Whole) }) { return .Some(.Exact) }
+    if !suburb.is_empty() && typed.len() > suburb.len() {
+        let rest = typed.len() - suburb.len()
+        let ends = same(typed[rest..], suburb, .Whole)
+        if ends && covers(parts.view_of()[..streets], 0, typed[..rest], .Whole) { return .Some(.NameAndSuburb) }
+    }
+    if covers(parts, 0, typed, .Whole) {
+        return .Some(if covers(parts.view_of()[streets..], 0, typed, .Whole) && !covers(parts.view_of()[..streets], 0, typed, .Whole) { .Suburb } else { .Name })
+    }
+    if covers(parts, 0, typed, .Unfinished) { return .Some(.Unfinished) }
+    if exact.any({ name => is_all(typed, name, suburb, .Misspelt) }) { return .Some(.ExactWithSlips) }
+    if covers(parts, 0, typed, .Misspelt) { return .Some(.NameWithSlips) }
+    .None
+}
+
+/// Whether the rider typed the whole name, or the whole name and then the suburb.
+fn is_all(typed: [str], name: [str], suburb: [str], reading: Reading) -> bool {
+    if same(typed, name, reading) { return true }
+    if suburb.is_empty() || typed.len() != name.len() + suburb.len() { return false }
+    same(typed[..name.len()], name, reading) && same(typed[name.len()..], suburb, reading)
+}
+
+fn same(typed: [str], name: [str], reading: Reading) -> bool {
+    if typed.len() != name.len() { return false }
+    for i in 0..typed.len() { if !reads(typed[i], name[i], reading, false) { return false } }
+    true
+}
+
+@derive(Copy)
+enum Reading { Whole, Unfinished, Misspelt }
+
+/// Whether the typed words fit one part of the name, or split between the starts of several, so
+/// "bridge church st" fits "Bridge Rd/Church St" and "bridge st" doesn't. `used` has a bit for
+/// each part already spoken for.
+fn covers(parts: [Vec<str>], used: u64, typed: [str], reading: Reading) -> bool {
+    if typed.is_empty() { return true }
+    for p in 0..parts.len() {
+        if used >> p & 1 == 1 { continue }
+        for start in 0..parts[p].len() {
+            let run: u64 = 0
+            while run < typed.len() && start + run < parts[p].len() && reads(typed[run], parts[p][start + run], reading, run + 1 == typed.len()) { run += 1 }
+            if run == typed.len() && (start == 0 || used == 0) { return true }
+            if start > 0 { continue }
+            for length in 1..run + 1 {
+                if covers(parts, used | 1 << p, typed[length..], reading) { return true }
+            }
+        }
+    }
+    false
+}
+
+fn reads(typed: str, word: str, reading: Reading, last: bool) -> bool {
+    if typed == word { return true }
+    match reading {
+        .Whole => false
+        .Unfinished => last && word.starts_with(typed)
+        .Misspelt => one_slip(typed, word)
+    }
+}
+
+/// Whether one letter is wrong, missing, extra, or swapped with the next one.
+fn one_slip(a: str, b: str) -> bool {
+    if a.len() < 4 || b.len() < 4 { return false }
+    if a.len() > b.len() { return one_slip(b, a) }
+    if b.len() - a.len() > 1 { return false }
+    let x: [u8] = a
+    let y: [u8] = b
+    let i: u64 = 0
+    while i < x.len() && x[i] == y[i] { i += 1 }
+    if x.len() < y.len() { return x[i..].eq(y[i + 1..]) }
+    if i == x.len() || x[i + 1..].eq(y[i + 1..]) { return true }
+    i + 1 < x.len() && x[i] == y[i + 1] && x[i + 1] == y[i] && x[i + 2..].eq(y[i + 2..])
+}
+
+/// Splits text into lower-case words, with street types and the like in the feed's short forms.
+fn words(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let word = ""
+    // A tram stop's number, such as "#18", isn't part of its name.
+    let numbering = false
+    let lower = std.text.lower(text)
+    for c in lower.chars() {
+        if c == '\'' { continue }
+        if c == '#' { numbering = true }
+        if numbering && c != ' ' { continue }
+        numbering = false
+        if c < 128 && !std.text.is_ascii_alnum(c.to_u8()) {
+            if !word.is_empty() { found.push(short(word)) }
+            word = ""
+        } else {
+            std.text.push_char(mut word, c)
+        }
+    }
+    if !word.is_empty() { found.push(short(word)) }
+    // Riders and the feed both say "Railway Station" for "Station".
+    let kept: Vec<str> = []
+    for i in 0..found.len() {
+        if found[i] == "railway" && i + 1 < found.len() && found[i + 1] == "station" { continue }
+        kept.push(found[i].clone())
+    }
+    kept
+}
+
+const SHORT: [(str, str); 21] = [
+    ("street", "st"), ("saint", "st"), ("road", "rd"), ("avenue", "ave"), ("av", "ave"), ("drive", "dr"), ("parade", "pde")
+    ("highway", "hwy"), ("crescent", "cres"), ("court", "ct"), ("place", "pl"), ("lane", "ln"), ("boulevard", "bvd"), ("blvd", "bvd")
+    ("grove", "gr"), ("terrace", "tce"), ("square", "sq"), ("mount", "mt"), ("stn", "station")
+    ("close", "cl"), ("freeway", "fwy")
+]
+
+fn short(word: str) -> str {
+    for pair in SHORT { if pair.0 == word { return pair.1.clone() } }
+    word.clone()
+}

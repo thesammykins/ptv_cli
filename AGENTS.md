@@ -2,10 +2,12 @@
 
 `ptv` is a Go CLI for Victorian public transport. It answers from a local SQLite copy of the Transport Victoria GTFS Schedule feed, and adds live data from GTFS Realtime and the PTV Timetable API v3 when their credentials are present.
 
-`ptv` is moving to Blood. `core/` holds the new feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), which is one file that replaces the SQLite database, and the trip planner (`plan/`). Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change. The Go code still ships, and it is the reference the Blood code is checked against until the Blood commands replace it.
+`ptv` is moving to Blood. `core/` holds the new feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), which is one file that replaces the SQLite database, the place finder (`place/`), Victoria's suburb boundaries (`suburbs/`) and the trip planner (`plan/`). Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change. The Go code still ships, and it is the reference the Blood code is checked against until the Blood commands replace it.
 
 ## Blood
 
+- A place is a station with everything in it, or the stops on every side of a corner. `core/pack/places.blood` groups them by parent station, shared stop ID and PTV stop number, then by name within 250 m. Its ID is PTV's stop number.
+- `core/suburbs/boundaries.blood` is generated. Run `python3 tools/suburbs/main.py` to refresh it from Vicmap instead of editing it.
 - `tools/install-blood.sh` installs the compiler that `workspace.blood` pins. `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD.
 - Run `blood check` and `blood lint` from the repository root. A machine without the locked packages needs `blood pkg fetch` first. `blood guide` documents the language offline, and `blood map --sig 'csv.*'` lists a package's functions.
 - Blood has no compatibility promise before 1.0. Changing the pin means changing `workspace.blood`, `tools/install-blood.sh` and `package.lock` together.

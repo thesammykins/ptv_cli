@@ -1,0 +1,110 @@
+namespace ptv.suburbs
+
+/// Victoria's suburbs and towns, for saying which "Church St" is which.
+pub struct Suburbs {
+    pub names: Vec<str>
+    priv shapes: Vec<Shape>
+}
+
+/// A suburb's edges, in twenty-thousandths of a degree east of 140 and north of -40.
+struct Shape {
+    west: i64
+    south: i64
+    east: i64
+    north: i64
+    /// The outside first, then any holes. The last point joins the first.
+    rings: Vec<Vec<(i64, i64)>>
+}
+
+const UNITS_PER_DEGREE: f64 = 20_000.0
+
+/// How far outside every boundary a stop can be and still count, about 500 metres. Simplified
+/// boundaries leave slivers between suburbs, and piers stick out past the coast.
+const REACH: f64 = 90.0
+
+/// Unpacks the boundaries that `tools/suburbs/main.py` wrote.
+pub fn read() -> Suburbs fails { std.Malformed } {
+    let bytes = std.enc.base64_decode_vec(BOUNDARIES, .Standard)?
+    let at: u64 = 0
+    let s = Suburbs { names: [], shapes: [] }
+    for _ in 0..number(bytes, mut at) {
+        let length = number(bytes, mut at)
+        s.names.push(std.bytes.to_str(bytes.view_of()[at..at + length])?)
+        at += length
+        let shape = Shape { west: std.i64.MAX, south: std.i64.MAX, east: std.i64.MIN, north: std.i64.MIN, rings: [] }
+        for _ in 0..number(bytes, mut at) {
+            let ring: Vec<(i64, i64)> = []
+            let x: i64 = 0
+            let y: i64 = 0
+            for _ in 0..number(bytes, mut at) {
+                x += signed(number(bytes, mut at))
+                y += signed(number(bytes, mut at))
+                ring.push((x, y))
+                shape.west = std.num.min(shape.west, x)
+                shape.east = std.num.max(shape.east, x)
+                shape.south = std.num.min(shape.south, y)
+                shape.north = std.num.max(shape.north, y)
+            }
+            shape.rings.push(move ring)
+        }
+        s.shapes.push(move shape)
+    }
+    s
+}
+
+/// The suburb a point is in, or `.None` outside Victoria.
+pub fn Suburbs.around(s: Suburbs, lat: f64, lon: f64) -> Option<u64> {
+    let x = (lon - 140.0) * UNITS_PER_DEGREE
+    let y = (lat + 40.0) * UNITS_PER_DEGREE
+    let nearest: Option<u64> = .None
+    let least = REACH
+    for i in 0..s.shapes.len() {
+        let near = x >= s.shapes[i].west.to_f64() - least && x <= s.shapes[i].east.to_f64() + least
+            && y >= s.shapes[i].south.to_f64() - least && y <= s.shapes[i].north.to_f64() + least
+        if !near { continue }
+        let away = s.shapes[i].distance(x, y)
+        if away == 0.0 { return .Some(i) }
+        if away < least {
+            least = away
+            nearest = .Some(i)
+        }
+    }
+    nearest
+}
+
+/// How far a point is from a shape's edge, or 0 inside it.
+fn Shape.distance(s: Shape, x: f64, y: f64) -> f64 {
+    let inside = false
+    let least = std.f64.MAX
+    for ring in s.rings {
+        let from = ring[ring.len() - 1]
+        for to in ring {
+            let (ax, ay) = (from.0.to_f64(), from.1.to_f64())
+            let (bx, by) = (to.0.to_f64(), to.1.to_f64())
+            if (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax { inside = !inside }
+            let long = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
+            let along = if long == 0.0 { 0.0 } else { std.num.clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / long, 0.0, 1.0) }
+            let dx = x - ax - along * (bx - ax)
+            let dy = y - ay - along * (by - ay)
+            least = std.num.min(least, dx * dx + dy * dy)
+            from = to
+        }
+    }
+    if inside { 0.0 } else { least.sqrt() }
+}
+
+/// Seven bits at a time, smallest first. The top bit says another byte follows.
+fn number(bytes: [u8], mut at: u64) -> u64 {
+    let n: u64 = 0
+    let shift: u64 = 0
+    loop {
+        let b = bytes[at].to_u64()
+        at += 1
+        n |= (b & 127) << shift
+        if b < 128 { return n }
+        shift += 7
+    }
+}
+
+/// Even numbers count up from 0, and odd ones down from -1.
+fn signed(n: u64) -> i64 { if n & 1 == 0 { (n >> 1).to_i64() } else { -(n >> 1).to_i64() - 1 } }

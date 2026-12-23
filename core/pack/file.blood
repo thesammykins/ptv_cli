@@ -3,7 +3,7 @@ namespace ptv.pack
 const MAGIC: [u8; 8] = b"ptv-pack"
 
 /// Raise this whenever `Timetable` or a type inside it changes, because the file has no field names.
-const FORMAT: u8 = 1
+const FORMAT: u8 = 2
 
 const MAX_BYTES: u64 = 134_217_728
 
@@ -61,6 +61,10 @@ fn Timetable.consistent(t: Timetable) -> bool {
         && below(t.walk_to, stops)
     if !lists { return false }
     for s in t.stops { if !within(s.parent, stops) { return false } }
+    for p in t.places {
+        if p.stops.is_empty() || !within(p.suburb, t.suburbs.len()) { return false }
+        for s in p.stops { if s >= stops { return false } }
+    }
     for c in t.calls { if (c >> 4).to_u64() >= stops { return false } }
     for p in 0..patterns {
         let calls = (t.calls_from[p + 1] - t.calls_from[p]).to_u64()

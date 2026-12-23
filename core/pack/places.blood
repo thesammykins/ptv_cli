@@ -1,0 +1,138 @@
+namespace ptv.pack
+
+/// Somewhere a rider would name as one place: a station and everything in it, or the stops
+/// on every side of a street corner.
+@derive(bind.Pack)
+pub struct Place {
+    /// PTV's own number for the stop, which stays the same from week to week, or the feed's
+    /// ID where it gives no number.
+    pub id: str
+    pub name: str
+    /// An entry in `Timetable.suburbs`, or `.None` outside Victoria.
+    pub suburb: Option<u64>
+    /// Whether trains stop here.
+    pub railway: bool
+    pub at: Point
+    pub stops: Vec<u64>
+}
+
+/// Groups every stop into the place it belongs to.
+pub fn places(stops: [Stop], suburbs: ptv.suburbs.Suburbs) -> Vec<Place> {
+    let up: Vec<u64> = [i for i in 0..stops.len()]
+    let published: Map<str, u64> = Map.new()
+    let numbered: Map<u32, u64> = Map.new()
+    let corners: Map<str, Vec<u64>> = Map.new()
+    for i in 0..stops.len() {
+        if stops[i].parent is .Some(p) { join(mut up, i, p) }
+        // The modes share one set of IDs, so the same ID in two of them is the same stop.
+        let id = after_mode(stops[i].id)
+        if published.lookup(id) is .Some(same) { join(mut up, i, same) } else { published.insert(move id, i) }
+        if stops[i].number is .Some(n) {
+            if numbered.lookup(n) is .Some(same) { join(mut up, i, same) } else { numbered.insert(n, i) }
+        }
+        if stops[i].kind is .Platform | .Station { corners.push_entry(corner(stops[i].name), i) }
+    }
+    // Trams and buses number the same corner separately.
+    for here in corners.values_view() {
+        for i in 1..here.len() {
+            for j in 0..i {
+                let (a, b) = (here[i], here[j])
+                if root(mut up, a) == root(mut up, b) { continue }
+                if stops[a].at is .Some(x) && stops[b].at is .Some(y) && distance(x, y) <= NEARBY_METRES { join(mut up, a, b) }
+            }
+        }
+    }
+    let groups: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..stops.len() { groups.push_entry(root(mut up, i), i) }
+    let found: Vec<Place> = []
+    for group in groups.values_view() {
+        if place_of(stops, group, suburbs) is .Some(p) { found.push(move p) }
+    }
+    found
+}
+
+fn place_of(stops: [Stop], group: [u64], suburbs: ptv.suburbs.Suburbs) -> Option<Place> {
+    let railway = false
+    let number: Option<u32> = .None
+    let names: Map<str, u64> = Map.new()
+    let station: Option<u64> = .None
+    let sum = Point { lat: 0.0, lon: 0.0 }
+    let count: f64 = 0.0
+    for i in group {
+        let s = stops[i]
+        let rail = s.id.starts_with("1:") || s.id.starts_with("2:") || s.id.starts_with("10:")
+        railway = railway || rail
+        if rail && s.kind is .Station && station is .None { station = .Some(i) }
+        if s.number is .Some(n) { number = .Some(std.num.min(n, number ?? n)) }
+        if !(s.kind is .Platform) { continue }
+        if s.at is .Some(p) {
+            sum = Point { lat: sum.lat + p.lat, lon: sum.lon + p.lon }
+            count += 1.0
+        }
+        if !s.name.contains("Replacement") { names.insert(riders_name(s.name), (names.lookup(riders_name(s.name)) ?? 0) + 1) }
+    }
+    if count == 0.0 { return .None }
+    let at = Point { lat: sum.lat / count, lon: sum.lon / count }
+    let name = riders_name(stops[group[0]].name)
+    if station is .Some(i) {
+        name = riders_name(stops[i].name)
+        if stops[i].at is .Some(p) { at = p }
+    } else {
+        let most: u64 = 0
+        names.for_each { n, times =>
+            if times > most {
+                most = times
+                name = n.clone()
+            }
+        }
+    }
+    let id = if number is .Some(n) { "$n" } else { stops[group[0]].id.clone() }
+    .Some(Place { id, name, suburb: suburbs.around(at.lat, at.lon), railway, at, stops: group.to_vec() })
+}
+
+/// A stop's name as riders say it, without the tram stop number at either end.
+fn riders_name(name: str) -> str {
+    let words = [w.clone() for w in name.replace("Railway Station", "Station").split(" ") if !w.is_empty()]
+    if words.len() > 1 && words[words.len() - 1].starts_with("#") { words.truncate(words.len() - 1) }
+    // Some names end by repeating the suburb in brackets.
+    let bracket = words.len()
+    for i in 1..words.len() { if words[i].starts_with("(") { bracket = std.num.min(bracket, i) } }
+    if words.len() > 0 && words[words.len() - 1].ends_with(")") { words.truncate(bracket) }
+    let text = std.text.join(words, " ")
+    let dash = text.find("-") catch { NotFound => return text }
+    let digits = false
+    for i in 0..dash {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' { digits = true } else if c < 'A' || c > 'Z' { return text }
+    }
+    if !digits || dash + 1 >= text.len() || text.byte(dash + 1) < 'A' { return text }
+    text[dash + 1..text.len()].clone()
+}
+
+/// The same for each stop at a corner, whichever street its name puts first.
+fn corner(name: str) -> str {
+    let streets = [std.text.lower(s.trim()) for s in riders_name(name).split("/")]
+    streets.sort()
+    std.text.join(streets, "/")
+}
+
+fn after_mode(id: str) -> str {
+    let colon = id.find(":") catch { NotFound => return id.clone() }
+    id[colon + 1..id.len()].clone()
+}
+
+fn root(mut up: Vec<u64>, i: u64) -> u64 {
+    let at = i
+    while up[at] != at {
+        up[at] = up[up[at]]
+        at = up[at]
+    }
+    at
+}
+
+fn join(mut up: Vec<u64>, a: u64, b: u64) {
+    let from = root(mut up, a)
+    let to = root(mut up, b)
+    // The lower one leads, so a group is always in the order of its first stop.
+    if from < to { up[to] = from } else { up[from] = to }
+}

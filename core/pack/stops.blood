@@ -5,6 +5,8 @@ namespace ptv.pack
 pub struct Stop {
     /// The mode's number and the published ID, such as `2:11212`, because modes reuse IDs.
     pub id: str
+    /// PTV's number for the stop, which its Timetable API uses. Stops at one corner share it.
+    pub number: Option<u32>
     pub name: str
     pub at: Option<Point>
     pub kind: StopKind
@@ -41,6 +43,7 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
     let location_type = t.column("location_type")
     let parent_station = t.column("parent_station")
     let stop_access = t.column("stop_access")
+    let stop_url = t.column("stop_url")
     let s = Stops { ids: Map.new(), all: [], direct: [] }
     let parents: Vec<str> = []
     while t.next()? {
@@ -60,7 +63,7 @@ pub fn read_stops(f: ptv.feed.Folder) -> Stops fails { ptv.feed.Refused } {
         }
         if kind is .Entrance | .Junction | .BoardingArea && parent.is_empty() { fail t.refused("has no parent_station") }
         if kind is .Station && !parent.is_empty() { fail t.refused("puts a station inside another") }
-        s.all.push(Stop { id: "${f.mode}:$key", name: title, at, kind, parent: .None, street: false })
+        s.all.push(Stop { id: "${f.mode}:$key", number: stop_number(t.text(stop_url)), name: title, at, kind, parent: .None, street: false })
         s.ids.insert(move key, s.all.len() - 1)
         s.direct.push(access == 1)
         parents.push(move parent)
@@ -94,6 +97,21 @@ pub fn Stops.open_to_street(mut s: Stops, mapped: Set<u64>) {
         }
         s.all[i].street = street && s.all[i].at.is_some()
     }
+}
+
+/// The feed gives PTV's number only inside a link, such as `https://transport.vic.gov.au/stop/1071/`.
+fn stop_number(link: [u8]) -> Option<u32> {
+    let mark: [u8] = b"/stop/"
+    for i in 0..link.len() {
+        if i + mark.len() >= link.len() || !link[i..i + mark.len()].eq(mark) { continue }
+        let n: u32 = 0
+        for c in link[i + mark.len()..] {
+            if c < '0' || c > '9' || n > 100_000_000 { break }
+            n = n * 10 + (c - '0').to_u32()
+        }
+        return if n == 0 { .None } else { .Some(n) }
+    }
+    .None
 }
 
 fn kind_of(location_type: u64) -> StopKind {
