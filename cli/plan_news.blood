@@ -169,7 +169,8 @@ struct Trouble {
 
 fn Trouble.of(r: ptv.plan.Ride, why: str) -> Trouble { Trouble { why: why.clone(), trip: r.trip, day: r.day } }
 
-fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadline: Option<i64>) -> Option<Trouble> {
+/// What stops a rider from making this trip with `spare` seconds to spare at each change.
+fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadline: Option<i64>, spare: i64) -> Option<Trouble> {
     let before: Option<(ptv.plan.Ride, i64)> = .None
     let walk: i64 = 0
     for i in 0..c.j.legs.len() {
@@ -180,7 +181,7 @@ fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadlin
         if x.skips { return .Some(Trouble.of(r, "Its $name won't stop where you need it.")) }
         if before is .Some((last, late)) {
             // The rider can still take the first one, so it's the one they would miss that is no use.
-            let missed = !r.stay && last.arrive + late + walk > r.depart + (x.on ?? 0)
+            let missed = !r.stay && last.arrive + late + walk + spare > r.depart + (x.on ?? 0)
             if missed { return .Some(Trouble.of(r, if late >= MINUTE { "Its ${vehicle_name(t, last.trip)} is ${late / MINUTE} min late, so you'd miss the $name." } else { "The $name is leaving early, so you'd miss it." })) }
         }
         before = .Some((r, x.off ?? 0))
@@ -191,6 +192,25 @@ fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadlin
     if c.arrives() / MINUTE <= end / MINUTE { return .None }
     .Some(Trouble.of(last, "Its ${vehicle_name(t, last.trip)} is running late, so you'd arrive at ${hour_minute(zone, c.arrives())}."))
 }
+
+/// Seconds to spare at each change, going by live times.
+fn Choice.spares(c: Choice) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let ready: Option<i64> = .None
+    for i in 0..c.j.legs.len() {
+        match c.j.legs[i] {
+            .Walk(w) => if ready is .Some(at) { ready = .Some(at + w.arrive - w.depart) }
+            .Ride(r) => {
+                if ready is .Some(at) && !r.stay { out.push(r.depart + (c.legs[i].on ?? 0) - at) }
+                ready = .Some(r.arrive + (c.legs[i].off ?? 0))
+            }
+        }
+    }
+    out
+}
+
+/// Whether a small delay would make the rider miss a change.
+fn Choice.is_tight(c: Choice) -> bool { c.spares().any({ s => s < ENOUGH_SPARE }) }
 
 /// When the trip should really end, going by the last vehicle's delay.
 fn Choice.arrives(c: Choice) -> i64 {

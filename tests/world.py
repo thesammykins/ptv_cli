@@ -105,6 +105,8 @@ LINES = [
     Line(TRAM, "03-1--1-S", "vic-03-1", "South Melbourne Beach", 0, [5, 35], [("302078", 0, 0), ("2325", 20, 20)]),
     Line(BUS, "21-753--1-E", "vic-04-753", "Bayswater Station", 0, [19, 49], [("5001", 0, 0), ("5002", 24, 24)]),
     Line(BUS, "21-693--1-E", "vic-04-693", "Belgrave Station", 0, [14, 44], [("5002", 0, 0), ("5003", 29, 29)]),
+    # An easier change from the 09:19 bus than the 09:44 is.
+    Line(BUS, "21-693--2-E", "vic-04-693", "Belgrave Station", 0, [50], [("5002", 0, 0), ("5003", 29, 29)], first=9, last=9),
     # No changes, but 12 minutes slower than two buses in the morning and 52 in the afternoon.
     Line(BUS, "21-688--1-E", "vic-04-688", "Belgrave Station", 0, [15], [("5001", 0, 0), ("5003", 70, 70)], first=8, last=10),
     Line(BUS, "21-688--2-E", "vic-04-688", "Belgrave Station", 0, [15], [("5001", 0, 0), ("5003", 110, 110)], first=14, last=16),

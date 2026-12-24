@@ -106,12 +106,19 @@ fn Sheet.summary(s: Sheet, c: Choice, number: u64, lines: str) -> str {
     let walked = c.walked()
     let walk = if walked >= NOTABLE_WALK { "$walked min walk" } else { "" }
     let changes = some(c.j.changes, "change")
+    // An open trip says so at the change itself.
+    let tight = ""
+    if c.is_tight() && !lines.is_empty() {
+        let least = std.i64.MAX
+        for x in c.spares() { least = std.num.min(least, x) }
+        tight = s.ink.warn(to_spare(least))
+    }
     if s.ink.narrow() {
-        let out = "${s.ink.line(0, 3, times)}${s.ink.line(3, 0, s.ink.dim("$changes${if walk.is_empty() { "" } else { ", $walk" }}"))}"
+        let out = "${s.ink.line(0, 3, times)}${s.ink.line(3, 0, "${s.ink.dim("$changes${if walk.is_empty() { "" } else { ", $walk" }}${if tight.is_empty() { "" } else { ", " }}")}$tight")}"
         if !lines.is_empty() { out.push(s.ink.line(3, 0, s.ink.dim(lines))) }
         return out
     }
-    s.ink.line(0, 3, "$times   $changes${if walk.is_empty() { "" } else { "   $walk" }}${if lines.is_empty() { "" } else { "   ${s.ink.dim(lines)}" }}")
+    s.ink.line(0, 3, "$times   $changes${if walk.is_empty() { "" } else { "   $walk" }}${if tight.is_empty() { "" } else { "   $tight" }}${if lines.is_empty() { "" } else { "   ${s.ink.dim(lines)}" }}")
 }
 
 /// Such as `Wed ` before the time of a trip that isn't on the day it seems to be.
@@ -121,6 +128,8 @@ fn other_day(day: ptv.clock.Day, usual: ptv.clock.Day) -> str { if day.n == usua
 fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: Choice) -> str {
     let out = ""
     let all = c.parts(t)
+    let spares = c.spares()
+    let change: u64 = 0
     for i in 0..all.len() {
         let p = all[i]
         let next: Option<view Part> = if i + 1 < all.len() { .Some(all[i + 1]) } else { .None }
@@ -146,9 +155,10 @@ fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: Choice) -> str {
         let after = if walk > 0 || (next is .Some(n) && !n.ride) { i + 2 } else { i + 1 }
         if after < all.len() {
             let ride = all[after]
-            let spare = std.num.max(0, minutes(p.arrive + (p.off ?? 0), ride.depart + (ride.on ?? 0)) - walk)
+            let spare = spares[change]
+            change += 1
             let to = if same_stop(t, p.to, ride.from) { platform_or_stop(t, ride.from) } else if platform_of(t, ride.from).starts_with("Bay") { platform_of(t, ride.from) } else { stop_name(t, ride.from, "") }
-            let tight = if spare <= 1 { ", ${s.ink.warn("$spare min to spare")}" } else { "" }
+            let tight = if spare < ENOUGH_SPARE { ", ${s.ink.warn(to_spare(spare))}" } else { "" }
             out.push(s.at(p.arrive, "$here${if walk > 0 { ", walk $walk min to $to" } else { "" }}$tight"))
         } else if walk > 0 && next is .Some(n) {
             out.push(s.at(p.arrive, "$here, walk $walk min to ${if same_stop(t, p.to, n.to) { "the street" } else { stop_name(t, n.to, s.to_name) }}"))
@@ -249,6 +259,8 @@ fn how_long(all: i64) -> str {
     if all < 60 { return "$all min" }
     "${all / 60} h${if all % 60 == 0 { "" } else { " ${all % 60} min" }}"
 }
+
+fn to_spare(seconds: i64) -> str { "${seconds / MINUTE} min to spare" }
 
 /// Such as `no changes`, `1 change` or `2 changes`.
 fn some(count: u64, one: str) -> str { if count == 0 { "no ${one}s" } else if count == 1 { "1 $one" } else { "$count ${one}s" } }

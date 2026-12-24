@@ -173,6 +173,9 @@ const NEWS_REACH: i64 = 3 * HOUR
 /// How many times to look again when live news rules a trip out.
 const MOST_LOOKS: u64 = 4
 
+/// Seconds to spare at every change before a trip can come first.
+const ENOUGH_SPARE: i64 = 2 * MINUTE
+
 fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let zone = melbourne()?
     let radius = read_metres(a.radius)?
@@ -222,41 +225,53 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     let lost: Vec<Lost> = []
     let used: Vec<u64> = []
     let wanted: Vec<ptv.realtime.Feed> = []
-    for look in 0..=MOST_LOOKS {
-        // A feed that isn't working only matters to a trip that uses it. Each look can turn up
-        // trips on networks that the ones before it didn't.
-        let heard = wanted.len()
-        if !feeds.is_empty() {
-            for j in found { for leg in j.legs { if leg is .Ride(r) { used.push(route_of(d.t, r.trip).mode) } } }
-            wanted = feeds_for(used, .TripUpdates)
+    // When the best trip has a tight change, look again for the best without one.
+    for spare in [0i64, ENOUGH_SPARE] {
+        if spare > 0 {
+            if choices.is_empty() || !choices[0].is_tight() { break }
+            q.spare = spare.to_u32()
+            found = journeys(d.t, zone, q)?
         }
-        let more = wanted.len() > heard
-        if more {
-            news.radio = if key is .None { Radio.off(wanted) } else {
-                let theirs: Vec<Result<Answer, Failed>> = []
-                for w in wanted { if feeds.find_index({ f => f.id == w.id }) is .Some(i) { theirs.push(answers[i].clone()) } }
-                Radio.of(wanted, theirs)
+        let fit: Vec<Choice> = []
+        for look in 0..=MOST_LOOKS {
+            // A feed that isn't working only matters to a trip that uses it. Each look can turn up
+            // trips on networks that the ones before it didn't.
+            let heard = wanted.len()
+            if !feeds.is_empty() {
+                for j in found { for leg in j.legs { if leg is .Ride(r) { used.push(route_of(d.t, r.trip).mode) } } }
+                wanted = feeds_for(used, .TripUpdates)
             }
+            let more = wanted.len() > heard
+            if more {
+                news.radio = if key is .None { Radio.off(wanted) } else {
+                    let theirs: Vec<Result<Answer, Failed>> = []
+                    for w in wanted { if feeds.find_index({ f => f.id == w.id }) is .Some(i) { theirs.push(answers[i].clone()) } }
+                    Radio.of(wanted, theirs)
+                }
+            }
+            let good: Vec<Choice> = []
+            let ruled_out = q.without.len()
+            // The planner gives the best trip last.
+            for n in 1..=found.len() {
+                let j = found[found.len() - n]
+                let c = news.about(d.t, zone, j)
+                let .Some(x) = c.trouble(d.t, zone, if by { .Some(asked) } else { .None }, spare) else { good.push(move c); continue }
+                q.without.push((x.trip, x.day))
+                // Later looks only turn up trips that the timetable alone wouldn't have offered.
+                if spare == 0 && look == 0 && !lost.any({ l => l.depart == j.depart && l.why == x.why }) { lost.push(Lost { depart: j.depart, arrive: j.arrive, why: x.why.clone() }) }
+            }
+            if !good.is_empty() { fit = good }
+            if q.without.len() == ruled_out || look == MOST_LOOKS { break }
+            if more { q.without.append_move(news.radio.cancelled(d.t)) }
+            found = journeys(d.t, zone, q)?
+            if found.is_empty() { break }
         }
-        let good: Vec<Choice> = []
-        let ruled_out = q.without.len()
-        // The planner gives the best trip last.
-        for n in 1..=found.len() {
-            let j = found[found.len() - n]
-            let c = news.about(d.t, zone, j)
-            let .Some(x) = c.trouble(d.t, zone, if by { .Some(asked) } else { .None }) else { good.push(move c); continue }
-            q.without.push((x.trip, x.day))
-            // Later looks only turn up trips that the timetable alone wouldn't have offered.
-            if look == 0 && !lost.any({ l => l.depart == j.depart && l.why == x.why }) { lost.push(Lost { depart: j.depart, arrive: j.arrive, why: x.why.clone() }) }
-        }
-        if !good.is_empty() { choices = good }
-        if q.without.len() == ruled_out || look == MOST_LOOKS { break }
-        if more { q.without.append_move(news.radio.cancelled(d.t)) }
-        found = journeys(d.t, zone, q)?
-        if found.is_empty() { break }
+        choices.retain { c => !fit.any({ x => x.is_as_good(c) }) }
+        choices.append_move(fit)
+        choices.sort_by { x, y => x.compare(y, by) }
     }
+    choices.sort_by { x, y => x.is_tight().cmp(y.is_tight()).then(x.compare(y, by)) }
     for w in news.radio.warnings { page.warnings.push(w.clone()) }
-    best_first(mut choices, by)
     // Another trip at the same times leaves nothing to explain.
     lost.retain { l => !choices.any({ c => c.j.depart / MINUTE == l.depart / MINUTE && c.j.arrive / MINUTE == l.arrive / MINUTE }) }
     let gone = ["${lost_trip(zone, l, choices)} ${l.why}" for l in lost]
@@ -307,8 +322,13 @@ fn lost_trip(zone: time.TimeZone, l: Lost, choices: [Choice]) -> str {
 }
 
 /// The best trip gets there first, or leaves last when there is a time to be there by.
-fn best_first(mut all: Vec<Choice>, by: bool) {
-    all.sort_by { x, y => if by { y.j.depart.cmp(x.j.depart).then(x.arrives().cmp(y.arrives())) } else { x.arrives().cmp(y.arrives()).then(y.j.depart.cmp(x.j.depart)) } }
+fn Choice.compare(x: Choice, y: Choice, by: bool) -> std.Ordering {
+    if by { y.j.depart.cmp(x.j.depart).then(x.arrives().cmp(y.arrives())) } else { x.arrives().cmp(y.arrives()).then(y.j.depart.cmp(x.j.depart)) }
+}
+
+/// Whether a trip is no worse than another in any way that a rider would choose by.
+fn Choice.is_as_good(c: Choice, other: Choice) -> bool {
+    c.arrives() <= other.arrives() && c.j.depart >= other.j.depart && c.j.changes <= other.j.changes && c.walked() <= other.walked()
 }
 
 fn journeys(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query) -> Vec<ptv.plan.Journey> fails { Failed } {

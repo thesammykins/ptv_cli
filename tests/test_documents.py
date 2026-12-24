@@ -41,6 +41,7 @@ COMMANDS = {
     "auth opendata check": ["auth", "opendata", "check"],
     "plan": ["plan", GWY, RMD],
     "plan choices": ["plan", "Glen Waverley Station/Railway Pde", "Belgrave Station/Belgrave-Gembrook Rd", "--stops"],
+    "plan second choice": ["plan", "Glen Waverley Station/Railway Pde", "Belgrave Station/Belgrave-Gembrook Rd", "--choice", "2"],
     "plan walk": ["plan", "Scoresby Rd/Ferntree Gully Rd", RMD],
     "plan stay on": ["plan", "Belgrave Station", GWY],
     "plan arrive by": ["plan", GWY, RMD, "--arrive-by", "09:30"],

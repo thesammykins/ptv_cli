@@ -160,7 +160,9 @@ ptv plan "Flinders Street" "Box Hill" --choice 2 --stops
 ```
 
 `plan` opens the best trip and gives one line to each other trip worth taking.
-`--choice 2` opens the second. When you're leaving within 3 hours and have an
+`--choice 2` opens the second. The best trip gets there first with at least 2
+minutes to spare at every change. A sooner one with a tighter change is listed
+after it, with the time you'd have. When you're leaving within 3 hours and have an
 Open Data key, it follows live delays and drops trips that are cancelled or would
 miss a connection. When buses replace a train on the way, it says so first.
 

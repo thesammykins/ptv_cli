@@ -63,9 +63,9 @@ def test_bad_times(plan, args, why):
 
 
 def test_changing(plan):
-    # The bus reaches the corner at 08:43 and the next leaves it at 08:44. By train it is 09:42.
-    page = plan(BUSES[0], BUSES[1]).json
-    assert told(page) == ["08:19 753 08:43", "08:44 693 09:13"] and page["transfers"] == 1
+    # No bus goes there directly in the evening. The trains leave 3 minutes to change at Flinders Street.
+    page = plan(*BUSES, "--depart", "18:02").json
+    assert told(page) == ["18:10 Glen Waverley 18:42", "18:45 Belgrave 19:42"] and page["transfers"] == 1
 
 
 def test_walking_between_rides(plan):
@@ -74,11 +74,14 @@ def test_walking_between_rides(plan):
     assert told(page) == ["08:14 693 08:43", "09:05 Belgrave 09:55"] and [leg["walk"] for leg in page["legs"]] == [False, True, False]
 
 
-def test_staying_on_board(plan):
+def test_staying_on_board(plan, ptv):
     # The 08:05 from Belgrave turns into the 09:00 to Glen Waverley.
     page = plan(BEG, GWY).json
     assert told(page) == ["08:05 Belgrave 09:00", "09:00 Glen Waverley 09:32"]
     assert page["transfers"] == 0 and [leg.get("stay_onboard") for leg in page["legs"] if not leg["walk"]] == [None, True]
+    # Staying on isn't a change, so only the one after it has to leave enough time: 17 minutes for the 09:49 bus.
+    out = ptv("plan", "--no-disruptions", BEG, "Scoresby Rd/Ferntree Gully Rd").out
+    assert "Stay on at Flinders Street" in out and "753 bus" in out and "to spare" not in out
 
 
 @pytest.mark.parametrize("asked, depart, arrive", [
@@ -174,9 +177,31 @@ def test_a_missed_connection(live, news):
     r = news(*BUSES)
     assert "The 08:19 trip won't make it. Its bus is 4 min late, so you'd miss the 08:44 bus." in r.err
     assert told(r.json)[-1] != "08:44 693 09:13" and r.json["arrive"] > "2026-12-24T09:13"
-    # The next bus is late too, so the rider catches it after all.
+    # The next bus is late too, so the rider catches it after all, with 1 minute to spare and then 2.
+    quick, direct = ["08:19 753 08:43", "08:44 693 09:13"], ["08:15 688 09:25"]
     live.site.live.trip("bus", "21-693--1-E-0844", TODAY, [(1, "5002", None, 240)])
-    assert told(news(*BUSES).json) == ["08:19 753 08:43", "08:44 693 09:13"]
+    assert trips(news(*BUSES)) == [direct, quick]
+    live.site.live.trips["bus"].pop()
+    live.site.live.trip("bus", "21-693--1-E-0844", TODAY, [(1, "5002", None, 300)])
+    assert trips(news(*BUSES)) == [quick, direct]
+
+
+def test_a_delay_that_makes_a_change_tight(live, news):
+    # The bus is due at 08:43, 65 metres from a train at 09:05. It's running 20 minutes late.
+    ends = ("Scoresby Rd/Ferntree Gully Rd", RMD)
+    live.site.live.trip("bus", "21-693--1-E-0814", TODAY, [(1, "5002", None, 1200), (2, "5003", 1200, None)])
+    r = news(*ends)
+    assert trips(r) == [["08:14 693 08:43", "10:05 Belgrave 10:55"], ["08:14 693 08:43", "09:05 Belgrave 09:55"]]
+    assert "won't make it" not in r.err
+
+
+def test_an_earlier_bus_makes_the_same_change_easy(live, news):
+    # Without the trains, the 07:49 bus is the last that leaves time to change to the 08:44.
+    live.site.live.trip("metro", "02-GWY--1-U-0750", TODAY, state=3)
+    r = news(*BUSES, "--arrive-by", "09:20")
+    assert trips(r) == [["07:49 753 08:13", "08:44 693 09:13"], ["08:19 753 08:43", "08:44 693 09:13"]]
+    # Nobody needs to hear about a train that was only looked at to find an easier trip.
+    assert "won't make it" not in r.err
 
 
 def test_too_late_for_the_deadline(live, news):
@@ -224,17 +249,30 @@ def test_no_notice_is_no_news(ptv, plan):
 
 
 def test_choices(plan, ptv):
+    # Two buses are sooner, but only 1 minute apart.
     quick, direct = ["08:19 753 08:43", "08:44 693 09:13"], ["08:15 688 09:25"]
-    assert trips(plan(*BUSES)) == [quick, direct]
-    assert trips(plan(*BUSES, "--limit", "1")) == [quick]
-    # Setting out as late as possible, the direct bus loses: it leaves at 08:15 and not 08:19.
-    assert trips(plan(*BUSES, "--arrive-by", "09:30"))[0] == quick
+    assert trips(plan(*BUSES)) == [direct, quick]
+    assert trips(plan(*BUSES, "--limit", "1")) == [direct]
     r = plan(*BUSES, "--choice", "2")
-    assert told(r.json) == direct and trips(r) == [quick, direct] and r.json["transfers"] == 0
-    # In the afternoon the direct bus takes 52 minutes longer, which one easy change isn't worth.
-    assert trips(plan(*BUSES, "--depart", "14:02")) == [["14:19 753 14:43", "14:44 693 15:13"]]
+    assert told(r.json) == quick and trips(r) == [direct, quick] and r.json["transfers"] == 1
     out = ptv("plan", *BUSES, "--no-disruptions").out
-    assert out.index("1 change") < out.index("no changes") and "1 min to spare" in out
+    assert out.index("no changes") < out.index("1 change") < out.index("1 min to spare")
+
+
+@pytest.mark.parametrize("args, all_trips", [
+    # An easy change is sooner than the direct bus too.
+    (["--depart", "09:02"], [["09:19 753 09:43", "09:50 693 10:19"], ["09:15 688 10:25"], ["09:19 753 09:43", "09:44 693 10:13"]]),
+    # In the afternoon the direct bus takes much longer than the trains, but not by enough to hide it.
+    (["--depart", "14:02"], [["14:10 Glen Waverley 14:42", "14:45 Belgrave 15:42"], ["14:15 688 16:05"], ["14:19 753 14:43", "14:44 693 15:13"]]),
+    # The direct bus sets out later than the trains.
+    (["--arrive-by", "09:30"], [["08:15 688 09:25"], ["08:19 753 08:43", "08:44 693 09:13"]]),
+    # It gets in too late for this. The trains leave 3 minutes to change platforms at Richmond.
+    (["--arrive-by", "09:20"], [["07:50 Glen Waverley 08:17", "08:20 Belgrave 09:12"], ["08:19 753 08:43", "08:44 693 09:13"]]),
+    # These are the first buses in the timetable, so there's nothing easier.
+    (["--arrive-by", "2026-09-01 06:20"], [["05:19 753 05:43", "05:44 693 06:13"]]),
+])
+def test_tight_changes_come_second(plan, args, all_trips):
+    assert trips(plan(*BUSES, *args)) == all_trips
 
 
 def test_the_stops_on_the_way(ptv):
