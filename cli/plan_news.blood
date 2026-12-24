@@ -176,7 +176,7 @@ struct Trouble {
     why: str
     trip: u64
     day: ptv.clock.Day
-    /// Whether the service still runs and stops there, so another trip can use it.
+    /// Whether the service still runs, so another trip can use it.
     runs: bool = false
 }
 
@@ -191,7 +191,7 @@ fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadlin
         let x = c.legs[i]
         let name = "${hour_minute(zone, r.depart)} ${vehicle_name(t, r.trip)}"
         if x.cancelled { return .Some(Trouble.of(r, "Its $name is cancelled.")) }
-        if x.skips { return .Some(Trouble.of(r, "Its $name won't stop where you need it.")) }
+        if x.skips { return .Some(Trouble { runs: true, ..Trouble.of(r, "Its $name won't stop where you need it.") }) }
         if before is .Some((last, late)) {
             let missed = !r.stay && last.arrive + late + walk + spare > r.depart + (x.on ?? 0)
             if missed { return .Some(Trouble { runs: true, ..Trouble.of(r, if late >= MINUTE { "Its ${vehicle_name(t, last.trip)} is ${late / MINUTE} min late, so you'd miss the $name." } else { "The $name is leaving early, so you'd miss it." }) }) }

@@ -168,7 +168,8 @@ def test_a_cancelled_train(live, news):
 def test_a_train_that_skips_the_stop(live, news):
     live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, 0), (3, "11302", "skip", "skip")])
     r = news(GWY, RMD)
-    assert told(r.json) == ["08:30 Glen Waverley 08:57"] and "won't stop where you need it" in r.err
+    # Riding past to Flinders Street and coming back is still quicker than the next train.
+    assert trips(r) == [["08:10 Glen Waverley 08:42", "08:45 Belgrave 08:49"], ["08:30 Glen Waverley 08:57"]] and "won't stop where you need it" in r.err
 
 
 def test_a_missed_connection(live, news):
@@ -221,6 +222,8 @@ def test_a_late_trip_isnt_the_only_easy_one(live, news, late, sooner):
     # The next train is late too: by less, by more, and by so much that the one after it wins.
     ({"0810": 25, "0830": 4}, ["08:30", "08:10"]), ({"0810": 25, "0830": 6}, ["08:10"]), ({"0810": 45, "0830": 30}, ["08:50", "08:10"]),
     ({"0810": 45, "0830": 22}, ["08:50", "08:10"]),
+    # A few minutes late is enough when the next one is early.
+    ({"0810": 3, "0830": -18}, ["08:30", "08:10"]),
 ])
 def test_when_a_late_train_is_overtaken(live, news, late, order):
     for trip, minutes in late.items():
@@ -229,6 +232,22 @@ def test_when_a_late_train_is_overtaken(live, news, late, order):
     assert [o["legs"][-1]["depart"][11:16] for o in r.json["options"]] == order and "won't make it" not in r.err
     last = live("plan", GWY, RMD).out.splitlines()[-1]
     assert len(order) == 1 or f"{late['0810']} min late" in last and "08:10 – 08:37" in last
+
+
+def test_a_run_of_cancelled_trains(live, news):
+    # More of them than the times `plan` looks again.
+    for trip in ("0810", "0830", "0850", "0910", "0930", "0950", "1010"):
+        live.site.live.trip("metro", f"02-GWY--1-U-{trip}", TODAY, state=3)
+    r = news(GWY, RMD)
+    assert trips(r) == [["08:15 688 09:25", "10:05 Belgrave 10:55"], ["10:30 Glen Waverley 10:57"]] and "08:10 train is cancelled" in r.err
+
+
+def test_two_updates_about_one_train(live, news):
+    # The first one counts, for what `plan` offers and for the times it shows.
+    for minutes in (25, 0):
+        live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, minutes * 60)])
+    options = news(GWY, RMD).json["options"]
+    assert [o["legs"][-1]["depart"][11:16] for o in options] == ["08:30", "08:10"] and options[1]["legs"][-1]["delay_seconds"] == 1500
 
 
 @pytest.mark.parametrize("second, off", [
