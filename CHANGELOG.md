@@ -54,7 +54,8 @@ Measured on the feed dated 17 December 2026.
 - Every stop in Victoria has a suburb, and a suburb narrows a search:
   `ptv next "Church St Richmond"`.
 - `station` finds facilities from a station's name or stop ID. It often needed
-  PTV's number.
+  PTV's number, which left out the timetable's lines, platforms and walkways.
+- `timetable` takes PTV's stop number, such as `ptv timetable 1071 --mode train`.
 - `next` names the platform from the timetable when the Timetable API doesn't
   give one.
 
@@ -81,6 +82,9 @@ Measured on the feed dated 17 December 2026.
 - `next` keeps a late service until it leaves and drops an early one once it
   has gone. It went by the timetabled time for both.
 - Stops on both sides of a corner are one place, named with its suburb.
+- `lines show` and `stops on` list each station once, in the order the line
+  reaches it, and name a direction after what most of its vehicles show. They
+  listed every platform, out of order.
 - `station` leaves out straight-line walking times where PTV has mapped the
   walkway.
 - `disruptions` dates are in Melbourne time, like every other display date.
@@ -105,6 +109,8 @@ Measured on the feed dated 17 December 2026.
   live alerts. With both keys set, it showed only the alerts.
 - `disruptions --route` matches a line by its number or name, because the
   timetable and the Timetable API give lines different IDs.
+- `station "Richmond Station"` shows Richmond's facilities. It could show those of
+  another station with a similar name, such as East Richmond's car park.
 - `vehicle --route` finds a train by any carriage's number, and works together
   with `--stop` for trams. It no longer answers with a run on another line that
   has the same number.
@@ -115,16 +121,21 @@ Measured on the feed dated 17 December 2026.
   end of the 36 hours it used to load.
 - `plan` applies the strictest of several clashing transfer rules. It used to
   refuse to answer.
+- When PTV refuses an account, the error no longer shows your developer ID.
 - Live positions are printed as the feed wrote them: `-37.8221`, not
   `-37.82210159301758`.
 
 ### JSON
 
-Every field from 0.7.0 is still there. These are new or different:
+Every field from 0.7.0 is still there, apart from an unknown
+`remote_content_length`, which is left out instead of `-1`. These are new or
+different:
 
 - `plan` adds `from`, `to` and `options[]`, `data_source` and `freshness`. The
   top-level trip is the best one, or the one `--choice` names. A leg adds
   `estimated_depart`, `estimated_arrive`, `delay_seconds` and `replaced`.
+- The stops in `lines show` and `stops on` are stations where they have one, so
+  `gtfs_stop_id` can be a station's ID.
 - `stop_suburb` is filled in. It was always empty from the timetable.
 - `gtfs status` and `gtfs check` add `update_error` to their freshness for a day after
   an update fails. `update_available` can now be true for a timetable that has run out.

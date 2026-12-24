@@ -1,5 +1,6 @@
 """Commands that ask PTV's Timetable API, and the credentials they use."""
 
+import json
 import pathlib
 
 import pytest
@@ -82,6 +83,13 @@ def test_the_wrong_key_stays_private(live):
     r = live("auth", "check", code=1)
     # PTV's own message repeats the developer ID.
     assert "403" in r.err and "0b6c14b2" not in r.err and DEV_ID not in r.err
+
+
+def test_a_disabled_account_stays_private(live):
+    body = json.dumps({"message": f"Forbidden (403): Account for devid {DEV_ID} has been disabled.", "status": {"version": "3.0", "health": 0}}).encode()
+    live.site.answer = lambda path: (403, {}, body) if path.startswith("/v3") else None
+    r = live("auth", "check", code=1)
+    assert "Account for your developer ID has been disabled" in r.err and DEV_ID not in r.err
 
 
 def test_commands_that_need_an_account_say_how_to_get_one(ptv):

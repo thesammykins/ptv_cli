@@ -65,7 +65,18 @@ fn refusal(a: Answer) -> Failed {
         _ => "it isn't working"
     }
     // Only a developer ID or a signature has an equals sign after it, and neither belongs on a screen.
-    Failed { why: "PTV API error (${a.status}): ${if said.trim().is_empty() || said.contains("=") { why } else { tidy(said) }}" }
+    Failed { why: "PTV API error (${a.status}): ${if said.trim().is_empty() || said.contains("=") { why } else { without_id(said) }}" }
+}
+
+/// PTV's words without the developer ID in some of them, such as "Account for devid 1234567 has been disabled".
+fn without_id(said: str) -> str {
+    let words = tidy(said).split(" ")
+    let out: Vec<str> = []
+    for i in 0..words.len() {
+        if i > 0 && std.text.eq_fold(words[i - 1], "devid") { continue }
+        out.push(if std.text.eq_fold(words[i], "devid") { "your developer ID" } else { words[i].clone() })
+    }
+    std.text.join(out, " ")
 }
 
 /// Reads one of several answers that were asked for together.
