@@ -1,9 +1,12 @@
 """Trips from one place to another. Expected times are worked out from `world.LINES`."""
 
 import datetime as dt
+import io
+import zipfile
 
 import pytest
 
+import world
 from conftest import TODAY
 
 GWY, FSS, RMD, BEG = "Glen Waverley Station", "Flinders Street Station", "Richmond Station", "Belgrave Station"
@@ -331,6 +334,58 @@ def test_buses_replacing_trains(live, news):
     assert [d["id"] for d in r.json["disruptions"]] == [601]
     out = live("plan", GWY, RMD).out
     assert out.index("Buses replace trains on the Glen Waverley line") < out.index("08:10")
+
+
+def rows(*all):
+    return "".join(",".join(f'"{v}"' for v in r) + "\r\n" for r in all)
+
+
+def test_works_that_the_timetable_already_has(live, news):
+    # Today the timetable has a replacement bus, so its trains are ones that run. Tomorrow it has no bus yet.
+    def one_bus(mode, files):
+        if mode == world.METRO:
+            files["calendar_dates.txt"] += rows(("works", "20261224", 1))
+            files["trips.txt"] += rows(("vic-02-GWY-R", "works", "02-GWY--R-0811", "", "Richmond", 1, "", 1))
+            files["stop_times.txt"] += rows(("02-GWY--R-0811", "08:11:00", "08:11:00", "11501", 1, "", 0, 0, ""), ("02-GWY--R-0811", "08:50:00", "08:50:00", "11302", 2, "", 0, 0, ""))
+
+    live.site.feed = world.timetable(one_bus)
+    live("gtfs", "update")
+    live.site.api.notice(601, "metro_train", "Glen Waverley Line: Buses replace trains", "Planned Works", [7], end=3 * 86400)
+    for leave, ride in (("08:05", "08:10 Glen Waverley 08:37"), ("08:11", "08:11 Replacement Bus 08:50")):
+        r = news(GWY, RMD, "--depart", leave)
+        [leg] = [leg for leg in r.json["legs"] if not leg["walk"]]
+        assert (told(r.json), leg.get("replaced"), leg["disruption_ids"]) == ([ride], None, [601])
+        out = live("plan", GWY, RMD, "--depart", leave).out
+        assert "Buses replace some trains on the Glen Waverley line.\nThese times allow for that.\n" in out and "replace this train" not in out
+    assert news(GWY, RMD, "--depart", "2026-12-25 08:05").json["legs"][-1]["replaced"] is True
+    out = live("plan", GWY, RMD, "--depart", "2026-12-25 08:05").out
+    assert "Buses replace trains on the Glen Waverley line.\nThe timetable still lists the trains" in out and "Buses replace this train" in out
+
+
+@pytest.mark.parametrize("extra, timetabled", [(1, False), (2, True)])
+def test_coaches_that_run_all_year_dont_mean_works(live, extra, timetabled):
+    # One coach goes to Ballarat every day. Works add more of them, on the day of the works.
+    name = "Ballarat/Wendouree - Melbourne via Melton"
+    inner, feed = io.BytesIO(), io.BytesIO(world.timetable(lambda mode, files: files.update({"routes.txt": files["routes.txt"].replace("Ballarat - Melbourne", name)})))
+    coaches = [("c0", "daily")] + [(f"c{n}", "works") for n in range(1, extra + 1)]
+    with zipfile.ZipFile(inner, "w") as z:
+        for file, text in world.folder(world.VLINE).items():
+            if file == "routes.txt":
+                text = text.split("\r\n")[0] + "\r\n" + rows(("vic-05-BAT", "", "Ballarat", name, 3, "", ""))
+            if file == "calendar_dates.txt":
+                text += rows(("works", "20261224", 1))
+            if file == "trips.txt":
+                text = text.split("\r\n")[0] + "\r\n" + rows(*[("vic-05-BAT", service, trip, "", "Ballarat", 0, "", 1) for trip, service in coaches])
+            if file == "stop_times.txt":
+                text = text.split("\r\n")[0] + "\r\n" + rows(*[(trip, at, at, stop, n, "", 0, 0, "") for trip, _ in coaches for n, at, stop in ((1, "10:00:00", "20043"), (2, "13:00:00", "20293"))])
+            z.writestr(file, text)
+    with zipfile.ZipFile(feed, "a") as z:
+        z.writestr("5/google_transit.zip", inner.getvalue())
+    live.site.feed = feed.getvalue()
+    live("gtfs", "update")
+    live.site.api.notice(606, "regional_train", "Ballarat Line: Coaches replace trains", "Planned Works", [1728])
+    out = live("plan", "Southern Cross Station", "Ballarat Station", "--depart", "09:05").out
+    assert ("Coaches replace this train" not in out, "Coaches replace some trains on the Ballarat line." in out) == (timetabled, timetabled)
 
 
 def test_station_notices_are_counted_unless_asked_for(live):

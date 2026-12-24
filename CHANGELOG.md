@@ -46,7 +46,9 @@ Measured on the feed dated 17 December 2026.
   that is cancelled, skips your stop or misses a connection, and says why. When
   a trip is running late, it adds any that now get there sooner, and the list
   shows how late the first one is.
-- `plan` warns first when buses or coaches replace a train you would be on.
+- `plan` warns first when buses or coaches replace trains on your way, and says
+  whether its times allow for them. PTV adds works to the timetable about three
+  weeks ahead.
 - A terminal shows a list to pick from when a name fits several places, by
   suburb and then by corner. A script gets an error with the matches in it.
 - Every stop in Victoria has a suburb, and a suburb narrows a search:

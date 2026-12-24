@@ -112,7 +112,7 @@ use the explicit identifier inside each mapped value as identity.
 - `plan` leg times are the timetable's. `estimated_depart`, `estimated_arrive` and
   `delay_seconds` appear when a live feed has the trip, or when you stay on board from one
   that is late. `replaced:true` means PTV says that buses or coaches run instead of the
-  train.
+  train and the timetable doesn't have them yet, so the leg's times are the train's.
 - `plan.disruptions` and a leg's `disruption_ids` hold only notices that apply while the
   rider is on board.
 - `plan` pickup/drop-off policies use GTFS values: `0` regular, `1` forbidden,
