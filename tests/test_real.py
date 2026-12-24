@@ -1,7 +1,7 @@
 """A last check before a release, on the timetable that Transport Victoria publishes today.
 
 The answers are compared with the published files, which this reads for itself. Run it with
-`pytest --real test_real.py`, which downloads 275 MB, or `--real FILE` to use a copy.
+`pytest test_real.py --real`, which downloads 275 MB, or `--real=FILE` to use a copy.
 """
 
 import collections

@@ -51,7 +51,7 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `docs/re
 - The contract is the Swagger document at `https://timetableapi.ptv.vic.gov.au/swagger/docs/v3` (26 GET paths). Check request paths, parameters and response fields against it before changing `core/api`.
 - The signature is uppercase hex `HMAC-SHA1(key, path + "?" + query)`, where the query already contains `devid`; `&signature=` is appended last.
 - A `/` in a search term breaks the signature, so turn `/` into spaces before searching. Many stop names contain `/`.
-- Swagger declares `expand` as integer codes (`cli/api.blood` uses them) and `route_type` 0 train, 1 tram, 2 bus, 3 V/Line, 4 night bus.
+- Swagger declares `expand` as integer codes (`cli/next.blood` and `cli/vehicle.blood` use them) and `route_type` 0 train, 1 tram, 2 bus, 3 V/Line, 4 night bus.
 - Errors with a valid devid come back as JSON `{"message": ..., "status": {...}}`; a request without `devid` gets an HTML 403 page.
 
 ### GTFS Schedule

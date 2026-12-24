@@ -79,7 +79,7 @@ jobs:
 
       - name: Test the download on today's timetable
         working-directory: tests
-        run: uv run --locked pytest --real test_real.py
+        run: uv run --locked pytest test_real.py --real
 
       - name: Pack
         run: |

@@ -31,7 +31,7 @@ hypothesis.settings.load_profile("usual")
 
 def pytest_addoption(parser):
     parser.addoption("--feeds", type=int, default=160, help="how many invented feeds to plan trips on")
-    parser.addoption("--real", nargs="?", const="https://data.ptv.vic.gov.au/downloads/gtfs.zip", metavar="FILE", help="also test on the timetable that Transport Victoria publishes today, or on a copy of it")
+    parser.addoption("--real", nargs="?", const="https://data.ptv.vic.gov.au/downloads/gtfs.zip", metavar="FILE", help="also test on the timetable that Transport Victoria publishes today, or on a copy of it. Put it last, or it takes the next word as FILE")
 
 
 def pytest_collection_modifyitems(config, items):

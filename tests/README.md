@@ -52,7 +52,7 @@ first, and add a line to `CHANGELOG.md`: people's scripts read this JSON.
 ## Before a release
 
 ```sh
-uv run --locked pytest --real test_real.py
+uv run --locked pytest test_real.py --real
 uv run --locked pytest -n auto --feeds 1000 --hypothesis-profile long
 ```
 
