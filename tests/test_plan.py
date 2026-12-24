@@ -195,6 +195,15 @@ def test_a_delay_that_makes_a_change_tight(live, news):
     assert "won't make it" not in r.err
 
 
+@pytest.mark.parametrize("late, tight_first", [(48, False), (49, True)])
+def test_a_tight_change_that_saves_over_an_hour_comes_first(live, news, late, tight_first):
+    # The two buses get in at 09:13. The direct one is due at 09:25, so 48 minutes late is an hour after them.
+    quick, direct = ["08:19 753 08:43", "08:44 693 09:13"], ["08:15 688 09:25"]
+    live.site.live.trip("bus", "21-688--1-E-0815", TODAY, [(1, "5001", None, 0), (2, "5003", late * 60, None)])
+    assert trips(news(*BUSES)) == ([quick, direct] if tight_first else [direct, quick])
+    assert "1 min to spare" in live("plan", *BUSES).out
+
+
 def test_an_earlier_bus_makes_the_same_change_easy(live, news):
     # Without the trains, the 07:49 bus is the last that leaves time to change to the 08:44.
     live.site.live.trip("metro", "02-GWY--1-U-0750", TODAY, state=3)
@@ -268,10 +277,14 @@ def test_choices(plan, ptv):
     (["--arrive-by", "09:30"], [["08:15 688 09:25"], ["08:19 753 08:43", "08:44 693 09:13"]]),
     # It gets in too late for this. The trains leave 3 minutes to change platforms at Richmond.
     (["--arrive-by", "09:20"], [["07:50 Glen Waverley 08:17", "08:20 Belgrave 09:12"], ["08:19 753 08:43", "08:44 693 09:13"]]),
+    # The last 693 of the night leaves 1 minute to change. The next is the first of the morning.
+    (["--depart", "2026-12-25 00:12"], [["00:19 753 00:43", "00:44 693 01:13"], ["00:19 753 00:43", "05:14 693 05:43"]]),
+    # The only easier way to be there by then is to leave in the night and wait at Flinders Street.
+    (["--arrive-by", "2026-09-02 06:20"], [["05:19 753 05:43", "05:44 693 06:13"], ["00:50 Glen Waverley 01:22", "05:15 Belgrave 06:12"]]),
     # These are the first buses in the timetable, so there's nothing easier.
     (["--arrive-by", "2026-09-01 06:20"], [["05:19 753 05:43", "05:44 693 06:13"]]),
 ])
-def test_tight_changes_come_second(plan, args, all_trips):
+def test_where_tight_changes_come(plan, args, all_trips):
     assert trips(plan(*BUSES, *args)) == all_trips
 
 

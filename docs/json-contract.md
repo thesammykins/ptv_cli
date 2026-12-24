@@ -102,7 +102,9 @@ use the explicit identifier inside each mapped value as identity.
   `depart`, `arrive` and `transfers`. The top-level fields repeat the first option, or the
   one that `--choice` names. A trip with less than 2 minutes to spare at a change, after any
   walk and going by live times, comes after all the others, so the first option isn't always
-  the soonest. `from` and `to` say which place was used: `name`, `suburb`,
+  the soonest. When the best trip is that tight and every easier one arrives over an hour
+  later, or leaves over an hour earlier with `--arrive-by`, all of them stay in order of time.
+  `from` and `to` say which place was used: `name`, `suburb`,
   `lat`, `lon`, and `place_id`, which is PTV's stop number and is absent for an address.
 - `plan` leg times are the timetable's. `estimated_depart`, `estimated_arrive` and
   `delay_seconds` appear when a live feed has the trip. `replaced:true` means PTV says

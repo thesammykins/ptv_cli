@@ -66,7 +66,8 @@ Measured on the feed dated 17 December 2026.
   extra ride that arrives no sooner has to save 5 minutes on foot.
 - `plan` puts a trip with less than 2 minutes to spare at a change after the
   others, even when it's sooner, and says how long you'd have. It comes first
-  only when there's no easier trip. Live delays count.
+  only when it saves more than an hour or there's no easier trip. Live delays
+  count.
 - `plan` hides a trip with fewer changes when it costs more than 30 minutes for
   each change it saves.
 - `plan` counts the walk from a station's entrance to its platform, and shows

@@ -176,6 +176,9 @@ const MOST_LOOKS: u64 = 4
 /// Seconds to spare at every change before a trip can come first.
 const ENOUGH_SPARE: i64 = 2 * MINUTE
 
+/// How much time a tight change has to save before its trip can come first anyway.
+const WORTH_THE_RISK: i64 = HOUR
+
 fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let zone = melbourne()?
     let radius = read_metres(a.radius)?
@@ -270,7 +273,10 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
         choices.append_move(fit)
         choices.sort_by { x, y => x.compare(y, by) }
     }
-    choices.sort_by { x, y => x.is_tight().cmp(y.is_tight()).then(x.compare(y, by)) }
+    if choices.find_index({ c => !c.is_tight() }) is .Some(i) {
+        let saved = if by { choices[0].j.depart - choices[i].j.depart } else { choices[i].arrives() - choices[0].arrives() }
+        if saved <= WORTH_THE_RISK { choices.sort_by { x, y => x.is_tight().cmp(y.is_tight()).then(x.compare(y, by)) } }
+    }
     for w in news.radio.warnings { page.warnings.push(w.clone()) }
     // Another trip at the same times leaves nothing to explain.
     lost.retain { l => !choices.any({ c => c.j.depart / MINUTE == l.depart / MINUTE && c.j.arrive / MINUTE == l.arrive / MINUTE }) }
