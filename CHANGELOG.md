@@ -89,6 +89,11 @@ Measured on the feed dated 17 December 2026.
 - A delay carries on to the later stops of a trip until the live feed gives
   another, as the GTFS Realtime rules say. Later stops used to show no live
   time.
+- A timetable that has run out is replaced in the background, like any other old
+  one. It used to stay until you ran `ptv gtfs update`.
+- When a newer timetable can't be downloaded or read, `ptv` says why and waits a
+  day before it tries again by itself. Every command used to start another
+  download of about 275 MB and never said that it failed.
 - A live delay of more than a day is ignored, because only a damaged feed has one.
 - A stop that a service will skip has no expected time. It was marked as
   skipped and could still get one.
@@ -119,6 +124,8 @@ Every field from 0.7.0 is still there. These are new or different:
   top-level trip is the best one, or the one `--choice` names. A leg adds
   `estimated_depart`, `estimated_arrive`, `delay_seconds` and `replaced`.
 - `stop_suburb` is filled in. It was always empty from the timetable.
+- `gtfs status` and `gtfs check` add `update_error` to their freshness for a day after
+  an update fails. `update_available` can now be true for a timetable that has run out.
 - `disruption_ids` is `[]` when there are none. `next` used to give `null`.
 - `platform_number` in `next` can come from the timetable. It was `null`
   without the Timetable API.

@@ -12,6 +12,9 @@ struct FeedCheck {
     next_attempt: Option<i64> = .None
     failures: u64 = 0
     error: str = ""
+    /// When the last update failed, and why, unless one has worked since.
+    update_failed: Option<i64> = .None
+    update_error: str = ""
 }
 
 /// `current` needs proof: the server's description of its file has to match ours.
@@ -67,6 +70,9 @@ struct Report {
     @std.Json(omit_empty: true)
     checked_at: Option<str>
     update_available: bool
+    /// Why an update failed in the last day. The next one that starts by itself waits until then.
+    @std.Json(omit_empty: true)
+    update_error: str
 }
 
 /// How hard to look for a newer feed.
@@ -98,6 +104,16 @@ fn check_feed(dir: str, url: str, t: ptv.pack.Timetable, look: Look) -> Report n
         let _ = std.sys.Fs.write_atomic(path, std.json.encode(known)) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't write to $dir" } }
     }
     report(t, known, at, stale_days(), seconds > 0, skipped)?
+}
+
+/// Keeps why an update failed, or that it worked when `why` is empty, so that a feed that can't be
+/// used isn't downloaded again by every command.
+fn remember_update(dir: str, url: str, why: str) needs { std.sys.Fs, std.sys.Clock } {
+    let path = std.path.join(dir, "feed-check.json")
+    let known = load_check(path, url)
+    known.update_failed = if why.is_empty() { .None } else { .Some(now()) }
+    known.update_error = why.clone()
+    let _ = std.sys.Fs.write_atomic(path, std.json.encode(known)) ?? ()
 }
 
 /// A damaged note about the last check only costs another check.
@@ -148,6 +164,7 @@ fn report(t: ptv.pack.Timetable, c: FeedCheck, at: i64, days: i64, asked: bool, 
         "the timetable is ${tenths(hours / 24.0)} days old, and $days is the most"
     } else { "" }
     let same_feed = !t.feed.url.is_empty() && t.feed.url == c.source_url
+    let failed_lately = c.update_failed is .Some(then) && at - then < DAY
     let same_file: Option<bool> = if same_feed && c.error.is_empty() && c.last_success is .Some(_) { matches(t.feed, c) } else { .None }
     let (age, reason): (Age, str) = if !inside {
         (.Stale, old)
@@ -173,7 +190,8 @@ fn report(t: ptv.pack.Timetable, c: FeedCheck, at: i64, days: i64, asked: bool, 
         remote_etag: c.remote_etag.clone(), remote_last_modified: c.remote_last_modified.clone(), remote_content_length: c.remote_bytes
         last_attempt_at: said(c.last_attempt), last_success_at: said(c.last_success), next_automatic_attempt_at: said(c.next_attempt)
         failure_count: c.failures, check_performed: asked, check_skipped: skipped.clone(), check_error: c.error.clone(), has_data: true
-        stale: age == .Stale, checked: same_file is .Some(_), checked_at: if same_file is .Some(_) { said(c.last_attempt) } else { .None }, update_available: age == .Changed
+        stale: age == .Stale, checked: same_file is .Some(_), checked_at: if same_file is .Some(_) { said(c.last_attempt) } else { .None }, update_available: same_file is .Some(false)
+        update_error: if failed_lately { c.update_error.clone() } else { "" }
     }
 }
 

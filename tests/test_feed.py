@@ -140,17 +140,58 @@ def test_failed_checks_back_off(ptv):
     assert asked(ptv, "HEAD") == 2
 
 
+def publish(ptv, tag, feed):
+    ptv.site.published = {"ETag": f'"{tag}"', "Last-Modified": "Wed, 23 Dec 2026 04:00:00 GMT"}
+    ptv.site.feed = feed
+
+
+def wait_until(done):
+    end = time.monotonic() + 20
+    while not done():
+        assert time.monotonic() < end, "nothing happened in the background"
+        time.sleep(.05)
+
+
 def test_a_newer_timetable_arrives_in_the_background(ptv):
-    ptv.site.published = {"ETag": '"feed-2"', "Last-Modified": "Wed, 23 Dec 2026 04:00:00 GMT"}
-    ptv.site.feed = world.timetable(lambda mode, files: files.update({k: v.replace("Bayswater Station", "Boronia Station") for k, v in files.items()}))
+    publish(ptv, "feed-2", world.timetable(lambda mode, files: files.update({k: v.replace("Bayswater Station", "Boronia Station") for k, v in files.items()})))
     pack = ptv.data / "victoria.pack"
     before = pack.stat().st_ino
     r = ptv("timetable", BUS_STOP, "--route", "753", "--limit", "1", "--json")
     assert "fetching it in the background" in r.err and r.json["departures"][0]["headsign"] == "Bayswater Station"
-    end = time.monotonic() + 20
-    while pack.stat().st_ino == before and time.monotonic() < end:
-        time.sleep(.05)
+    wait_until(lambda: pack.stat().st_ino != before)
     assert ptv("timetable", BUS_STOP, "--route", "753", "--limit", "1", "--json").json["departures"][0]["headsign"] == "Boronia Station"
+
+
+def test_a_timetable_that_has_run_out_is_replaced(ptv):
+    publish(ptv, "feed-2", world.timetable(lambda mode, files: files.update({"calendar.txt": files["calendar.txt"].replace("20270430", "20271030")})))
+    ptv.at(8, 2, world.dt.date(2027, 5, 3))
+    before = (ptv.data / "victoria.pack").stat().st_ino
+    r = ptv("timetable", BUS_STOP, code=1)
+    assert "covers 2026-09-01 to 2027-04-30, not 2027-05-03" in r.err and "fetching it in the background" in r.err
+    wait_until(lambda: (ptv.data / "victoria.pack").stat().st_ino != before)
+    assert ptv("timetable", BUS_STOP, "--json").json["departures"]
+
+
+def test_a_newer_timetable_that_cannot_be_used_is_fetched_once_a_day(ptv):
+    good = ptv.site.feed
+    publish(ptv, "feed-2", b"<html>maintenance</html>")
+    downloads = asked(ptv, "GET")
+    failure = lambda: ptv("gtfs", "check", "--json").json.get("update_error")
+    assert "fetching it in the background" in ptv("lines").err
+    wait_until(failure)
+    for _ in range(3):
+        r = ptv("lines", "--json")
+        assert "the update failed" in r.err and "gtfs.zip" in r.err and "run 'ptv gtfs update'" in r.err
+    assert asked(ptv, "GET") == downloads + 1 and "feed is broken" in failure()
+    assert "Last update: failed (the published feed is broken" in ptv("gtfs", "status").out
+    # The next day it tries again by itself.
+    ptv.at(8, 3, world.dt.date(2026, 12, 25))
+    assert "fetching it in the background" in ptv("lines").err
+    wait_until(lambda: asked(ptv, "GET") == downloads + 2 and failure())
+    # Nobody has to wait for that, and once an update works the failure is forgotten.
+    ptv.site.feed = good
+    ptv("gtfs", "update")
+    assert failure() is None and ptv("lines").err == ""
 
 
 BUS_STOP = "Glen Waverley Station/Railway Pde"

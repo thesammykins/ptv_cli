@@ -36,13 +36,15 @@ struct Coverage {
 fn pack_path(dir: str) -> str { std.path.join(dir, "victoria.pack") }
 
 /// Opens the timetable. Once a day it asks whether a newer feed is out, and fetches it in the
-/// background while this command answers from the old one.
+/// background while this command answers from the old one. After a failure it waits a day.
 fn open(o: Options) -> Data needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let s = Settings.load(o)?
     let dir = s.data_dir()?
     let t = read_pack(dir)?
     let r = check_feed(dir, s.feed_url()?, t, if o.no_update_check { .Here } else { .WhenDue(3) })?
-    if r.update_available && !o.no_update_check { note(update_behind(o, dir)) }
+    if r.update_available && !o.no_update_check {
+        note(if r.update_error.is_empty() { update_behind(o, dir) } else { "a newer timetable is out, but the update failed: ${r.update_error}; run 'ptv gtfs update' to try again" })
+    }
     let age = std.num.max(0.0, (now() - t.feed.built_at).to_f64() / 3600.0)
     let fresh = Freshness { gtfs_static: StaticAge { state: r.state.clone(), age_hours: age, coverage: coverage(t) }, opendata_realtime: .None }
     Data { t, fresh }

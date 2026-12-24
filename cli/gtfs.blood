@@ -164,6 +164,7 @@ fn gtfs_status(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.s
     } else if !r.check_skipped.is_empty() {
         lines.push("Update check: skipped (${r.check_skipped})")
     }
+    if !r.update_error.is_empty() { lines.push("Last update: failed (${r.update_error})") }
     lines.push("stops=${c.stops} routes=${c.routes} trips=${c.trips} stop_times=${c.stop_times} connections=${c.connections}")
     print("${std.text.join([clean(l) for l in lines], "\n")}\n")?
 }
@@ -174,7 +175,13 @@ fn gtfs_update(o: Options, how: UpdateArgs) needs { std.sys.Stdio, std.sys.Fs, s
     let url = s.feed_url()?
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } }
     std.sys.Fs.with_lock(std.path.join(dir, ".update.lock"), .ExclusiveNonBlocking, { =>
-        build_timetable(o, dir, url, how)?
+        try {
+            build_timetable(o, dir, url, how)?
+            remember_update(dir, url, "")
+        } catch { Failed { why } => {
+            remember_update(dir, url, why)
+            fail Failed { why }
+        } }
     }) catch {
         Failed { why } => fail Failed { why }
         std.sys.IoError { kind, .. } => fail Failed { why: if kind is .WouldBlock { "another update is already running" } else { "couldn't write to $dir" } }

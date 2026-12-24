@@ -93,7 +93,9 @@ use the explicit identifier inside each mapped value as identity.
 ## Enums and warning evidence
 
 - Static-feed freshness is one of `current`, `changed`, `stale`, or `unknown`.
-  A failed check or missing comparable validator cannot be `current`.
+  A failed check or missing comparable validator cannot be `current`. `update_available`
+  is true whenever the published feed isn't the one the timetable was built from, even when
+  it is `stale`. `update_error` says why an update failed in the last day.
 - GTFS-R observation/feed freshness is `current`, `stale`, `future`, or
   `unknown`. `current` requires an observation no more than 90 seconds old and
   no more than 30 seconds ahead of this computer's clock, which `future` means.
