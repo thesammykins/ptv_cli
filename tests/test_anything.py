@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import random
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as some
 
@@ -22,6 +23,24 @@ numbers = some.one_of(letters, some.integers().map(str), some.floats().map(str))
 @given(some.sampled_from([["stops", "near"], ["stops", "on"], ["lines", "show"], ["search"], ["timetable"], ["trip"], ["station"], ["next"], ["outlets"], ["track"], ["vehicle"]]), places)
 def test_names(ptv, command, name):
     ptv("--json", *command, "--", name, code=None)
+
+
+@given(some.sampled_from([["train", "next"], ["tram"], ["vehicle"], ["vehicle", "1M", "--stop"], ["vehicle", "1M", "--route"], ["disruptions", "--route"]]), places)
+def test_names_with_an_account(live, command, name):
+    *words, last = command
+    live("--json", *words, *([f"{last}={name}"] if last.startswith("--") else [last, "--", name]), code=None)
+
+
+@pytest.mark.parametrize("number", [2**63, 2**64, 2 * 10**19, 10**30])
+@pytest.mark.parametrize("command", [["trip"], ["track"], ["next"], ["station"], ["stops", "on"], ["lines", "show"], ["train"], ["train", "next"], ["vehicle", "1M", "--stop"], ["vehicle", "1M", "--route"]])
+def test_numbers_too_long_to_hold(live, command, number):
+    assert f'"{number}"' in live(*command, number, code=1).err
+
+
+def test_control_characters_are_escaped(live):
+    # The run checks that none is printed.
+    page = live("--json", "vehicle", "--", "\x7f\x9b2J\x1b[2J", code=1)
+    assert page.json["query"] == "\x7f\x9b2J\x1b[2J" and "\\u007f\\u009b2J" in page.out
 
 
 @given(places, places, some.sampled_from(["--depart", "--arrive-by"]), times)

@@ -118,6 +118,8 @@ Every field from 0.7.0 is still there. These are new or different:
 - `disruptions` gives `from_date` and `to_date` with the Victorian offset.
 - Text has single spaces, whichever source it came from.
 - Times have whole seconds.
+- Control characters are written as escapes such as `\u007f`, so printing the JSON
+  can't affect a terminal.
 
 ### Tests
 

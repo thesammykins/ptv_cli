@@ -15,13 +15,9 @@ pub fn shown(t: ptv.pack.Timetable, stops: [u64]) -> Vec<u64> {
 
 /// The number at the front of a stop, route or trip ID, which says which mode published it.
 pub fn mode_of(id: str) -> u64 {
-    let mode: u64 = 0
-    for i in 0..id.len() {
-        let c = id.byte(i)
-        if c < '0' || c > '9' { break }
-        mode = mode * 10 + (c - '0').to_u64()
-    }
-    mode
+    let end: u64 = 0
+    while end < id.len() && id.byte(end) >= '0' && id.byte(end) <= '9' { end += 1 }
+    std.num.parse_u64(id[..end]) ?? 0
 }
 
 /// Whether a mode is one of those asked for. Asking for none means all of them.

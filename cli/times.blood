@@ -89,6 +89,7 @@ fn read_time(text: str) -> Option<i64> {
 }
 
 fn digits(b: [u8]) -> Option<i64> {
+    if b.len() > 18 { return .None } // Longer numbers may not fit.
     let n: i64 = 0
     for c in b {
         if c < '0' || c > '9' { return .None }

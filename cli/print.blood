@@ -12,7 +12,13 @@ fn print(text: str) needs { std.sys.Stdio } fails { Failed } {
 fn note(text: str) needs { std.sys.Stdio } { for line in text.split("\n") { std.sys.Stdio.eprintln(clean(line)) } }
 
 fn print_json<T: std.Json>(x: T) needs { std.sys.Stdio } fails { Failed } {
-    print("${std.json.encode_pretty(x)}\n")?
+    // JSON allows these control characters as they are, but a terminal might act on them.
+    let out = ""
+    for c in std.json.encode_pretty(x).chars() {
+        if c >= 127 && c <= 159 { out.push("\\u00${std.text.from_scalar(std.enc.hex_digit_lower((c >> 4).to_u64()).to_u32())}${std.text.from_scalar(std.enc.hex_digit_lower((c & 15).to_u64()).to_u32())}") } else { std.text.push_char(mut out, c) }
+    }
+    out.push("\n")
+    print(out)?
 }
 
 /// Drops control characters, so text from a feed or an API can't drive the terminal.
