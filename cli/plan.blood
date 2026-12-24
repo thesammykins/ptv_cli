@@ -170,7 +170,7 @@ const NEWS_SECONDS: u64 = 5
 /// How far from now a trip can be for the live feeds to know about it.
 const NEWS_REACH: i64 = 3 * HOUR
 
-/// How many times to look again when live news rules a trip out.
+/// How many times to look again when live news changes things.
 const MOST_LOOKS: u64 = 4
 
 /// Seconds to spare at every change before a trip can come first.
@@ -226,6 +226,8 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
 
     let choices: Vec<Choice> = []
     let lost: Vec<Lost> = []
+    // Trips that the timetable alone would have offered, and that are running late.
+    let late: Vec<Choice> = []
     let used: Vec<u64> = []
     let wanted: Vec<ptv.realtime.Feed> = []
     // When the best trip has a tight change, look again for the best without one.
@@ -251,21 +253,31 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
                     for w in wanted { if feeds.find_index({ f => f.id == w.id }) is .Some(i) { theirs.push(answers[i].clone()) } }
                     Radio.of(wanted, theirs)
                 }
+                news.radio.tell(d.t, zone, mut q)
             }
             let good: Vec<Choice> = []
-            let ruled_out = q.without.len()
+            // Whether the planner can do better, now that it knows more.
+            let again = false
             // The planner gives the best trip last.
             for n in 1..=found.len() {
                 let j = found[found.len() - n]
                 let c = news.about(d.t, zone, j)
-                let .Some(x) = c.trouble(d.t, zone, if by { .Some(asked) } else { .None }, spare) else { good.push(move c); continue }
-                q.without.push((x.trip, x.day))
+                let .Some(x) = c.trouble(d.t, zone, if by { .Some(asked) } else { .None }, spare) else {
+                    if more && !by && c.late() >= MINUTE {
+                        again = true
+                        if spare == 0 && look == 0 { late.push(c.clone()) }
+                    }
+                    good.push(move c)
+                    continue
+                }
+                again = true
+                // The planner now knows how late services are, and another trip may still use this one.
+                if !x.runs || !more { q.without.push((x.trip, x.day)) }
                 // Later looks only turn up trips that the timetable alone wouldn't have offered.
                 if spare == 0 && look == 0 && !lost.any({ l => l.depart == j.depart && l.why == x.why }) { lost.push(Lost { depart: j.depart, arrive: j.arrive, why: x.why.clone() }) }
             }
             if !good.is_empty() { fit = good }
-            if q.without.len() == ruled_out || look == MOST_LOOKS { break }
-            if more { q.without.append_move(news.radio.cancelled(d.t)) }
+            if !again || look == MOST_LOOKS { break }
             found = journeys(d.t, zone, q)?
             if found.is_empty() { break }
         }
@@ -273,13 +285,16 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
         choices.append_move(fit)
         choices.sort_by { x, y => x.compare(y, by) }
     }
+    // A late trip stays on the list after the ones that overtake it, so nobody wonders where it went.
+    for c in late { if !choices.any({ x => x.is_at(c.j.depart, c.j.arrive) }) { choices.push(c.clone()) } }
+    choices.sort_by { x, y => x.compare(y, by) }
     if choices.find_index({ c => !c.is_tight() }) is .Some(i) {
         let saved = if by { choices[0].j.depart - choices[i].j.depart } else { choices[i].arrives() - choices[0].arrives() }
         if saved <= WORTH_THE_RISK { choices.sort_by { x, y => x.is_tight().cmp(y.is_tight()).then(x.compare(y, by)) } }
     }
     for w in news.radio.warnings { page.warnings.push(w.clone()) }
     // Another trip at the same times leaves nothing to explain.
-    lost.retain { l => !choices.any({ c => c.j.depart / MINUTE == l.depart / MINUTE && c.j.arrive / MINUTE == l.arrive / MINUTE }) }
+    lost.retain { l => !choices.any({ c => c.is_at(l.depart, l.arrive) }) }
     let gone = ["${lost_trip(zone, l, choices)} ${l.why}" for l in lost]
     if choices.is_empty() { fail Failed { why: std.text.join(gone, "\n") } }
     choices = limited(choices, o.limit)

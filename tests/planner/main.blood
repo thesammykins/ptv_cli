@@ -4,8 +4,11 @@ namespace plancheck
 // usage: plancheck FEED.zip QUESTIONS
 //
 // A question is a line: `leave` or `arrive`, a Unix time, 1 to allow stops where riders phone ahead,
-// the seconds to spare at each change, then where to start and where to end, each as `STOP+SECONDS`
-// with commas between them.
+// the seconds to spare at each change, 1 to go by live times, then where to start and where to end,
+// each as `STOP+SECONDS` with commas between them.
+//
+// Lines before the questions say how services are running: `running`, a trip, a day as YYYYMMDD, and
+// each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them.
 
 fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malformed, std.Overflow, NotFound } {
     let out: Vec<ptv.plan.Access> = []
@@ -16,6 +19,16 @@ fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malf
     out
 }
 
+fn running(ids: Map<str, u64>, f: [str]) -> ptv.plan.Running fails { std.Malformed, std.Overflow, NotFound } {
+    let calls: Vec<ptv.plan.Lateness> = []
+    for part in f[3].split(",") {
+        let two = part.split("+")
+        calls.push(if part == "skips" { ptv.plan.Lateness { arrives: 0, departs: 0, skips: true } } else { ptv.plan.Lateness { arrives: std.num.parse_i64(two[0])?.to_i32(), departs: std.num.parse_i64(two[1])?.to_i32(), skips: false } })
+    }
+    let .Some(day) = ptv.clock.Day.parse(f[2]) else { fail NotFound {} }
+    ptv.plan.Running { trip: ids.get(f[1])?, day, calls }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
@@ -24,6 +37,9 @@ pub fn main() -> u8 {
             let zone = ptv.clock.melbourne()?
             let ids: Map<str, u64> = Map.new()
             for i in 0..t.stops.len() { ids.insert(t.stops[i].id.clone(), i) }
+            let trips: Map<str, u64> = Map.new()
+            for i in 0..t.trip_start.len() { trips.insert(ptv.lookup.trip_id(t, i), i) }
+            let live: Vec<ptv.plan.Running> = []
             let out = ""
             // The walks the planner may use, which the other search has to use too.
             for i in 0..t.stops.len() {
@@ -31,19 +47,24 @@ pub fn main() -> u8 {
             }
             for line in std.sys.Fs.read_text(args[1])?.lines() {
                 let f = line.split(" ")
+                if f[0] == "running" { live.push(running(trips, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
-                let q = ptv.plan.Query { from: doors(ids, f[4])?, to: doors(ids, f[5])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32() }
+                let q = ptv.plan.Query { from: doors(ids, f[5])?, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] } }
                 out.push("question\n")
                 let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => { out.push("not covered\n"); continue } }
                 for j in found {
                     let (rides, stays, walked) = (0u64, 0u64, 0i64)
+                    let taken: Vec<str> = []
                     for leg in j.legs {
                         match leg {
                             .Walk(w) => walked += w.arrive - w.depart
-                            .Ride(r) => if r.stay { stays += 1 } else { rides += 1 }
+                            .Ride(r) => {
+                                if r.stay { stays += 1 } else { rides += 1 }
+                                taken.push("${std.text.from_utf8_lossy(ptv.lookup.source_id(t, r.trip))},${r.day.n},${r.off},${r.stay}")
+                            }
                         }
                     }
-                    out.push("trip ${j.depart} ${j.arrive} $rides $stays $walked\n")
+                    out.push("trip ${j.depart} ${j.arrive} $rides $stays $walked ${std.text.join(taken, " ")}\n")
                 }
             }
             std.sys.Stdio.write_out(out)?

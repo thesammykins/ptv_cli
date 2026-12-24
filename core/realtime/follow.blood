@@ -40,9 +40,11 @@ pub fn TripUpdate.expected(u: TripUpdate, t: ptv.pack.Timetable, trip: u64, star
             let x = u.calls[i]
             let leaving = x.departs.at is .Some(_) || x.departs.delay is .Some(_)
             let (event, due) = if leaving { (x.departs, start + c.departs.to_i64()) } else { (x.arrives, start + c.arrives.to_i64()) }
-            if event.late(due) is .Some(d) { delay = .Some(d) }
+            if event.late(due) is .Some(d) {
+                delay = .Some(d)
+                if leaving || c.index + 1 == calls.len() { at = event.at }
+            }
             arriving = x.arrives.late(start + c.arrives.to_i64())
-            if leaving || c.index + 1 == calls.len() { at = event.at }
         }
         if at is .None && delay is .Some(d) { at = .Some(start + c.departs.to_i64() + d) }
         out.push(Expected { at, delay, arrival_delay: if arriving is .Some(_) { arriving } else { delay }, state })
@@ -50,8 +52,15 @@ pub fn TripUpdate.expected(u: TripUpdate, t: ptv.pack.Timetable, trip: u64, star
     out
 }
 
-/// Seconds after `due`. When a feed's time and delay disagree, its rules say to go by the time.
-fn Event.late(e: Event, due: i64) -> Option<i64> { if e.at is .Some(n) { .Some(n - due) } else { e.delay } }
+/// No service runs this late, so a feed that says so is wrong.
+const LATEST: i64 = 86_400
+
+/// Seconds after `due`, unless that makes no sense. When a feed's time and delay disagree, its
+/// rules say to go by the time.
+fn Event.late(e: Event, due: i64) -> Option<i64> {
+    let late: Option<i64> = if e.at is .Some(n) { .Some(n - due) } else { e.delay }
+    if late is .Some(d) && (d < -LATEST || d > LATEST) { .None } else { late }
+}
 
 fn CallUpdate.is_for(x: CallUpdate, t: ptv.pack.Timetable, c: ptv.lookup.Call) -> bool {
     if x.sequence is .None && x.stop.is_empty() { return false }

@@ -166,8 +166,9 @@ after it, with the time you'd have. The tight one opens first when it saves more
 than an hour, such as the last bus of the night.
 
 When you're leaving within 3 hours and have an Open Data key, `plan` follows live
-delays and drops trips that are cancelled or would miss a connection. When buses
-replace a train on the way, it says so first.
+delays and drops trips that are cancelled or would miss a connection. When a trip
+is running late, it looks for one that now gets there sooner. When buses replace a
+train on the way, it says so first.
 
 It keeps walks between services under 15 minutes. A longer walk is offered only
 when nothing else works, or when a walk of up to 30 minutes saves more than 30.

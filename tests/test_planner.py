@@ -17,7 +17,8 @@ def ask(program, feed, folder):
     """The planner's walks, then its trips for each question, or None where it says the day isn't covered."""
     (folder / "feed.zip").write_bytes(feed.zip)
     side = lambda doors: ",".join(f"3:{s}+{w}" for s, w in doors)
-    (folder / "questions").write_text("".join(f"{'leave' if q.leaving else 'arrive'} {q.at} {int(q.phones)} {q.spare} {side(q.start)} {side(q.end)}\n" for q in feed.questions))
+    running = "".join(f"running 3:{trip} {day:%Y%m%d} {','.join('skips' if skips else f'{a}+{d}' for a, d, skips in calls)}\n" for (trip, day), calls in feed.late.items())
+    (folder / "questions").write_text(running + "".join(f"{'leave' if q.leaving else 'arrive'} {q.at} {int(q.phones)} {q.spare} {int(q.live)} {side(q.start)} {side(q.end)}\n" for q in feed.questions))
     ran = subprocess.run([program, folder / "feed.zip", folder / "questions"], capture_output=True, text=True, timeout=120)
     assert ran.returncode == 0, ran.stderr
     walks, answers = {}, []
@@ -30,7 +31,8 @@ def ask(program, feed, folder):
         elif kind == "not":
             answers[-1] = None
         else:
-            answers[-1].append([int(x) for x in rest])
+            rides = [x.split(",") for x in rest[5:] if x]
+            answers[-1].append([int(x) for x in rest[:5]] + [[(trip, dt.date(1970, 1, 1) + dt.timedelta(int(day)), int(j), stay == "true") for trip, day, j, stay in rides]])
     return walks, answers
 
 
@@ -48,13 +50,14 @@ def test_the_planner_finds_what_trying_everything_finds(group, pytestconfig, tmp
                 assert not feed.days[0] <= dt.datetime.fromtimestamp(q.at, exhaustive.MELBOURNE).date() <= feed.days[-1], (seed, q)
                 continue
             want = search.answers(q)
-            have = [(rides, arrive if q.leaving else depart, walked) for depart, arrive, rides, _, walked in got]
+            have = [(rides, arrive + (search.late(taken) if q.live and taken else 0) if q.leaving else depart, walked) for depart, arrive, rides, _, walked, taken in got]
             assert have == want, f"feed {seed}, {q}"
             seen["trips"] += len(have)
             seen["a choice"] += len(have) > 1
             seen["a tight change was avoided"] += q.spare > 0 and have != search.answers(q._replace(spare=0))
+            seen["live times mattered"] += q.live and have != search.answers(q._replace(live=False))
             seen["stayed on board"] += any(x[3] for x in got)
         seen += search.seen
     # The feeds have to put the planner to the test.
-    for hard in ("a rule applied", "a tight change was avoided", "an extra ride saved walking", "only a longer walk would do", "a longer walk was much sooner", "a poor choice was hidden", "a choice", "stayed on board"):
+    for hard in ("a rule applied", "a tight change was avoided", "live times mattered", "a late run held up those who stayed on", "an extra ride saved walking", "only a longer walk would do", "a longer walk was much sooner", "a poor choice was hidden", "a choice", "stayed on board"):
         assert seen[hard], f"no feed tested this: {hard} {dict(seen)}"

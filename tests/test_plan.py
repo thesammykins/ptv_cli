@@ -195,13 +195,86 @@ def test_a_delay_that_makes_a_change_tight(live, news):
     assert "won't make it" not in r.err
 
 
-@pytest.mark.parametrize("late, tight_first", [(48, False), (49, True)])
+@pytest.mark.parametrize("late, tight_first", [(0, False), (1, True)])
 def test_a_tight_change_that_saves_over_an_hour_comes_first(live, news, late, tight_first):
-    # The two buses get in at 09:13. The direct one is due at 09:25, so 48 minutes late is an hour after them.
-    quick, direct = ["08:19 753 08:43", "08:44 693 09:13"], ["08:15 688 09:25"]
-    live.site.live.trip("bus", "21-688--1-E-0815", TODAY, [(1, "5001", None, 0), (2, "5003", late * 60, None)])
-    assert trips(news(*BUSES)) == ([quick, direct] if tight_first else [direct, quick])
+    # Everything else that would get there before 10:13 is cancelled, an hour after the two buses do.
+    quick, easy, direct = ["08:19 753 08:43", "08:44 693 09:13"], ["08:19 753 08:43", "09:44 693 10:13"], ["09:15 688 10:25"]
+    for network, trip in [("bus", "21-688--1-E-0815"), ("bus", "21-693--1-E-0914"), ("metro", "02-BEG--1-D-0845"), ("metro", "02-BEG--1-D-0915")]:
+        live.site.live.trip(network, trip, TODAY, state=3)
+    live.site.live.trip("bus", "21-693--1-E-0944", TODAY, [(1, "5002", None, late * 60)])
+    assert trips(news(*BUSES)) == ([quick, easy, direct] if tight_first else [easy, direct, quick])
     assert "1 min to spare" in live("plan", *BUSES).out
+
+
+@pytest.mark.parametrize("late, sooner", [(17, False), (18, True)])
+def test_a_late_trip_isnt_the_only_easy_one(live, news, late, sooner):
+    # The direct bus is due at 09:25. The trains get in at 09:42, 44 seconds' walk away.
+    quick, direct, trains = ["08:19 753 08:43", "08:44 693 09:13"], ["08:15 688 09:25"], ["08:10 Glen Waverley 08:42", "08:45 Belgrave 09:42"]
+    live.site.live.trip("bus", "21-688--1-E-0815", TODAY, [(1, "5001", None, 0), (2, "5003", late * 60, None)])
+    r = news(*BUSES)
+    assert trips(r) == ([trains] if sooner else []) + [direct, quick] and "won't make it" not in r.err
+
+
+@pytest.mark.parametrize("late, order", [
+    # Due at 08:37, 08:57 and 09:17.
+    ({}, ["08:10"]), ({"0810": 20}, ["08:10"]), ({"0810": 21}, ["08:30", "08:10"]),
+    # The next train is late too: by less, by more, and by so much that the one after it wins.
+    ({"0810": 25, "0830": 4}, ["08:30", "08:10"]), ({"0810": 25, "0830": 6}, ["08:10"]), ({"0810": 45, "0830": 30}, ["08:50", "08:10"]),
+    ({"0810": 45, "0830": 22}, ["08:50", "08:10"]),
+])
+def test_when_a_late_train_is_overtaken(live, news, late, order):
+    for trip, minutes in late.items():
+        live.site.live.trip("metro", f"02-GWY--1-U-{trip}", TODAY, [(1, "11501", None, minutes * 60)])
+    r = news(GWY, RMD)
+    assert [o["legs"][-1]["depart"][11:16] for o in r.json["options"]] == order and "won't make it" not in r.err
+    last = live("plan", GWY, RMD).out.splitlines()[-1]
+    assert len(order) == 1 or f"{late['0810']} min late" in last and "08:10 – 08:37" in last
+
+
+@pytest.mark.parametrize("second, off", [
+    # The feed has nothing about the train it becomes, then says it's on time, early, and later still.
+    (None, 10), (0, 10), (-3, 10), (12, 12),
+])
+def test_staying_on_a_late_train(live, news, second, off):
+    # The 08:05 from Belgrave gets in 10 minutes late, and turns into the 09:00 to Glen Waverley.
+    live.site.live.trip("metro", "02-BEG--1-U-0805", TODAY, [(1, "11601", None, 600)])
+    if second is not None:
+        live.site.live.trip("metro", "02-GWY--1-D-0900", TODAY, [(1, "11212", None, second * 60)])
+    r = news(BEG, GWY)
+    rides = [leg for leg in r.json["legs"] if not leg["walk"]]
+    assert told(r.json) == ["08:05 Belgrave 09:00", "09:00 Glen Waverley 09:32"] and rides[1]["stay_onboard"]
+    assert [x["estimated_arrive"][11:16] for x in rides] == ["09:10", f"09:{32 + off}"]
+    assert rides[1]["estimated_depart"][11:16] == f"09:{off}"
+    # So it's too late for anyone who has to be there by 09:40, though the second train alone would do.
+    assert "you'd arrive at" in news(BEG, GWY, "--arrive-by", "09:40").err
+
+
+@pytest.mark.parametrize("seconds", [2**31 - 1, -(2**31), 10**14, -(10**14)])
+def test_a_delay_that_makes_no_sense(live, news, seconds):
+    # A damaged feed can hold any number. A delay of more than a day is ignored.
+    event = {"time": seconds} if abs(seconds) > 2**31 else {"delay": seconds}
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, 0)])
+    call = live.site.live.trips["metro"][-1].stop_time_update[0].departure
+    call.Clear()
+    for name, value in event.items():
+        setattr(call, name, value)
+    for args in ([], ["--arrive-by", "09:20"]):
+        r = news(GWY, RMD, *args)
+        assert trips(r) == [["08:50 Glen Waverley 09:17" if args else "08:10 Glen Waverley 08:37"]] and "estimated_depart" not in r.out
+
+
+def test_a_connection_in_reach_another_way(live, news):
+    # Without the 07:50 train, buses are the only way. The 08:19 runs 4 minutes late and misses the 08:44,
+    # which is still there for whoever took the 07:49.
+    live.site.live.trip("metro", "02-GWY--1-U-0750", TODAY, state=3)
+    live.site.live.trip("bus", "21-753--1-E-0819", TODAY, [(1, "5001", None, 240)])
+    r = news(*BUSES, "--arrive-by", "09:20")
+    assert trips(r) == [["07:49 753 08:13", "08:44 693 09:13"]] and "you'd miss the 08:44 bus" in r.err
+
+
+def test_a_late_train_that_still_meets_the_deadline(live, news):
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, 900)])
+    assert trips(news(GWY, RMD, "--arrive-by", "08:56")) == [["08:10 Glen Waverley 08:37"]]
 
 
 def test_an_earlier_bus_makes_the_same_change_easy(live, news):

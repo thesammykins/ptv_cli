@@ -106,19 +106,21 @@ fn Sheet.summary(s: Sheet, c: Choice, number: u64, lines: str) -> str {
     let walked = c.walked()
     let walk = if walked >= NOTABLE_WALK { "$walked min walk" } else { "" }
     let changes = some(c.j.changes, "change")
-    // An open trip says so at the change itself.
-    let tight = ""
+    // An open trip says these where they happen.
+    let marks: Vec<str> = []
     if c.is_tight() && !lines.is_empty() {
         let least = std.i64.MAX
         for x in c.spares() { least = std.num.min(least, x) }
-        tight = s.ink.warn(to_spare(least))
+        marks.push(to_spare(least))
     }
+    if c.late() >= MINUTE && !lines.is_empty() { marks.push("${(c.late() + 30) / MINUTE} min late") }
+    let mark = if marks.is_empty() { "" } else { s.ink.warn(std.text.join(marks, ", ")) }
     if s.ink.narrow() {
-        let out = "${s.ink.line(0, 3, times)}${s.ink.line(3, 0, "${s.ink.dim("$changes${if walk.is_empty() { "" } else { ", $walk" }}${if tight.is_empty() { "" } else { ", " }}")}$tight")}"
+        let out = "${s.ink.line(0, 3, times)}${s.ink.line(3, 0, "${s.ink.dim("$changes${if walk.is_empty() { "" } else { ", $walk" }}${if mark.is_empty() { "" } else { ", " }}")}$mark")}"
         if !lines.is_empty() { out.push(s.ink.line(3, 0, s.ink.dim(lines))) }
         return out
     }
-    s.ink.line(0, 3, "$times   $changes${if walk.is_empty() { "" } else { "   $walk" }}${if tight.is_empty() { "" } else { "   $tight" }}${if lines.is_empty() { "" } else { "   ${s.ink.dim(lines)}" }}")
+    s.ink.line(0, 3, "$times   $changes${if walk.is_empty() { "" } else { "   $walk" }}${if mark.is_empty() { "" } else { "   $mark" }}${if lines.is_empty() { "" } else { "   ${s.ink.dim(lines)}" }}")
 }
 
 /// Such as `Wed ` before the time of a trip that isn't on the day it seems to be.

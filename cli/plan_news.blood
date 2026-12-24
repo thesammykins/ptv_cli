@@ -131,6 +131,8 @@ fn Notified.applies(n: Notified, zone: time.TimeZone, depart: i64, arrive: i64) 
 /// Puts a trip together with the news about it.
 fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey) -> Choice {
     let legs: Vec<LegNews> = []
+    // When the last vehicle really gets in.
+    let before: Option<i64> = .None
     for leg in j.legs {
         let x = LegNews { on: .None, off: .None, cancelled: false, skips: false, swap: .None, notices: [] }
         if leg is .Ride(r) {
@@ -155,6 +157,15 @@ fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: pt
                 if y.swap is .Some(s) && vehicle_kind(route.mode) == "train" && x.swap is .None { x.swap = .Some(s) }
             }
         }
+        if leg is .Ride(r) {
+            // Whoever stays on board is as late as the vehicle, whatever the feed says it does next.
+            if r.stay && before is .Some(there) {
+                let held = there - r.depart
+                if held > (x.on ?? 0) { x.on = .Some(held) }
+                if held > (x.off ?? 0) { x.off = .Some(held) }
+            }
+            before = .Some(r.arrive + (x.off ?? 0))
+        }
         legs.push(move x)
     }
     Choice { j: j.clone(), legs }
@@ -165,6 +176,8 @@ struct Trouble {
     why: str
     trip: u64
     day: ptv.clock.Day
+    /// Whether the service still runs and stops there, so another trip can use it.
+    runs: bool = false
 }
 
 fn Trouble.of(r: ptv.plan.Ride, why: str) -> Trouble { Trouble { why: why.clone(), trip: r.trip, day: r.day } }
@@ -180,9 +193,8 @@ fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadlin
         if x.cancelled { return .Some(Trouble.of(r, "Its $name is cancelled.")) }
         if x.skips { return .Some(Trouble.of(r, "Its $name won't stop where you need it.")) }
         if before is .Some((last, late)) {
-            // The rider can still take the first one, so it's the one they would miss that is no use.
             let missed = !r.stay && last.arrive + late + walk + spare > r.depart + (x.on ?? 0)
-            if missed { return .Some(Trouble.of(r, if late >= MINUTE { "Its ${vehicle_name(t, last.trip)} is ${late / MINUTE} min late, so you'd miss the $name." } else { "The $name is leaving early, so you'd miss it." })) }
+            if missed { return .Some(Trouble { runs: true, ..Trouble.of(r, if late >= MINUTE { "Its ${vehicle_name(t, last.trip)} is ${late / MINUTE} min late, so you'd miss the $name." } else { "The $name is leaving early, so you'd miss it." }) }) }
         }
         before = .Some((r, x.off ?? 0))
         walk = 0
@@ -190,7 +202,7 @@ fn Choice.trouble(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, deadlin
     let .Some(end) = deadline else { return .None }
     let .Some((last, _)) = before else { return .None }
     if c.arrives() / MINUTE <= end / MINUTE { return .None }
-    .Some(Trouble.of(last, "Its ${vehicle_name(t, last.trip)} is running late, so you'd arrive at ${hour_minute(zone, c.arrives())}."))
+    .Some(Trouble { runs: true, ..Trouble.of(last, "Its ${vehicle_name(t, last.trip)} is running late, so you'd arrive at ${hour_minute(zone, c.arrives())}.") })
 }
 
 /// Seconds to spare at each change, going by live times.
@@ -212,11 +224,17 @@ fn Choice.spares(c: Choice) -> Vec<i64> {
 /// Whether a small delay would make the rider miss a change.
 fn Choice.is_tight(c: Choice) -> bool { c.spares().any({ s => s < ENOUGH_SPARE }) }
 
+/// Whether a trip has these times on a clock.
+fn Choice.is_at(c: Choice, depart: i64, arrive: i64) -> bool { c.j.depart / MINUTE == depart / MINUTE && c.j.arrive / MINUTE == arrive / MINUTE }
+
 /// When the trip should really end, going by the last vehicle's delay.
-fn Choice.arrives(c: Choice) -> i64 {
+fn Choice.arrives(c: Choice) -> i64 { c.j.arrive + c.late() }
+
+/// Seconds late at the end of the trip, or early when below zero.
+fn Choice.late(c: Choice) -> i64 {
     let late: i64 = 0
     for i in 0..c.j.legs.len() { if c.j.legs[i] is .Ride(_) { late = c.legs[i].off ?? 0 } }
-    c.j.arrive + late
+    late
 }
 
 fn vehicle_name(t: ptv.pack.Timetable, trip: u64) -> str {

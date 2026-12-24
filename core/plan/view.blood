@@ -13,6 +13,8 @@ struct Run {
     profile: u32
     trip: u32
     day: u32
+    /// Where its first call is in `View.live`, or `NONE` when it's running to the timetable.
+    live: u32
 }
 
 /// The runs near the time asked for, seen in the direction the search travels. An arrive-by
@@ -24,6 +26,8 @@ struct View {
     reverse: bool
     on_request: bool
     runs: Vec<Run>
+    /// How late runs are at their calls, in the timetable's order.
+    live: Vec<Lateness>
     /// Runs of one pattern in an order where none overtakes the one before it.
     /// `chains` holds where each group ends, and starts with a zero.
     chains: Vec<u32>
@@ -48,10 +52,10 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
     let today = ptv.clock.day_of(zone, asked)
     let v = View {
         t, asked, reverse, on_request: q.on_request
-        runs: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
+        runs: [], live: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
         rules: Rules.new(t, reverse), gone: []
     }
-    v.add_runs(t, zone, q.without)
+    v.add_runs(t, zone, q)
     if today < first || today > last {
         // Services that run past midnight can still answer for the day after the last one.
         // Trips on some other day are no answer for this one.
@@ -65,7 +69,7 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
 }
 
 /// Keeps each run that is under way at some point within the horizon.
-fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, without: [(u64, ptv.clock.Day)]) {
+fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, q: Query) {
     let low: i64 = if v.reverse { -HORIZON.to_i64() } else { 0 }
     let high = low + HORIZON.to_i64()
     let words = t.day_words()
@@ -87,7 +91,9 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, withou
         if l.stay { alone.insert(if v.reverse { l.to_trip } else { l.from_trip }) }
     }
     let gone: Set<(u64, i64)> = Set.new()
-    for (trip, day) in without { gone.insert((trip, day.n - t.first_day)) }
+    for (trip, day) in q.without { gone.insert((trip, day.n - t.first_day)) }
+    let live: Map<(u64, i64), u64> = Map.new()
+    for i in 0..q.live.len() { live.insert((q.live[i].trip, q.live[i].day.n - t.first_day), i) }
     let found: Vec<Run> = []
     for p in 0..t.pattern_route.len() {
         found.clear()
@@ -100,7 +106,8 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, withou
                 if on >> d & 1 == 0 { continue }
                 let start = days[d].1 + t.trip_start[x].to_i64()
                 if start > high || start + length < low { continue }
-                let run = Run { start: start.to_i32(), profile, trip: x.to_u32(), day: days[d].0 }
+                let run = Run { start: start.to_i32(), profile, trip: x.to_u32(), day: days[d].0, live: NONE }
+                if !live.is_empty() && live.lookup((x, run.day.to_i64())) is .Some(i) { run.live = v.hear(run, q.live[i].calls) }
                 if !gone.is_empty() && gone.contains((x, run.day.to_i64())) { v.gone.push(run) } else { found.push(run) }
             }
         }
@@ -109,9 +116,26 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, withou
     }
 }
 
+/// Takes in how late a run is, and says where it's kept.
+fn View.hear(mut v: View, r: Run, calls: [Lateness]) -> u32 {
+    if !(calls.any { c => c.arrives != 0 || c.departs != 0 || c.skips }) { return NONE }
+    let at = v.live.len().to_u32()
+    let times = v.t.times_from[r.profile.to_u64()].to_u64()
+    // Feeds can say that a service leaves a stop before it gets there.
+    let earliest = -NEVER
+    for i in 0..calls.len() {
+        let (arrives, departs) = (v.t.times[times + 2 * i].to_i32(), v.t.times[times + 2 * i + 1].to_i32())
+        let gets_in = std.num.max(earliest, arrives + calls[i].arrives)
+        earliest = std.num.max(gets_in, departs + calls[i].departs)
+        v.live.push(Lateness { arrives: gets_in - arrives, departs: earliest - departs, skips: calls[i].skips })
+    }
+    at
+}
+
 /// Splits one pattern's runs into groups where a later run never overtakes an earlier one,
 /// so the first run a rider can catch is always the best in its group. A trip that becomes
-/// another one, or that a rule names, can be worth waiting for, so it has a group to itself.
+/// another one, that a rule names or that isn't on time can be worth waiting for, so it has a
+/// group to itself.
 fn View.add_chains(mut v: View, mut found: Vec<Run>, alone: Set<u64>) {
     let reverse = v.reverse
     found.sort_unstable_by { a, b =>
@@ -120,7 +144,7 @@ fn View.add_chains(mut v: View, mut found: Vec<Run>, alone: Set<u64>) {
     }
     let groups: Vec<Vec<Run>> = []
     for r in found {
-        if alone.contains(r.trip.to_u64()) {
+        if r.live != NONE || alone.contains(r.trip.to_u64()) {
             v.runs.push(r)
             v.chains.push(v.runs.len().to_u32())
             continue
@@ -172,6 +196,29 @@ fn View.depart(v: View, r: Run, i: u64) -> i32 {
         r.start + v.t.times[v.t.times_from[r.profile.to_u64()].to_u64() + 2 * i + 1].to_i32()
     }
 }
+
+/// Seconds late for a rider boarding a run at its `i`th call, or `.None` where it won't stop.
+@inline
+fn View.late_on(v: View, r: Run, i: u64) -> Option<i32> {
+    if r.live == NONE { return .Some(0) }
+    let c = v.live[r.live.to_u64() + if v.reverse { v.calls_in(r) - 1 - i } else { i }]
+    if c.skips { .None } else if v.reverse { .Some(-c.arrives) } else { .Some(c.departs) }
+}
+
+/// Seconds late for a rider getting off a run at its `i`th call, or `.None` where it won't stop.
+@inline
+fn View.late_off(v: View, r: Run, i: u64) -> Option<i32> {
+    if r.live == NONE { return .Some(0) }
+    let c = v.live[r.live.to_u64() + if v.reverse { v.calls_in(r) - 1 - i } else { i }]
+    if c.skips { .None } else if v.reverse { .Some(-c.departs) } else { .Some(c.arrives) }
+}
+
+/// Seconds late that a run gets to its last stop, or early when below zero.
+fn View.late_in(v: View, r: Run) -> i32 { if r.live == NONE { 0 } else { v.live[r.live.to_u64() + v.calls_in(r) - 1].arrives } }
+
+/// What a rider goes by when comparing trips: when they really get there, or the time to leave.
+@inline
+fn View.counts(v: View, at: i32, late: i32) -> i32 { if v.reverse { at } else { at + late } }
 
 /// A pattern's `i`th call: the stop, and whether the search can board or leave a trip there.
 @inline

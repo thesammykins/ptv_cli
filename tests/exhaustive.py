@@ -24,8 +24,8 @@ STARTS = [dt.date(2027, 4, 2), dt.date(2026, 10, 2)]
 # A call is (stop, arrives, departs, pickup rule, drop-off rule).
 Run = collections.namedtuple("Run", "trip route calls")
 Rule = collections.namedtuple("Rule", "from_stop to_stop from_route to_route from_trip to_trip kind seconds")
-Question = collections.namedtuple("Question", "leaving at phones spare start end")
-Feed = collections.namedtuple("Feed", "zip runs rules links questions days")
+Question = collections.namedtuple("Question", "leaving at phones spare live start end")
+Feed = collections.namedtuple("Feed", "zip runs rules links questions days on late real")
 
 
 def service_start(day):
@@ -129,10 +129,40 @@ def make(seed):
     with zipfile.ZipFile(outer, "w") as z:
         z.writestr("3/google_transit.zip", inner.getvalue())
 
-    runs = [Run(t, route, [(s, service_start(d) + a, service_start(d) + e, up, off) for s, a, e, up, off in calls]) for d in days for t, (route, service, calls) in trips.items() if service == "all" or d in odd]
+    on = [(t, d) for d in days for t, (_, service, _) in trips.items() if service == "all" or d in odd]
+    runs = [Run(t, trips[t][0], [(s, service_start(d) + a, service_start(d) + e, up, off) for s, a, e, up, off in trips[t][2]]) for t, d in on]
     platforms = lambda s: ["s0", "s1"] if s == "P" else [s]
     flat = [Rule(x, y, *k[2:], kind, int(seconds or 0)) for k, (kind, seconds) in rules.items() for x in platforms(k[0]) for y in platforms(k[1])]
-    return Feed(outer.getvalue(), runs, flat, linked(runs, trips, links), questions(r, stops, trips, runs, changes), days)
+    joins = [k[4:] for k, kind in links if kind == 4]
+    asked = questions(r, stops, trips, runs, changes, joins)
+    late = lateness(r, trips, on, {a for a, _ in joins})
+    return Feed(outer.getvalue(), runs, flat, linked(runs, trips, links), asked, days, on, late, [really(x, late.get(k)) for x, k in zip(runs, on)])
+
+
+def lateness(r, trips, on, firsts):
+    """How some services are running: seconds late getting to each stop and leaving it, and whether they skip it.
+
+    A trip that becomes another runs later than most, so that the other is held up."""
+    late = {}
+    for t, day in on:
+        if r.random() < .5:
+            by, rows = 60 * r.choice([8, 20, 45] if t in firsts else [-2, 0, 1, 3, 8, 20, 45]), []
+            for _ in trips[t][2]:
+                if r.random() < .3:
+                    by += r.choice([-240, -60, -1, 1, 60, 300])
+                rows.append((by, max(by, 0) if r.random() < .2 else by, r.random() < .06))
+            late[t, day] = rows
+    return late
+
+
+def really(run, late):
+    """When a run really gets to each stop and leaves it, and whether it skips it. Nothing leaves before it arrives."""
+    out, at = [], -NEVER
+    for (_, arrives, leaves, *_), (a, d, skips) in zip(run.calls, late or [(0, 0, False)] * len(run.calls)):
+        gets_in = max(at, arrives + a)
+        at = max(gets_in, leaves + d)
+        out.append((gets_in, at, skips))
+    return out
 
 
 def linked(runs, trips, links):
@@ -152,8 +182,8 @@ def linked(runs, trips, links):
     return become
 
 
-def questions(r, stops, trips, runs, changes):
-    out, around = [], []
+def questions(r, stops, trips, runs, changes, joins):
+    out, around, aboard = [], [], []
     for _ in range(30):
         leaving, phones = r.random() < .5, r.random() < .3
         at = r.choice(runs).calls[0][1] + 60 * r.randint(-60, 120) + (0 if leaving else 3600 * r.choice([0, 1, 2]))
@@ -167,11 +197,18 @@ def questions(r, stops, trips, runs, changes):
             day = min(x.calls[0][1] for x in runs if x.trip == a) - trips[a][2][0][1] + 86_400 * r.choice([0, 0, 1])
             at = day + (on[2] - 60 * r.randint(0, 5) if leaving else off[1] + 60 * r.randint(0, 5))
             gap = trips[b][2][i][2] - trips[a][2][j][1]
-        out.append(Question(leaving, at, phones, 0, start, end))
+        out.append(Question(leaving, at, phones, 0, False, start, end))
         if gap is not None:
             around.append((out[-1], gap))
-    # Some again, for a rider who wants as long as that change gives them, or a second more.
-    return out + [q._replace(spare=gap + r.randint(0, 1)) for q, gap in around[:12]]
+    for a, b in joins * 2:
+        # Staying on board as one trip becomes another, perhaps after a ride on something else.
+        first, second = trips[a][2], trips[b][2]
+        on, off, leaving = r.choice(first[:-1]), r.choice(second[1:]), r.random() < .5
+        day = min(x.calls[0][1] for x in runs if x.trip == a) - first[0][1]
+        at = day + (on[2] - 60 * r.randint(0, 40) if leaving else off[1] + 60 * r.randint(0, 40))
+        aboard.append(Question(leaving, at, False, r.choice([0, 0, 120]), True, [(r.choice([on[0], r.choice(stops)]), 0)], [(off[0], 0)]))
+    # Some again, for a rider who wants as long as that change gives them, or a second more, and some by live times.
+    return out + [q._replace(spare=gap + r.randint(0, 1)) for q, gap in around[:12]] + [q._replace(live=True, spare=r.choice([0, 0, 120])) for q in out[:15]] + aboard[:12]
 
 
 class Search:
@@ -189,16 +226,32 @@ class Search:
         for x in feed.rules:
             self.rules[x.from_stop, x.to_stop].append(x)
 
-    def changes(self, i, j, longest, spare):
-        """Each call that a rider getting off run `i` at call `j` can reach with time to spare: (run, call, walk)."""
-        if (i, j, longest, spare) not in self.known:
-            self.known[i, j, longest, spare] = [(k, n, walk) for k, b in enumerate(self.feed.runs) for n in range(len(b.calls) - 1) if (walk := self.change(self.feed.runs[i], j, b, n, spare)) is not None and walk <= longest]
-        return self.known[i, j, longest, spare]
+    def late(self, rides):
+        """Seconds late that a rider gets off the last of these rides, each a trip, a day, a call and whether they stayed on board."""
+        held = -NEVER
+        for trip, day, j, stay in rides:
+            if (trip, day) not in self.feed.on:
+                return 0
+            i = self.feed.on.index((trip, day))
+            calls = self.feed.runs[i].calls
+            held = there - calls[0][2] if stay else -NEVER
+            there = calls[j][1] + max(held, self.feed.real[i][j][0] - calls[j][1])
+        return there - calls[j][1]
 
-    def change(self, a, j, b, n, spare):
+    def changes(self, i, j, gets_in, longest, spare, live):
+        """Each call that a rider getting off run `i` at call `j` can reach with time to spare: (run, call, walk)."""
+        key = i, j, gets_in, longest, spare, live
+        if key not in self.known:
+            self.known[key] = [(k, n, walk) for k, b in enumerate(self.feed.runs) for n in range(len(b.calls) - 1) if (walk := self.change(i, j, gets_in, k, n, spare, live)) is not None and walk <= longest]
+        return self.known[key]
+
+    def change(self, i, j, gets_in, k, n, spare, live):
+        """The walk from one run to another, if a rider can make it both by the timetable and at the times they really run."""
+        a, b = self.feed.runs[i], self.feed.runs[k]
         (stop, arrives), (to, _, leaves) = a.calls[j][:2], b.calls[n][:3]
+        goes = self.feed.real[k][n][1] if live else leaves
         walk = self.far[stop][to]
-        if walk == NEVER or arrives + walk + spare > leaves:
+        if walk == NEVER or arrives + walk > leaves or gets_in + walk + spare > goes:
             return None
         most_exact = (0, 0)
         for x in self.rules[stop, to]:
@@ -207,7 +260,8 @@ class Search:
             exact = 6 if x.from_trip and x.to_trip else 5 if x.from_trip and x.to_route or x.from_route and x.to_trip else 4 if x.from_trip or x.to_trip else 3 if x.from_route and x.to_route else 2 if x.from_route or x.to_route else 1
             most_exact = max(most_exact, (exact, NEVER if x.kind == 3 else 1 + x.seconds if x.kind == 2 else 0))
         self.seen["a rule applied"] += most_exact[0] > 0
-        return walk if most_exact[1] < NEVER and arrives + max(0, most_exact[1] - 1) <= leaves else None
+        wait = max(0, most_exact[1] - 1)
+        return walk if most_exact[1] < NEVER and arrives + wait <= leaves and gets_in + wait <= goes else None
 
     def answers(self, q):
         """The trips worth showing, as (rides, when it arrives or leaves, seconds walked), fewest rides first."""
@@ -236,28 +290,34 @@ class Search:
     def look(self, q, longest):
         """The best trip with each number of rides, as (how long it takes, how much of it is walking)."""
         feed, far = self.feed, self.far
+        real = feed.real if q.live else [[(c[1], c[2], False) for c in x.calls] for x in feed.runs]
         allowed = (0, 2, 3) if q.phones else (0,)
         short = lambda walk: walk if walk <= longest else NEVER
         into = {b: short(min(w + far[s][b] for s, w in q.start)) for b in self.stops}
         out = {a: short(min(far[a][s] + w for s, w in q.end)) for a in self.stops}
         on_foot = short(min(w + far[s][e] + x for s, w in q.start for e, x in q.end))
-        boards = lambda c: c[3] in allowed and (not q.leaving or c[2] <= q.at + HORIZON)
+        boards = lambda i, k: (c := feed.runs[i].calls[k])[3] in allowed and not real[i][k][2] and (not q.leaving or c[2] <= q.at + HORIZON)
 
         @functools.cache
         def ends(i, k):
-            """Every place to get off after boarding run `i` at call `k`, staying on as it becomes others."""
-            todo, done, places = [(i, k)], set(), []
+            """Every place to get off after boarding run `i` at call `k`, staying on as it becomes others, and when.
+
+            Whoever stays on is as late as the run they were on, even when the next is said to be on time."""
+            todo, done, places = [(i, k, -NEVER)], set(), []
             while todo:
-                i, k = todo.pop()
+                i, k, held = todo.pop()
                 calls = feed.runs[i].calls
-                places += [(i, j) for j in range(k + 1, len(calls)) if calls[j][4] in allowed and (q.leaving or q.at - HORIZON <= calls[j][1] <= q.at)]
+                gets_in = [max(there, c[1] + held) for c, (there, _, _) in zip(calls, real[i])]
+                places += [(i, j, gets_in[j]) for j in range(k + 1, len(calls)) if calls[j][4] in allowed and not real[i][j][2] and (q.leaving or q.at - HORIZON <= calls[j][1] <= q.at)]
+                self.seen["a late run held up those who stayed on"] += gets_in[-1] > real[i][-1][0]
                 # The planner looks no further than 36 hours, even for a trip that becomes another.
                 if k == len(calls) - 1 or (not q.leaving and calls[-1][2] < q.at - HORIZON):
                     continue
                 for n in feed.links.get(i, []):
-                    if n not in done and not (q.leaving and feed.runs[n].calls[0][1] > q.at + HORIZON):
-                        done.add(n)
-                        todo.append((n, 0))
+                    after = n, 0, gets_in[-1] - feed.runs[n].calls[0][2]
+                    if after not in done and not (q.leaving and feed.runs[n].calls[0][1] > q.at + HORIZON):
+                        done.add(after)
+                        todo.append(after)
             return places
 
         # A way to be somewhere is when the rider set out (0 when they leave at a set time) and how far they walked.
@@ -274,21 +334,23 @@ class Search:
         for i, x in enumerate(feed.runs):
             for k, c in enumerate(x.calls[:-1]):
                 walk = into[c[0]]
-                if boards(c) and walk < NEVER and (not q.leaving or q.at + walk <= c[2]):
+                if boards(i, k) and walk < NEVER and (not q.leaving or q.at + walk <= min(c[2], real[i][k][1])):
                     boarding[i, k].add((0 if q.leaving else c[2] - walk, walk))
         while boarding and rides < 12:
             now = ride(boarding)
             done = []
-            for (i, j), ways in now.items():
+            for (i, j, gets_in), ways in now.items():
                 stop, at = feed.runs[i].calls[j][:2]
-                if out[stop] < NEVER and (q.leaving or at + out[stop] <= q.at):
-                    done += [(at + out[stop] - q.at if q.leaving else q.at - left, walked + out[stop]) for left, walked in ways]
+                there = gets_in + out[stop]
+                # Someone who has to be there by 9:00 is on time until the clock says 9:01.
+                if out[stop] < NEVER and (q.leaving or at + out[stop] <= q.at and there < q.at - q.at % 60 + 60):
+                    done += [(there - q.at if q.leaving else q.at - left, walked + out[stop]) for left, walked in ways]
             if done:
                 found[rides] = min(done)
             boarding = collections.defaultdict(set)
-            for (i, j), ways in now.items():
-                for k, n, walk in self.changes(i, j, longest, q.spare):
-                    if boards(feed.runs[k].calls[n]):
+            for (i, j, gets_in), ways in now.items():
+                for k, n, walk in self.changes(i, j, gets_in, longest, q.spare, q.live):
+                    if boards(k, n):
                         boarding[k, n] |= {(left, walked + walk) for left, walked in ways}
             rides += 1
         return found

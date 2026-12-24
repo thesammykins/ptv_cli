@@ -21,8 +21,28 @@ pub struct Query {
     pub without: Vec<(u64, ptv.clock.Day)> = []
     /// Seconds the rider wants to spare at each change, after any walk.
     pub spare: u32 = 0
+    /// Services that aren't running to the timetable.
+    pub live: Vec<Running> = []
 }
 
+/// How a service is really running on one day, at each of its calls in order.
+pub struct Running {
+    pub trip: u64
+    pub day: ptv.clock.Day
+    pub calls: Vec<Lateness>
+}
+
+/// Seconds late getting to a stop and leaving it, or early when below zero.
+@derive(Copy)
+pub struct Lateness {
+    pub arrives: i32
+    pub departs: i32
+    /// Whether it will pass the stop.
+    pub skips: bool
+}
+
+/// A trip that works by the timetable, and at the times services are really running. The times
+/// here are the timetable's.
 pub struct Journey {
     pub depart: i64
     pub arrive: i64

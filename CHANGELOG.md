@@ -43,7 +43,9 @@ Measured on the feed dated 17 December 2026.
 - `plan` opens the best trip and lists the others worth taking. `--choice 2`
   opens the second one, and `--stops` lists the stops on the way.
 - `plan` follows live delays for trips within 3 hours of now. It drops a trip
-  that is cancelled, skips your stop or misses a connection, and says why.
+  that is cancelled, skips your stop or misses a connection, and says why. When
+  a trip is running late, it adds any that now get there sooner, and the list
+  shows how late the first one is.
 - `plan` warns first when buses or coaches replace a train you would be on.
 - A terminal shows a list to pick from when a name fits several places, by
   suburb and then by corner. A script gets an error with the matches in it.
@@ -87,6 +89,7 @@ Measured on the feed dated 17 December 2026.
 - A delay carries on to the later stops of a trip until the live feed gives
   another, as the GTFS Realtime rules say. Later stops used to show no live
   time.
+- A live delay of more than a day is ignored, because only a damaged feed has one.
 - A stop that a service will skip has no expected time. It was marked as
   skipped and could still get one.
 - V/Line updates that name a whole station or an unexpected platform now count,
