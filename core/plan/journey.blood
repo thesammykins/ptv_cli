@@ -19,6 +19,8 @@ pub struct Query {
     pub on_request: bool
     /// Services that can't be used, such as cancelled ones: each a trip and the day it runs.
     pub without: Vec<(u64, ptv.clock.Day)> = []
+    /// Seconds the rider wants to spare at each change, after any walk.
+    pub spare: u32 = 0
 }
 
 pub struct Journey {

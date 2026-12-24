@@ -4,7 +4,8 @@ namespace plancheck
 // usage: plancheck FEED.zip QUESTIONS
 //
 // A question is a line: `leave` or `arrive`, a Unix time, 1 to allow stops where riders phone ahead,
-// then where to start and where to end, each as `STOP+SECONDS` with commas between them.
+// the seconds to spare at each change, then where to start and where to end, each as `STOP+SECONDS`
+// with commas between them.
 
 fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malformed, std.Overflow, NotFound } {
     let out: Vec<ptv.plan.Access> = []
@@ -31,7 +32,7 @@ pub fn main() -> u8 {
             for line in std.sys.Fs.read_text(args[1])?.lines() {
                 let f = line.split(" ")
                 let at = std.num.parse_i64(f[1])?
-                let q = ptv.plan.Query { from: doors(ids, f[3])?, to: doors(ids, f[4])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1" }
+                let q = ptv.plan.Query { from: doors(ids, f[4])?, to: doors(ids, f[5])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32() }
                 out.push("question\n")
                 let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => { out.push("not covered\n"); continue } }
                 for j in found {

@@ -24,7 +24,7 @@ STARTS = [dt.date(2027, 4, 2), dt.date(2026, 10, 2)]
 # A call is (stop, arrives, departs, pickup rule, drop-off rule).
 Run = collections.namedtuple("Run", "trip route calls")
 Rule = collections.namedtuple("Rule", "from_stop to_stop from_route to_route from_trip to_trip kind seconds")
-Question = collections.namedtuple("Question", "leaving at phones start end")
+Question = collections.namedtuple("Question", "leaving at phones spare start end")
 Feed = collections.namedtuple("Feed", "zip runs rules links questions days")
 
 
@@ -153,12 +153,12 @@ def linked(runs, trips, links):
 
 
 def questions(r, stops, trips, runs, changes):
-    out = []
+    out, around = [], []
     for _ in range(30):
         leaving, phones = r.random() < .5, r.random() < .3
         at = r.choice(runs).calls[0][1] + 60 * r.randint(-60, 120) + (0 if leaving else 3600 * r.choice([0, 1, 2]))
         side = lambda: [(r.choice(stops), 0)] if r.random() < .6 else [(r.choice(stops), r.randint(0, 950)) for _ in range(r.randint(2, 3))]
-        start, end = side(), side()
+        start, end, gap = side(), side(), None
         if changes and r.random() < .7:
             # From before one of the changes to after it, setting out just in time.
             a, j, b, i = r.choice(changes)
@@ -166,8 +166,12 @@ def questions(r, stops, trips, runs, changes):
             start, end = [(on[0], 0)], [(off[0], 0)]
             day = min(x.calls[0][1] for x in runs if x.trip == a) - trips[a][2][0][1] + 86_400 * r.choice([0, 0, 1])
             at = day + (on[2] - 60 * r.randint(0, 5) if leaving else off[1] + 60 * r.randint(0, 5))
-        out.append(Question(leaving, at, phones, start, end))
-    return out
+            gap = trips[b][2][i][2] - trips[a][2][j][1]
+        out.append(Question(leaving, at, phones, 0, start, end))
+        if gap is not None:
+            around.append((out[-1], gap))
+    # Some again, for a rider who wants as long as that change gives them, or a second more.
+    return out + [q._replace(spare=gap + r.randint(0, 1)) for q, gap in around[:12]]
 
 
 class Search:
@@ -185,16 +189,16 @@ class Search:
         for x in feed.rules:
             self.rules[x.from_stop, x.to_stop].append(x)
 
-    def changes(self, i, j, longest):
-        """Each call that a rider getting off run `i` at call `j` can be in time for: (run, call, walk)."""
-        if (i, j, longest) not in self.known:
-            self.known[i, j, longest] = [(k, n, walk) for k, b in enumerate(self.feed.runs) for n in range(len(b.calls) - 1) if (walk := self.change(self.feed.runs[i], j, b, n)) is not None and walk <= longest]
-        return self.known[i, j, longest]
+    def changes(self, i, j, longest, spare):
+        """Each call that a rider getting off run `i` at call `j` can reach with time to spare: (run, call, walk)."""
+        if (i, j, longest, spare) not in self.known:
+            self.known[i, j, longest, spare] = [(k, n, walk) for k, b in enumerate(self.feed.runs) for n in range(len(b.calls) - 1) if (walk := self.change(self.feed.runs[i], j, b, n, spare)) is not None and walk <= longest]
+        return self.known[i, j, longest, spare]
 
-    def change(self, a, j, b, n):
+    def change(self, a, j, b, n, spare):
         (stop, arrives), (to, _, leaves) = a.calls[j][:2], b.calls[n][:3]
         walk = self.far[stop][to]
-        if walk == NEVER or arrives + walk > leaves:
+        if walk == NEVER or arrives + walk + spare > leaves:
             return None
         most_exact = (0, 0)
         for x in self.rules[stop, to]:
@@ -283,7 +287,7 @@ class Search:
                 found[rides] = min(done)
             boarding = collections.defaultdict(set)
             for (i, j), ways in now.items():
-                for k, n, walk in self.changes(i, j, longest):
+                for k, n, walk in self.changes(i, j, longest, q.spare):
                     if boards(feed.runs[k].calls[n]):
                         boarding[k, n] |= {(left, walked + walk) for left, walked in ways}
             rides += 1

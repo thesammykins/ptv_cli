@@ -63,6 +63,8 @@ const WALK_FOR_A_RIDE: i32 = 300
 struct Search {
     /// The longest walk allowed, in seconds.
     limit: i32
+    /// Seconds to spare at each change.
+    spare: i32
     /// Whether to look for less walking too. Without it every label counts as having walked nowhere.
     weighs_walking: bool
     /// Labels after this can't be part of a journey worth having.
@@ -168,7 +170,7 @@ fn Search.new(v: View, q: Query, limit: i32, weighs_walking: bool) -> Search {
     let (from, to) = if v.reverse { (q.to.view_of(), q.from.view_of()) } else { (q.from.view_of(), q.to.view_of()) }
     let stops = v.t.stops.len()
     let s = Search {
-        limit, weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
+        limit, spare: q.spare.to_i32(), weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
         fresh: [], boarding: [], since: 0, strolls: [], strolls_at: [(0, 0) for _ in 0..stops], least: [NEVER for _ in 0..stops]
         goal: [NEVER for _ in 0..stops], best: Reached { at: NEVER, walked: NEVER, last: NONE, label: NONE }, soonest: [], stayed: Map.new()
     }
@@ -309,7 +311,9 @@ fn Search.ride_chain(mut s: Search, v: View, pattern: u64, chain: u64, first: u6
             // Only a run before those of riders who walked no further is any use.
             let until = v.chains[chain + 1].to_u64()
             for other in riders { if other.walked <= r.walked { until = std.num.min(until, other.aboard.run.to_u64()) } }
-            let .Some(run) = s.catch_run(v, pattern, stop, i, from, until, r) else { continue }
+            // Nobody changes onto their first ride.
+            let ready = if since == 0 { r.at } else { r.at + s.spare }
+            let .Some(run) = s.catch_run(v, pattern, stop, i, from, until, r, ready) else { continue }
             riders.retain { other => other.aboard.run < run || other.walked < r.walked }
             riders.push(Rider { aboard: Aboard { run, on: i.to_u32(), off: 0, stay: false }, walked: r.walked, before: r.label })
         }
@@ -317,9 +321,9 @@ fn Search.ride_chain(mut s: Search, v: View, pattern: u64, chain: u64, first: u6
     for r in riders { s.stay_on(v, r, mut onward) }
 }
 
-/// The first run in a range that a rider waiting at its `i`th call can board.
-fn Search.catch_run(s: Search, v: View, pattern: u64, stop: u64, i: u64, from: u64, until: u64, r: Reached) -> Option<u32> {
-    for run in v.first_after(from, until, i, r.at)..until {
+/// The first run in a range, leaving its `i`th call at or after `ready`, that a rider waiting there can board.
+fn Search.catch_run(s: Search, v: View, pattern: u64, stop: u64, i: u64, from: u64, until: u64, r: Reached, ready: i32) -> Option<u32> {
+    for run in v.first_after(from, until, i, ready)..until {
         let leaves = v.depart(v.runs[run], i)
         if leaves > HORIZON { return .None }
         if r.last == NONE { return .Some(run.to_u32()) }

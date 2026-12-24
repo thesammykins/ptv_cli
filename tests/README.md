@@ -13,7 +13,7 @@ cd tests && uv run --locked pytest -n auto
 ```
 
 You need Blood (`tools/install-blood.sh`), `faketime` and `uv`. The run takes
-about a minute, and all but 10 seconds of it is `test_planner.py`.
+about 90 seconds, and all but 10 seconds of it is `test_planner.py`.
 
 | File | What it covers |
 | --- | --- |
