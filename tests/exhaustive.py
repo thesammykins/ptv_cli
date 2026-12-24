@@ -136,10 +136,12 @@ def make(seed):
     runs = [Run(t, trips[t][0], [(s, service_start(d) + a, service_start(d) + e, up, off) for s, a, e, up, off in trips[t][2]]) for t, d in on]
     platforms = lambda s: ["s0", "s1"] if s == "P" else [s]
     flat = [Rule(x, y, *k[2:], kind, int(seconds or 0)) for k, (kind, seconds) in rules.items() for x in platforms(k[0]) for y in platforms(k[1])]
-    joins = [k[4:] for k, kind in links if kind == 4]
-    asked = questions(r, stops, trips, runs, changes, timed, joins)
-    late = lateness(r, trips, on, {a for a, _ in joins}, {t for x, _, y, _ in timed for t in (x, y)})
-    return Feed(outer.getvalue(), runs, flat, linked(runs, trips, links), asked, days, on, late, [really(x, late.get(k)) for x, k in zip(runs, on)])
+    become = linked(runs, trips, links)
+    late = lateness(r, trips, on, {runs[i].trip for i in become}, {t for x, _, y, _ in timed for t in (x, y)})
+    real = [really(x, late.get(k)) for x, k in zip(runs, on)]
+    # Each run that becomes another, and when it really gets in.
+    joins = [(runs[i], real[i][-1][0], runs[j]) for i in become for j in become[i]]
+    return Feed(outer.getvalue(), runs, flat, become, questions(r, stops, trips, runs, changes, timed, joins), days, on, late, real)
 
 
 def lateness(r, trips, on, firsts, timed):
@@ -151,20 +153,26 @@ def lateness(r, trips, on, firsts, timed):
     for t, day in on:
         if r.random() < .5:
             by, rows = 60 * r.choice([8, 20, 45] if t in firsts else [1, 2, 3, 4] if t in timed else [-2, 0, 1, 3, 8, 20, 45]), []
-            for _ in trips[t][2]:
+            for k in range(len(trips[t][2])):
                 if r.random() < .3:
                     by += r.choice([-240, -60, -1, 1, 60, 300])
-                rows.append((by, max(by, 0) if r.random() < .2 else by, r.random() < .06))
+                skips = r.random() < (.25 if t in firsts and k == len(trips[t][2]) - 1 else .06)
+                rows.append((by, max(by, 0) if r.random() < .2 else by, skips))
             late[t, day] = rows
     return late
 
 
 def really(run, late):
-    """When a run really gets to each stop and leaves it, and whether it skips it. Nothing leaves before it arrives."""
-    out, at = [], -NEVER
+    """When a run really gets to each stop and leaves it, and whether it skips it. Nothing leaves before it arrives,
+    and nobody knows when a run passes a stop that it skips."""
+    out, at, last = [], -NEVER, 0
     for (_, arrives, leaves, *_), (a, d, skips) in zip(run.calls, late or [(0, 0, False)] * len(run.calls)):
+        if skips:
+            out.append((arrives + last, leaves + last, True))
+            continue
         gets_in = max(at, arrives + a)
         at = max(gets_in, leaves + d)
+        last = at - leaves
         out.append((gets_in, at, skips))
     return out
 
@@ -211,13 +219,15 @@ def questions(r, stops, trips, runs, changes, timed, joins):
         leaving = r.random() < .5
         start, end, at = across(*change, leaving)
         extra.append(Question(leaving, at, True, 0, True, start, end))
-    for a, b in (joins * 2)[:12]:
+    for a, gets_in, b in r.choices(joins, k=18) if joins else []:
         # Staying on board as one trip becomes another, perhaps after a ride on something else.
-        first, second = trips[a][2], trips[b][2]
-        on, off, leaving = r.choice(first[:-1]), r.choice(second[1:]), r.random() < .5
-        day = min(x.calls[0][1] for x in runs if x.trip == a) - first[0][1]
-        at = day + (on[2] - 60 * r.randint(0, 40) if leaving else off[1] + 60 * r.randint(0, 40))
-        extra.append(Question(leaving, at, False, r.choice([0, 0, 120]), True, [(r.choice([on[0], r.choice(stops)]), 0)], [(off[0], 0)]))
+        on, off, leaving = r.choice(a.calls[:-1]), r.choice(b.calls[1:]), r.random() < .4
+        # A deadline is around when someone held up by the first trip gets there.
+        held = off[1] + max(0, gets_in - b.calls[0][2])
+        at = on[2] - 60 * r.randint(0, 40) if leaving else held - held % 60 + 60 * r.choice([-4, -2, -1, -1, 0, 0, 1])
+        # Getting off sooner can mean a longer walk and more time to spare.
+        sides = [(off[0], 0)] + [(c[0], r.randint(1, 600)) for c in b.calls[1:] if c[0] != off[0] and r.random() < .5]
+        extra.append(Question(leaving, at, False, r.choice([0, 0, 120]), True, [(r.choice([on[0], on[0], r.choice(stops)]), 0)], sides))
     # Some again, for a rider who wants as long as that change gives them, or a second more, and some by live times.
     return out + [q._replace(spare=gap + r.randint(0, 1)) for q, gap in around[:12]] + [q._replace(live=True, spare=r.choice([0, 0, 120])) for q in out[:15]] + extra
 

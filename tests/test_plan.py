@@ -268,6 +268,15 @@ def test_staying_on_a_late_train(live, news, second, off):
     assert "you'd arrive at" in news(BEG, GWY, "--arrive-by", "09:40").err
 
 
+def test_staying_on_past_a_stop_that_is_skipped(live, news):
+    # The 08:05 doesn't stop at Flinders Street as it turns into the 09:00, which only matters to someone getting off.
+    live.site.live.trip("metro", "02-BEG--1-U-0805", TODAY, [(1, "11601", None, 600), (3, "11212", "skip", "skip")])
+    r = news(BEG, GWY)
+    assert told(r.json) == ["08:05 Belgrave 09:00", "09:00 Glen Waverley 09:32"] and "won't" not in r.err
+    assert r.json["legs"][-1 if not r.json["legs"][-1]["walk"] else -2]["estimated_arrive"][11:16] == "09:42"
+    assert "won't stop where you need it" in news(BEG, "Flinders Street Station").err
+
+
 @pytest.mark.parametrize("seconds", [2**31 - 1, -(2**31), 10**14, -(10**14)])
 def test_a_delay_that_makes_no_sense(live, news, seconds):
     # A damaged feed can hold any number. A delay of more than a day is ignored.

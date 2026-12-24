@@ -123,11 +123,15 @@ fn View.hear(mut v: View, r: Run, calls: [Lateness]) -> u32 {
     let times = v.t.times_from[r.profile.to_u64()].to_u64()
     // Feeds can say that a service leaves a stop before it gets there.
     let earliest = -NEVER
+    let late: i32 = 0
     for i in 0..calls.len() {
+        // Nobody knows when it passes a stop that it skips, so it stays as late as it was.
+        if calls[i].skips { v.live.push(Lateness { arrives: late, departs: late, skips: true }); continue }
         let (arrives, departs) = (v.t.times[times + 2 * i].to_i32(), v.t.times[times + 2 * i + 1].to_i32())
         let gets_in = std.num.max(earliest, arrives + calls[i].arrives)
         earliest = std.num.max(gets_in, departs + calls[i].departs)
-        v.live.push(Lateness { arrives: gets_in - arrives, departs: earliest - departs, skips: calls[i].skips })
+        late = earliest - departs
+        v.live.push(Lateness { arrives: gets_in - arrives, departs: late, skips: false })
     }
     at
 }

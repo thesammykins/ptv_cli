@@ -133,7 +133,8 @@ fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: pt
     let legs: Vec<LegNews> = []
     // When the last vehicle really gets in.
     let before: Option<i64> = .None
-    for leg in j.legs {
+    for i in 0..j.legs.len() {
+        let leg = j.legs[i]
         let x = LegNews { on: .None, off: .None, cancelled: false, skips: false, swap: .None, notices: [] }
         if leg is .Ride(r) {
             let route = route_of(t, r.trip)
@@ -143,17 +144,20 @@ fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: pt
                     let all = news.update.expected(t, r.trip, ptv.clock.service_start(zone, r.day))
                     x.on = all[r.on].delay
                     x.off = all[r.off].arrival_delay
-                    x.skips = (all[r.on].state is .Skipped && !r.stay) || all[r.off].state is .Skipped
+                    // Someone who stays on board doesn't need it to stop where it becomes another service.
+                    let stays_on = i + 1 < j.legs.len() && j.legs[i + 1] is .Ride(next) && next.stay
+                    if stays_on && x.off is .None { for k in r.on..r.off { if all[k].delay is .Some(d) { x.off = .Some(d) } } }
+                    x.skips = (all[r.on].state is .Skipped && !r.stay) || (all[r.off].state is .Skipped && !stays_on)
                 }
             }
-            for i in 0..n.notices.len() {
-                let y = n.notices[i]
+            for k in 0..n.notices.len() {
+                let y = n.notices[k]
                 if !y.applies(zone, r.depart, r.arrive) || !y.routes.any({ line => same_line(line, route) }) { continue }
                 if y.service is .Some(sets_out) {
                     if !y.names(t, zone, r, sets_out) { continue }
                     if y.title.contains("will not run") { x.cancelled = true }
                 }
-                x.notices.push(i)
+                x.notices.push(k)
                 if y.swap is .Some(s) && vehicle_kind(route.mode) == "train" && x.swap is .None { x.swap = .Some(s) }
             }
         }
