@@ -4,8 +4,14 @@ on:
   push:
     tags:
       - "v*"
-  # A rehearsal: builds and tests every download, and publishes nothing.
+  # A rehearsal: builds and tests every download, and publishes nothing. A tag on the same commit
+  # within a day publishes the files it tested.
   workflow_dispatch:
+    inputs:
+      reuse:
+        description: Rehearse a tag, which uses the files of an earlier rehearsal when there are any
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,6 +19,11 @@ permissions:
 jobs:
   tag:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      rehearsal: ${{ steps.find.outputs.rehearsal }}
     steps:
       - uses: actions/checkout@v4
 
@@ -33,13 +44,31 @@ jobs:
             exit 1
           fi
 
-  test:
-    needs: tag
-    uses: ./.github/workflows/ci.yml
+      # The timetable changes, so a rehearsal more than a day old doesn't count.
+      - name: Look for a rehearsal that passed on this commit
+        id: find
+        if: github.event_name == 'push' || inputs.reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?event=workflow_dispatch&status=success&head_sha=$GITHUB_SHA&per_page=100" \
+            --jq ".workflow_runs[] | select(.created_at > \"$since\") | .id")
+          for run in $runs; do
+            files=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.expired | not) | .name] | unique | join(" ")')
+            if [ "$files" = "Darwin_arm64 Linux_arm64 Linux_x86_64" ]; then
+              echo "rehearsal=$run" >> "$GITHUB_OUTPUT"
+              echo "Using the files tested in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No rehearsal passed on this commit in the last day, so this builds and tests everything." | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
-    needs: test
+    needs: tag
+    if: needs.tag.outputs.rehearsal == ''
     strategy:
+      fail-fast: false
       matrix:
         include:
           # The download is built against musl, so one file runs on any Linux. faketime can't set the
@@ -62,11 +91,23 @@ jobs:
           tools/install-blood.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Build
+      - name: Check the parts
         run: |
           blood pkg fetch
+          blood check
+          blood lint
+          blood test
+          blood test --seeds 0:64
+
+      - name: Build
+        run: |
           tools/build-release.sh ${{ matrix.target }} build/ptv
-          tools/build-release.sh ${{ matrix.tested }} build/tested/ptv
+          mkdir -p build/tested
+          if [ ${{ matrix.tested }} = ${{ matrix.target }} ]; then
+            cp build/ptv build/tested/ptv
+          else
+            tools/build-release.sh ${{ matrix.tested }} build/tested/ptv
+          fi
           blood build plancheck.main -o build/plancheck
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -75,7 +116,7 @@ jobs:
         working-directory: tests
         env:
           PTV: ../build/tested/ptv
-        run: uv run --locked pytest -n auto --hypothesis-profile long --feeds 1000
+        run: uv run --locked pytest -n auto --dist worksteal --hypothesis-profile long --feeds 1000
 
       - name: Test the download on today's timetable
         working-directory: tests
@@ -92,11 +133,12 @@ jobs:
           path: dist/*
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: build
+    needs: [tag, build]
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.build.result == 'success' || needs.tag.outputs.rehearsal != '') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
 
@@ -104,12 +146,22 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.tag.outputs.rehearsal || github.run_id }}
+          github-token: ${{ github.token }}
 
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check the files and write the notes
         run: |
           version=$(tr -d '\r\n' < VERSION)
+          for name in Darwin_arm64 Linux_arm64 Linux_x86_64; do test -f "dist/ptv_${version}_$name.tar.gz"; done
+          test "$(ls dist | wc -l)" = 3
+          mkdir unpacked
+          tar -xzf "dist/ptv_${version}_Linux_x86_64.tar.gz" -C unpacked
+          unpacked/ptv version --json | jq -e --arg version "$version" '.version == $version and .commit == env.GITHUB_SHA'
           awk -v version="$version" '/^## /{on = $0 == "## " version; next} on' CHANGELOG.md > notes.md
-          (cd dist && sha256sum -- *.tar.gz > checksums.txt)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "ptv $version" --notes-file notes.md dist/*
+          (cd dist && sha256sum -- *.tar.gz | tee checksums.txt)
+
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "ptv $(tr -d '\r\n' < VERSION)" --notes-file notes.md dist/*

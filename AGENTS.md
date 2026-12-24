@@ -85,6 +85,8 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `specs/`
 
 ## Releases
 
-`VERSION` holds the release version. Before tagging, set it, set the `-dev` version in `cli/version.blood`, and rename the changelog's `Unreleased` section to the same version. `gh workflow run release.yml` rehearses a release without publishing. Tagging the merged commit `vX.Y.Z` runs `.github/workflows/release.yml`, which rejects a tag that doesn't match both, tests each download, and publishes them with `checksums.txt`.
+`VERSION` holds the release version. Before tagging, set it, set the `-dev` version in `cli/version.blood`, and rename the changelog's `Unreleased` section to the same version. `gh workflow run release.yml` rehearses a release without publishing. Tagging the merged commit `vX.Y.Z` runs `.github/workflows/release.yml`, which rejects a tag that doesn't match both. If a rehearsal started in the last 24 hours passed on that commit, it publishes the files that rehearsal tested; otherwise it builds and tests each download first. Either way it adds `checksums.txt`.
+
+`.github/workflows/retry.yml` reruns jobs that GitHub cancelled because no machine was free, up to three times. It leaves a run alone if anything really failed.
 
 Downloads cover Linux x86-64, Linux ARM64 and Apple silicon with macOS 15 or later. Blood 0.0.19 supports neither Intel Macs nor Windows.

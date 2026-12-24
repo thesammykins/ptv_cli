@@ -9,7 +9,7 @@ clock to Thursday 24 December 2026.
 mkdir -p build
 blood build ptvcli.main -o build/ptv
 blood build plancheck.main -o build/plancheck
-cd tests && uv run --locked pytest -n auto
+cd tests && uv run --locked pytest -n auto --dist worksteal
 ```
 
 You need Blood (`tools/install-blood.sh`), `faketime` and `uv`. The run takes
@@ -53,12 +53,17 @@ first, and add a line to `CHANGELOG.md`: people's scripts read this JSON.
 
 ```sh
 uv run --locked pytest test_real.py --real
-uv run --locked pytest -n auto --feeds 1000 --hypothesis-profile long
+uv run --locked pytest -n auto --dist worksteal --feeds 1000 --hypothesis-profile long
 ```
 
 The first downloads today's timetable, 275 MB, and looks up every planned ride in
-the published files. The second asks many more random questions. The release
-workflow runs both before it publishes anything.
+the published files. The second asks many more random questions. `--dist worksteal`
+keeps every core busy: without it, one core gets nearly all the slow tests.
+
+The release workflow runs both before it publishes anything. To release quickly,
+run `gh workflow run release.yml` first, and tag the same commit within a day of it
+passing: the tag publishes the files that run tested. Any other tag builds and tests
+everything itself. `-f reuse=true` rehearses the tag as well.
 
 Linux downloads are static programs, and `faketime` can't set the clock of one.
 The workflow runs only the first command on those, and the second on a build of

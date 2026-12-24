@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read
@@ -54,4 +53,4 @@ jobs:
 
       - name: Test the program
         working-directory: tests
-        run: uv run --locked pytest -n auto
+        run: uv run --locked pytest -n auto --dist worksteal

@@ -6,11 +6,15 @@ import os
 import pathlib
 import subprocess
 
-import pytest
-
 import exhaustive
 
-GROUPS = 4
+# Each group is one test, so that a long run can use every core. This many feeds still meet every hard case below.
+FEEDS_IN_A_GROUP = 40
+
+
+def pytest_generate_tests(metafunc):
+    groups = max(1, metafunc.config.getoption("--feeds") // FEEDS_IN_A_GROUP)
+    metafunc.parametrize("group, groups", [(n, groups) for n in range(groups)], ids=str)
 
 
 def ask(program, feed, folder):
@@ -36,11 +40,10 @@ def ask(program, feed, folder):
     return walks, answers
 
 
-@pytest.mark.parametrize("group", range(GROUPS))
-def test_the_planner_finds_what_trying_everything_finds(group, pytestconfig, tmp_path):
+def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestconfig, tmp_path):
     program = pathlib.Path(os.environ.get("PLANCHECK", pathlib.Path(__file__).parent.parent / "build/plancheck"))
     seen = collections.Counter()
-    for seed in range(group, pytestconfig.getoption("--feeds"), GROUPS):
+    for seed in range(group, pytestconfig.getoption("--feeds"), groups):
         feed = exhaustive.make(seed)
         walks, answers = ask(program, feed, tmp_path)
         assert len(answers) == len(feed.questions)
