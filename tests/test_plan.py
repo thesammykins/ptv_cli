@@ -41,8 +41,10 @@ def test_leaving_now(plan):
     (["--depart", "08:10"], "08:10 Glen Waverley 08:37"),
     (["--depart", "08:11"], "08:30 Glen Waverley 08:57"),
     (["--depart", "8:11pm"], "20:30 Glen Waverley 20:57"),
+    (["--depart", "8:11am"], "08:30 Glen Waverley 08:57"),
     (["--depart", "2026-12-25 23:55"], "00:10 Glen Waverley 00:37"),
     (["--depart", "2026-12-24T08:11:00+11:00"], "08:30 Glen Waverley 08:57"),
+    (["--depart", "2026-12-24T07:41:00+10:30"], "08:30 Glen Waverley 08:57"),
     (["--arrive-by", "08:57"], "08:30 Glen Waverley 08:57"),
     (["--arrive-by", "08:56"], "08:10 Glen Waverley 08:37"),
     (["--arrive-by", "09:00", "--date", "2026-12-26"], "08:30 Glen Waverley 08:57"),
@@ -53,7 +55,7 @@ def test_when(plan, args, ride):
 
 @pytest.mark.parametrize("args, why", [
     (["--depart", "08:00", "--arrive-by", "09:00"], "only one of"), (["--date", "2026-12-25"], "needs a time"), (["--depart", "25:00"], "25:00"), (["--depart", "2026-12-24 8.30"], "8.30"),
-    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "one trip"), (["--choice", "0"], "one trip"), (["--depart", ":30"], ":30"), (["--depart", "8:5"], "8:5"),
+    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "one trip"), (["--choice", "0"], "one trip"), (["--depart", "2026-12-24T24:00:00+11:00"], "24:00"), (["--depart", ":30"], ":30"), (["--depart", "8:5"], "8:5"),
 ])
 def test_bad_times(plan, args, why):
     r = plan(GWY, RMD, *args, code=1)

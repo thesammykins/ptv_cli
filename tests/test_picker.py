@@ -13,7 +13,7 @@ import time
 import pyte
 import pytest
 
-UP, DOWN, ESC, ENTER, CTRL_C, DELETE = "\x1b[A", "\x1b[B", "\x1b", "\r", "\x03", "\x7f"
+UP, DOWN, ESC, ENTER, CTRL_C, CTRL_D, DELETE, PAGE_DOWN = "\x1b[A", "\x1b[B", "\x1b", "\r", "\x03", "\x04", "\x7f", "\x1b[6~"
 FSS = "Flinders Street Station"
 
 
@@ -107,7 +107,8 @@ def test_the_answer_replaces_the_question(ptv):
 def test_moving_about(ask):
     t = ask("Church St")
     names = [line[2:].split("  ")[0] for line in t.shows("Which suburb").splitlines()[1:5]]
-    t.press(DOWN, DOWN)
+    # Keys it has no use for do nothing.
+    t.press(DOWN, PAGE_DOWN, DOWN)
     t.until(lambda s: chosen(s).startswith(f"› {names[2]}"))
     t.press(UP * 9)
     t.until(lambda s: chosen(s).startswith(f"› {names[0]}"))
@@ -121,7 +122,7 @@ def test_moving_about(ask):
     assert t.ends() == 1 and "no place was chosen" in t.text
 
 
-@pytest.mark.parametrize("keys", [[ENTER, ENTER], [ESC], [CTRL_C], ["x", ESC, ESC]])
+@pytest.mark.parametrize("keys", [[ENTER, ENTER], [ESC], [CTRL_C], [CTRL_D], ["x", ESC, ESC]])
 def test_the_terminal_is_left_as_it_was(ptv, keys):
     t = Terminal(ptv, "timetable", "Church St", "--limit", "1")
     t.shows("Which suburb")
@@ -138,8 +139,22 @@ def test_a_small_window(ask):
     t = ask("Church St", columns=30, rows=5)
     screen = t.shows("more")
     assert all(len(line) <= 30 for line in screen.splitlines()) and screen.count("\n") < 5
+    # The list scrolls, and stays full to its end.
+    t.press(DOWN * 9)
+    last = t.until(lambda s: "more" not in s).splitlines()[1:]
+    assert len(last) == 2 and last[1].startswith("› ")
     t.press(CTRL_C)
     assert t.ends() == 1
+
+
+def test_colour_changes_no_words(ptv):
+    trip = ("plan", "--no-disruptions", "Glen Waverley Station", "Richmond Station")
+    plain = ptv(*trip).out.rstrip()
+    # The longest line just fits, so it wraps if the codes for colours count as letters.
+    longest = max(len(line) for line in plain.splitlines())
+    assert longest >= 60
+    t = Terminal(ptv, *trip, columns=longest)
+    assert t.ends() == 0 and t.text == plain
 
 
 def test_the_answer_can_go_to_a_file(ptv, tmp_path):

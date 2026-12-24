@@ -45,8 +45,8 @@ def test_fare(live):
     assert page["FareEstimateResult"]["ZoneInfo"]["MaxZone"] == 2
     assert "$5.70" in live("fare", "--min-zone", "1", "--max-zone", "2").out
     assert "no fares for zones 16 to 17" in live("fare", "--min-zone", "16", "--max-zone", "17", code=1).err
-    for zones in (["--min-zone", "3", "--max-zone", "1"], ["--min-zone", "1"], []):
-        assert live("fare", *zones, code=1).out == ""
+    for zones in (["--min-zone", "3", "--max-zone", "1"], ["--min-zone", "1"], ["--max-zone", "2"], []):
+        assert "--min-zone" in (r := live("fare", *zones, code=1)).err and r.out == ""
 
 
 def test_station_facilities(live):
