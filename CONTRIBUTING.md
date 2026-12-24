@@ -33,7 +33,7 @@ but do not include credential values or raw signed URLs.
 ## Local Checks
 
 `workspace.blood` pins the compiler, and `tools/install-blood.sh` installs it.
-You also need Clang 16 or later, LLD, `faketime` and
+You also need Clang 16 or later and LLD (on a Mac, Xcode 16.4 or later), `faketime` and
 [`uv`](https://docs.astral.sh/uv/). Run these before opening or updating a PR:
 
 ```sh

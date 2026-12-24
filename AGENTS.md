@@ -8,7 +8,7 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `docs/re
 
 ## Build and check
 
-- `tools/install-blood.sh` installs the compiler that `workspace.blood` pins, and `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD.
+- `tools/install-blood.sh` installs the compiler that `workspace.blood` pins, and `.agents/setup` runs it in an orb. Blood needs Clang 16 or later and LLD on Linux, and Xcode 16.4 or later on a Mac: with 16.0 and 16.2 `blood test` refuses every test.
 - Build with `blood build ptvcli.main -o build/ptv`. `blood check` and `blood lint` run from the repository root. A machine without the locked packages needs `blood pkg fetch` first. The only lint advice expected is about the `csv` and `zip` packages.
 - `tests/` runs the built program against an invented Victoria, and `tests/README.md` says how. Run it, and `blood test`, after every change. This repo keeps its tests in the repo, and a change to what a command prints needs a line in `CHANGELOG.md`.
 - For manual runs, point `PTV_DATA_DIR` at a scratch folder and run `ptv gtfs update` once. It downloads about 275 MB, packs it in about 10 seconds and writes `victoria.pack`.

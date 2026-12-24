@@ -77,8 +77,14 @@ class Ptv:
         self.program, self.site, self.home = program, site, home
         self.data = home / "data"
         self.at(8, 2)
+        # A Mac with System Integrity Protection off, like GitHub's, loads the fake clock into its own
+        # shell too, and that can't start with it. The Python running this can.
+        curl = home / "bin/curl"
+        curl.parent.mkdir()
+        curl.write_text(f"#!{os.path.realpath(sys.executable)} -IS\n{(HERE / 'stand_ins/curl.py').read_text()}")
+        curl.chmod(0o755)
         self.env = {
-            "PATH": f"{HERE / 'stand_ins'}{os.pathsep}{os.environ['PATH']}",
+            "PATH": os.pathsep.join([str(curl.parent), str(HERE / "stand_ins"), os.environ["PATH"]]),
             "HOME": str(home), "TZ": "Australia/Melbourne", "LANG": "C.UTF-8", "TERM": "dumb",
             "PTV_DATA_DIR": str(self.data), "PTV_GTFS_URL": f"{site.url}/gtfs.zip", "PTV_BASE_URL": site.url, "PTV_GEOCODER_URL": f"{site.url}/search",
             "STAND_IN_ARGS": str(home / "args"), "STAND_IN_ESCAPES": str(home / "escapes"), "STAND_IN_KEYRING": str(home / "keyring"),

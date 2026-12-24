@@ -219,7 +219,7 @@ ptv next "Box Hill Station" --json | jq '.departures[] | {scheduled_departure, r
 the timetable, planner, place finder and API readers, which don't print anything
 and can be used by other programs. `cli/` holds the commands, one file each.
 
-You need Clang 16 or later and LLD.
+On Linux you need Clang 16 or later and LLD. On a Mac you need Xcode 16.4 or later.
 
 ```sh
 tools/install-blood.sh                 # the compiler version pinned in workspace.blood

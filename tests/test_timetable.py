@@ -4,6 +4,8 @@ import subprocess
 
 import pytest
 
+import world
+
 ON_THE_HOUR = ["05:00", "05:15", "05:20", "05:40", "05:45"]
 
 
@@ -118,6 +120,24 @@ def test_a_name_that_fits_several_places(ptv):
     r = ptv("timetable", "Church St", code=1)
     assert "could be 5 places" in r.err and "Brighton" in r.err and "Cremorne" in r.err
     assert ptv("timetable", "Church St Richmond", "--limit", "1", "--json").json["departures"][0]["stop_id"] == "3:2321"
+
+
+def test_a_list_of_places_says_what_stops_there(ptv):
+    rows = ptv("timetable", "station", code=1).err.splitlines()
+    # Only V/Line stops in Ballarat, and riders call that a train too.
+    assert "  Ballarat Central  train" in rows and "  Belgrave          2 stops, train, bus" in rows
+
+
+@pytest.mark.parametrize("count, last", [(10, "  Mill Rd/Side St 9  16009"), (11, "  and 1 more")])
+def test_a_long_list_of_places_says_how_many_are_left(ptv, count, last):
+    def add(mode, files):
+        if mode == world.BUS:
+            files["stops.txt"] += "".join(f'"6{n:03}","Mill Rd/Side St {n}","{-37.905 - n / 5000:.4f}","144.9990","https://transport.vic.gov.au/stop/{16000 + n}/","","","1",""\r\n' for n in range(count))
+
+    ptv.site.feed = world.timetable(add)
+    ptv("gtfs", "update")
+    err = ptv("timetable", "Mill Rd", code=1).err
+    assert f"could be {count} places. Use a stop number." in err and err.rstrip("\n").splitlines()[-1] == last
 
 
 def test_no_timetable_yet(bare):
