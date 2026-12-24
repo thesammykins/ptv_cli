@@ -4,7 +4,7 @@
 
 `core/` is the part an app or server can share, one folder per feature: the feed reader (`feed/`), the calendar (`clock/`), the timetable pack (`pack/`), the lists that commands show (`lookup/`), the Timetable API (`api/`), the GTFS Realtime reader (`realtime/`), the place finder (`place/`), Victoria's suburb boundaries (`suburbs/`) and the trip planner (`plan/`). It prints nothing and never reaches the internet. `cli/` holds the commands, one file each, and `cli/main.blood` lists them.
 
-Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `docs/releases/` and `specs/` describe that program, and so do parts of `docs/gtfs-opendata-offline-phase0.md`.
+Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `specs/` and the notes in `docs/releases/` up to 0.7.0 describe that program, and so do parts of `docs/gtfs-opendata-offline-phase0.md`.
 
 ## Build and check
 

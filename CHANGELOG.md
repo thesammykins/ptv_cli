@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 `ptv` is rewritten in [Blood](https://github.com/anomalyco/blood), and the Go
 version is gone. The commands, options and JSON fields keep their names. The
@@ -8,13 +8,18 @@ timetable takes seconds to prepare instead of ten minutes, `plan` offers a choic
 of trips and follows live delays, and a name that fits several places gets a
 question instead of a guess.
 
+[![Every command timed with 0.7.0 and with 1.0.0](https://github.com/thesammykins/ptv_cli/releases/download/v1.0.0/before-after.gif)](https://github.com/thesammykins/ptv_cli/releases/download/v1.0.0/before-after.mp4)
+
+[Every command, 0.7.0 against 1.0.0](https://github.com/thesammykins/ptv_cli/blob/v1.0.0/docs/releases/v1.0.0.md)
+lists all 100 runs, what changed in each answer, and what is slower.
+
 ### Upgrade
 
 - Run `ptv gtfs update` once. The timetable is now one file, `victoria.pack`,
   and a database from 0.7.0 or earlier isn't read.
 - You can delete `generations`, `staging` and `current.json` from the data
   folder afterwards. `ptv` no longer uses them, and each old database takes
-  about 4 GB. `ptv gtfs status` shows where the folder is.
+  3 to 4 GB. `ptv gtfs status` shows where the folder is.
 - You don't have to log in again on a Mac or Linux. Credentials stay in the
   same keyring entries. Linux needs `secret-tool`, from `libsecret-tools`.
 - `ptv` downloads with the system's `curl`, which has to be installed. Keys are
@@ -30,13 +35,17 @@ question instead of a guess.
 
 ### Speed and size
 
-Measured on the feed dated 17 December 2026.
+Measured on one Linux machine with PTV's timetable from 24 December 2026.
 
-| | 0.7.0 | Now |
-| --- | --- | --- |
-| Prepare the timetable after the download | 10 min 45 s | 8 s |
-| Space on disk | 3.9 GB | 27 MB |
-| Load it to plan a trip | 21 to 25 s | 0.07 s |
+| | 0.7.0 | 1.0.0 |
+| --- | ---: | ---: |
+| Download and prepare the timetable | 9 min 6 s | 12 s |
+| Memory while preparing it | 164 MB | 1.5 GB |
+| Space on disk | 3.4 GB | 26 MB |
+| Plan a trip | 1.6 s | 0.3 s |
+| List the stops on tram 96 | 9.2 s | 0.1 s |
+| Look something up, such as `search richmond` | 0.04 s | 0.1 s |
+| Show a line from PTV's API, such as `train belgrave` | 1.1 s | 1.5 s |
 
 ### Added
 
@@ -140,6 +149,7 @@ different:
 - `gtfs status` and `gtfs check` add `update_error` to their freshness for a day after
   an update fails. `update_available` can now be true for a timetable that has run out.
 - `disruption_ids` is `[]` when there are none. `next` used to give `null`.
+- `service_status` says `2 min early`. It said `-2 min early`.
 - `platform_number` in `next` can come from the timetable. It was `null`
   without the Timetable API.
 - `disruptions` gives `from_date` and `to_date` with the Victorian offset.
