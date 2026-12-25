@@ -126,6 +126,27 @@ pub fn vehicle_name(t: ptv.pack.Timetable, trip: u64) -> str {
 /// Metro publishes the buses that stand in for its trains among the trains.
 pub fn is_replacement(r: ptv.pack.Route) -> bool { std.text.eq_fold(r.short_name.trim(), "Replacement Bus") }
 
+/// The trains that a replacement bus stands in for.
+pub fn trains_of(t: ptv.pack.Network, bus: ptv.pack.Route) -> Vec<u64> {
+    [r for r in 0..t.routes.len() if t.routes[r].mode == bus.mode && !is_replacement(t.routes[r]) && line_name(t.routes[r]) == line_name(bus)]
+}
+
+/// For each call of a replacement bus, the stations just before it where the trains stop and this bus doesn't.
+pub fn left_out(t: ptv.pack.Timetable, trip: u64) -> Vec<Vec<u64>> {
+    let line: Vec<Direction> = []
+    for r in trains_of(t.net, route_of(t, trip)) { line.append_move(directions(t, r)) }
+    let stations = [listed(t.net, c.stop) for c in calls(t, trip)]
+    let out: Vec<Vec<u64>> = [[] for _ in stations]
+    for i in 1..stations.len() {
+        for way in line {
+            let .Some(from) = way.stops.find_index({ s => s == stations[i - 1] }) else { continue }
+            let .Some(to) = way.stops.find_index({ s => s == stations[i] }) else { continue }
+            if from < to { out[i] = way.stops.view_of()[from + 1..to].to_vec(); break }
+        }
+    }
+    out
+}
+
 /// Such as `Belgrave`, for its trains and for the buses that stand in for them.
 pub fn line_name(r: ptv.pack.Route) -> str {
     if is_replacement(r) { r.long_name.replace(" Line", "") } else if r.short_name.is_empty() { r.long_name.clone() } else { r.short_name.clone() }

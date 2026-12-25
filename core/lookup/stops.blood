@@ -74,6 +74,21 @@ pub fn near(t: ptv.pack.Network, at: ptv.pack.Point, modes: [u64], metres: f64) 
     [(f.2, f.0) for f in found]
 }
 
+/// The street that a replacement bus leaves from. PTV doesn't say, so this goes by the ordinary bus
+/// stops within 30 metres, when they all name the same one.
+pub fn street_at(t: ptv.pack.Network, stop: u64) -> Option<str> {
+    let .Some(at) = t.stops[stop].at else { return .None }
+    let street: Option<str> = .None
+    for (s, _) in near(t, at, [4], 30.0) {
+        let corner = t.stops[s].name.split("/")
+        if corner.len() < 2 { continue }
+        let name = corner[corner.len() - 1].trim()
+        if street is .Some(x) && x != name { return .None }
+        street = .Some(name.clone())
+    }
+    street
+}
+
 /// The suburb each stop is in, for stops that belong to a place.
 pub fn suburbs(t: ptv.pack.Network) -> Vec<Option<u64>> {
     let of = Vec.filled(t.stops.len(), Option.None<u64>)

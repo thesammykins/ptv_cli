@@ -62,9 +62,12 @@ fn near(t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std
         for w in l.ways {
             out.push("way ${t.net.routes[l.route].id} ${w.direction} ${t.net.stops[w.stop].id} ${w.metres.round().to_u64()}\n")
             if w.bus is .Some(b) { out.push("bus ${t.net.stops[b.toward].id} ${notices[b.notice].title}\n") }
+            let bus = ptv.lookup.is_replacement(t.net.routes[l.route])
+            if bus { out.push("street ${ptv.lookup.street_at(t.net, w.next[0].call.stop) ?? "-"}\n") }
             for d in w.next {
                 let gone = match d.gone { .Some(.Cancelled) => "cancelled", .Some(.PassesStop) => "passes", .Some(.EndsHere) => "ends", .Some(.Bused) => "bused", .None => "runs" }
                 out.push("due ${std.text.from_utf8_lossy(ptv.lookup.source_id(t, d.call.trip))} ${d.leaves} ${if d.late is .Some(s) { "$s" } else { "-" }} $gone\n")
+                if bus { for out_here in ptv.lookup.left_out(t, d.call.trip) { for s in out_here { out.push("misses ${t.net.stops[s].id}\n") } } }
             }
         }
     }

@@ -37,12 +37,16 @@ def near(ask):
     """Each way as its route, direction, closest stop and distance, with what is due as `(trip, minutes, late, state)`."""
 
     def near(at, metres, now=NOW, **more):
-        ways, near.buses, near.notices = [], {}, []
+        ways, near.buses, near.notices, near.street, near.misses = [], {}, [], None, {}
         for kind, *rest in (line.split(" ") for line in ask("near", f"near {at[0]} {at[1]} {metres} {{now}} {{folder}}", now, **more)):
             if kind == "way":
                 ways.append((rest[0], int(rest[1]), rest[2], int(rest[3]), []))
             elif kind == "bus":
                 near.buses[ways[-1][0], ways[-1][1]] = (rest[0], " ".join(rest[1:]))
+            elif kind == "street":
+                near.street = " ".join(rest)
+            elif kind == "misses":
+                near.misses.setdefault(ways[-1][4][-1][0], []).append(rest[0])
             elif kind == "notice":
                 near.notices.append((rest[0], rest[1] == "true", " ".join(rest[2:])))
             else:
@@ -128,18 +132,36 @@ def test_only_the_live_feed_knows_which_trains(near):
     assert near(EAST_MALVERN, 100, live=live)[1][4] == [] and near.buses["2:vic-02-GWY", 0][0] == "2:vic:rail:GWY"
 
 
-def test_planned_buses_come_after_their_train(near):
-    """Three leave together at 08:10 and two at 08:25, from a street that is closer than any train."""
+def works(trips, parent="", around=()):
+    """Buses in place of Glen Waverley's trains, from a street near Richmond Station. A trip is `(ID, leaves, sign, last stop)`."""
     def works(mode, files):
         if mode == world.METRO:
-            trips = [("a", "08:10:00", "East Malvern", "11401"), ("b", "08:10:00", "Glen Waverley", "11501"), ("c", "08:10:00", "Glen Waverley", "11501"), ("d", "08:25:00", "Glen Waverley", "11501"), ("e", "08:25:00", "East Malvern", "11401"), ("f", "08:40:00", "East Malvern", "11401")]
-            files["stops.txt"] += "street,Richmond Station/Swan St,-37.8250,144.9950,,,,1,\r\n"
+            files["stops.txt"] += f"street,Richmond Rail Replacement Bus Stop,-37.8250,144.9950,,,{parent},1,\r\n"
             files["trips.txt"] += "".join(f"vic-02-GWY-R,daily,{t},,{sign},0,,1\r\n" for t, _, sign, _ in trips)
             files["stop_times.txt"] += "".join(f"{t},{at},{at},street,1,,0,0,\r\n{t},09:30:00,09:30:00,{end},2,,0,0,\r\n" for t, at, _, end in trips)
+        if mode == world.BUS:
+            files["stops.txt"] += "".join(f"near-{n},{name},{lat},144.9950,,,,1,\r\n" for n, (name, lat) in enumerate(around))
+    return works
 
-    ways = near(SWAN_ST, 700, change=works)
+
+def test_planned_buses_come_after_their_train(near):
+    """Three leave together at 08:10 and two at 08:25, from a street that is closer than any train."""
+    ways = near(SWAN_ST, 700, change=works([
+        ("a", "08:10:00", "East Malvern", "11401"), ("b", "08:10:00", "Glen Waverley", "11501"), ("c", "08:10:00", "Glen Waverley", "11501"),
+        ("d", "08:25:00", "Glen Waverley", "11501"), ("e", "08:25:00", "East Malvern", "11401"), ("f", "08:40:00", "East Malvern", "11401")]))
     assert [w[:2] for w in ways] == [("2:vic-02-BEG", 1), ("2:vic-02-BEG", 0), ("2:vic-02-GWY", 1), ("2:vic-02-GWY", 0), ("2:vic-02-GWY-R", 0)]
     assert sorted(d[:2] for d in ways[-1][4]) == [("a", 8), ("b", 8), ("c", 8), ("d", 23), ("e", 23)]
+
+
+@pytest.mark.parametrize("around, street", [
+    # One stop 11 metres away and one 22, on the same street. The one 44 metres away doesn't count.
+    ([("Richmond Station/Swan St ", -37.8251), ("Lennox St/Swan St", -37.8252), ("Swan St/Church St", -37.8254)], "Swan St"),
+    ([("Richmond Station/Swan St", -37.8251), ("Swan St/Church St", -37.8252)], "-"),
+    ([("Richmond Station", -37.8251)], "-"),
+])
+def test_where_a_replacement_bus_leaves_and_what_it_misses(near, around, street):
+    near(SWAN_ST, 700, change=works([("a", "08:10:00", "East Malvern", "11401"), ("b", "08:10:00", "Glen Waverley", "11501")], "vic:rail:RMD", around))
+    assert near.street == street and near.misses == {"b": ["2:vic:rail:EML"]}
 
 
 @pytest.fixture

@@ -198,7 +198,8 @@ fn kind(r: ptv.pack.Route) -> u64 {
 fn nearest(t: ptv.pack.Timetable, all: [Line], l: Line) -> u64 {
     let r = t.net.routes[l.route]
     if ptv.lookup.is_replacement(r) {
-        for x in all { if !ptv.lookup.is_replacement(t.net.routes[x.route]) && t.net.routes[x.route].mode == r.mode && ptv.lookup.line_name(t.net.routes[x.route]) == ptv.lookup.line_name(r) { return x.closest() } }
+        let trains = ptv.lookup.trains_of(t.net, r)
+        for x in all { if trains.contains(x.route) { return x.closest() } }
     }
     l.closest()
 }
