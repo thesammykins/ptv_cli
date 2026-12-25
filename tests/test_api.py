@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import threading
 
 import pytest
 
@@ -15,6 +16,28 @@ def test_a_line(live, args, number):
     assert (page["route"]["ptv_route_id"], [d["disruption_id"] for d in page["disruptions"]]) == (number, [501])
     # PTV gives its stops in no order, and numbers them.
     assert [s["stop_sequence"] for s in list(page["stops"].values())[0]] == [1, 2]
+
+
+def test_a_line_takes_one_round_trip(live):
+    """ptv saves PTV's numbers for each line, so it can ask for the stops before it hears about the line."""
+    stops = threading.Event()
+
+    def answer(path):
+        if path.startswith("/v3/stops/"):
+            stops.set()
+        elif path == "/v3/routes" and not stops.wait(10):
+            return 500, {}, b"{}"
+
+    live.site.answer = answer
+    assert live("train", "Glen Waverley", "--json").json["route"]["ptv_route_id"] == 7
+    asked = [(path, *query.get("direction_id", [])) for _, path, query in live.site.asked if path.startswith("/v3/")]
+    assert len(asked) == len(set(asked)) == 5
+
+
+def test_a_line_that_ptv_has_renumbered(live):
+    # The saved number for tram 78 is 976, and nothing of it reaches the answer.
+    out = live("tram", "78").out
+    assert "Route ID: 940" in out and "9   Balaclava" in out and "976" not in out
 
 
 def test_two_lines_with_one_number(live):

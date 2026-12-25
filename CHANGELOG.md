@@ -13,6 +13,9 @@
   sooner.
 - `gtfs update` needs 174 MB of memory at its peak instead of 1.5 GB, in the
   same time. It now reads PTV's timetable from disk a piece at a time.
+- `train belgrave`, and any other line in `train`, `tram`, `bus` and `vline`,
+  takes one round trip to PTV instead of three. From a server in the United
+  States that is 0.54 seconds instead of 1.53. Closer to PTV both are shorter.
 
 ## 1.0.0
 

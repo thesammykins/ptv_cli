@@ -97,17 +97,23 @@ fn one_api_line(all: [ptv.api.Route], mode: str, text: str) -> ptv.api.Route fai
 
 fn mode_line(o: Options, m: Mode, name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
     let api = Settings.load(o)?.api()?
-    let line = one_api_line(api_lines(api, m)?.routes, api_mode_name(m.number()), name)?
-    let first = fetch_all([api.question("/v3/directions/route/${line.route_id}", []), api.question("/v3/disruptions/route/${line.route_id}", [])])
-    let ways = api_answer<ptv.api.Directions>(first[0])?.directions
+    let every = api.question("/v3/routes", mode_query([m.number()]))
+    let heard = Heard { answers: Map.new() }
+    let early: Vec<Ask> = [every.clone()]
+    early.append_move(likely_questions(api, m, name, o.json))
+    heard.ask(early)
+    let line = one_api_line(heard.read<ptv.api.Routes>(every)?.routes, api_mode_name(m.number()), name)?
+    let about = line_questions(api, line)
+    heard.ask(about)
+    let ways = heard.read<ptv.api.Directions>(about[0])?.directions
     ways.sort_by { a, b => a.direction_id.cmp(b.direction_id).then(tidy(a.direction_name).cmp(tidy(b.direction_name))) }
-    let notices = try { line_disruptions(melbourne()?, api_answer<ptv.api.Disruptions>(first[1])?) } catch { Failed { why } => { note("disruptions are missing: $why"); [] } }
+    let notices = try { line_disruptions(melbourne()?, heard.read<ptv.api.Disruptions>(about[1])?) } catch { Failed { why } => { note("disruptions are missing: $why"); [] } }
     // People read the stops one way, and programs get both.
     let shown = if o.json { ways.len() } else { std.num.min(ways.len(), 1) }
-    let asks = [api.question("/v3/stops/route/${line.route_id}/route_type/${line.route_type}", [("direction_id", "${w.direction_id}")]) for w in ways[..shown]]
-    let answers = fetch_all(asks)
+    let asks = [stops_question(api, line, "${w.direction_id}") for w in ways[..shown]]
+    heard.ask(asks)
     let stops: Map<str, Vec<ApiStop>> = Map.new()
-    for i in 0..shown { stops.insert("${ways[i].direction_id}", limited(in_order(api_answer<ptv.api.Stops>(answers[i])?.stops), o.limit)) }
+    for i in 0..shown { stops.insert("${ways[i].direction_id}", limited(in_order(heard.read<ptv.api.Stops>(asks[i])?.stops), o.limit)) }
     if o.json { return print_json(ModeLine { route: api_line(line), directions: [api_direction(w) for w in ways], stops, disruptions: notices })? }
     let (number, title) = (tidy(line.route_number), tidy(line.route_name))
     let out = "${if number.is_empty() { title } else { "$number — $title" }} (${api_mode_name(line.route_type)})\nRoute ID: ${line.route_id}\n"
@@ -125,6 +131,45 @@ fn mode_line(o: Options, m: Mode, name: str) needs { std.sys.Stdio, std.sys.Fs, 
         if !d.url.is_empty() { out.push("    ${d.url}\n") }
     }
     print(out)?
+}
+
+/// Answers by the address that gave them, so that nothing asked early is asked again.
+struct Heard {
+    answers: Map<str, Result<Answer, Failed>>
+}
+
+/// Asks at once whatever hasn't been asked yet.
+fn Heard.ask(mut h: Heard, asks: [Ask]) needs { std.sys.Process } {
+    let new = [a.clone() for a in asks if !h.answers.contains(a.url)]
+    let got = fetch_all(new)
+    for i in 0..new.len() { h.answers.insert(new[i].url.clone(), got[i].clone()) }
+}
+
+fn Heard.read<T: std.Json>(h: Heard, a: Ask) -> T fails { Failed } {
+    let .Some(got) = h.answers.lookup(a.url) else { fail Failed { why: "nobody asked PTV about that" } }
+    api_answer<T>(got)?
+}
+
+fn line_questions(api: Api, line: ptv.api.Route) -> Vec<Ask> {
+    [api.question("/v3/directions/route/${line.route_id}", []), api.question("/v3/disruptions/route/${line.route_id}", [])]
+}
+
+fn stops_question(api: Api, line: ptv.api.Route, way: str) -> Ask {
+    api.question("/v3/stops/route/${line.route_id}/route_type/${line.route_type}", [("direction_id", way.clone())])
+}
+
+/// What `mode_line` will ask about a line if PTV's saved numbers for it still hold. Asking everything at
+/// once saves two round trips, and an old number only wastes the questions.
+fn likely_questions(api: Api, m: Mode, name: str, both: bool) -> Vec<Ask> {
+    let saved = [ptv.api.Route { route_type: x.0, route_id: x.1, route_number: x.2.clone(), route_name: x.3.clone() } for x in LINES if x.0 == m.number()]
+    let line = one_api_line(saved, "", name) catch { Failed { .. } => return [] }
+    let asks = line_questions(api, line)
+    for x in LINES {
+        if x.1 != line.route_id || x.4.is_empty() { continue }
+        let ways = x.4.split(",")
+        for w in ways[..if both { ways.len() } else { 1 }] { asks.push(stops_question(api, line, w)) }
+    }
+    asks
 }
 
 /// Stops in the order the line reaches them, then the ones PTV gives no place to.
