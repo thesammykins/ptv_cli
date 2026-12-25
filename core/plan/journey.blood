@@ -23,6 +23,16 @@ pub struct Query {
     pub spare: u32 = 0
     /// Services that aren't running to the timetable.
     pub live: Vec<Running> = []
+    /// Where the rider is when they've already set out, instead of `from`. Only for `.LeaveAt`.
+    pub aboard: Option<OnBoard> = .None
+}
+
+/// A rider who is on a service now.
+@derive(Copy)
+pub struct OnBoard {
+    pub ride: Ride
+    /// Whether they could get off at any later stop, and not only where the ride ends.
+    pub anywhere: bool
 }
 
 /// How a service is really running on one day, at each of its calls in order.

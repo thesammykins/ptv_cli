@@ -23,6 +23,8 @@ pub struct Notified {
     pub service: Option<i64>
     pub service_change: bool
     pub swap: Option<Swap>
+    /// Whether it is about work that PTV planned.
+    pub planned: bool
     /// Whether PTV can't run part of a line and didn't plan it.
     pub sudden: bool
     /// The part of a line without trains, when it names both ends.
@@ -92,13 +94,25 @@ pub fn Notified.heard(t: ptv.pack.Timetable, mode: u64, x: ptv.realtime.Alert, n
     .Some(n)
 }
 
+/// What the live alert feeds say about these modes now. Only Metro's trains and Melbourne's trams have one.
+pub fn alerts(t: ptv.pack.Timetable, modes: [u64], now: i64, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Notified> {
+    let out: Vec<Notified> = []
+    for m in modes {
+        let .Some(f) = ptv.realtime.feed_for(m, .ServiceAlerts) else { continue }
+        let .Some(said) = hear(f) else { continue }
+        for a in said.alerts { if Notified.heard(t, m, a, now) is .Some(n) { out.push(n) } }
+    }
+    out
+}
+
 fn Notified.read(title: str, text: str, kind: str, routes: Vec<ptv.api.Route>, from: i64, until: i64) -> Notified {
     let lower = std.text.lower(title)
     let more = std.text.lower(text)
     let suspended = std.text.lower(kind).contains("suspended")
+    let planned = std.text.lower(kind).starts_with("planned")
     let trains = lower.contains("replace trains") || lower.contains("replace evening trains") || lower.contains("replacing trains") || (suspended && more.contains("buses") && more.contains("replac"))
     Notified {
-        id: 0, status: "", url: "", stops: [], nightly: .None, from, until, extra: extra_minutes(more), section: .None, sudden: trains && suspended
+        id: 0, status: "", url: "", stops: [], nightly: .None, from, until, extra: extra_minutes(more), section: .None, planned, sudden: trains && suspended
         service: named_service(title), service_change: changes_service(lower, std.text.lower(kind))
         swap: if trains { .Some(Swap { coaches: lower.contains("coaches replac"), partly: lower.contains("part of the"), timetabled: false }) } else { .None }
         title: title.clone(), text: text.clone(), kind: kind.clone(), routes: routes.clone()
@@ -212,7 +226,7 @@ fn changes_service(title: str, kind: str) -> bool {
 }
 
 /// Whether a notice applies while someone is on board.
-fn Notified.applies(n: Notified, zone: time.TimeZone, depart: i64, arrive: i64) -> bool {
+pub fn Notified.applies(n: Notified, zone: time.TimeZone, depart: i64, arrive: i64) -> bool {
     if arrive <= n.from || depart >= n.until { return false }
     let .Some((starts, ends)) = n.nightly else { return true }
     let on = ptv.clock.time_of_day(zone, depart)
@@ -221,7 +235,7 @@ fn Notified.applies(n: Notified, zone: time.TimeZone, depart: i64, arrive: i64) 
 }
 
 /// Whether a notice is about a line, or about the buses that stand in for its trains.
-fn Notified.is_about(n: Notified, r: ptv.pack.Route) -> bool {
+pub fn Notified.is_about(n: Notified, r: ptv.pack.Route) -> bool {
     let line = if ptv.lookup.is_replacement(r) { ptv.api.only_words(ptv.lookup.line_name(r)) } else { "" }
     n.routes.any({ x => ptv.api.same_line(x, r) || (!line.is_empty() && x.route_type == 0 && ptv.api.only_words(x.route_name) == line) })
 }
@@ -269,7 +283,7 @@ pub fn Notified.is_here(n: Notified, t: ptv.pack.Timetable, c: Choice) -> bool {
 }
 
 /// The part of a ride that runs through a section, counted along the trip's own calls.
-fn Section.within(s: Section, t: ptv.pack.Timetable, r: ptv.plan.Ride) -> Option<(u64, u64)> {
+pub fn Section.within(s: Section, t: ptv.pack.Timetable, r: ptv.plan.Ride) -> Option<(u64, u64)> {
     let calls = ptv.lookup.calls(t, r.trip)
     let inside = [s.stations.contains(ptv.lookup.listed(t.net, c.stop)) for c in calls]
     let part: Option<(u64, u64)> = .None

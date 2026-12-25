@@ -1,17 +1,22 @@
 namespace plancheck
 
 // Asks the parts of the core that no command shows: the planner alone, so `tests/exhaustive.py` can compare
-// it with a search that tries everything, and the lines near a point.
+// it with a search that tries everything, the lines near a point, and what to do when a trip under way breaks.
 // usage: plancheck FEED.zip QUESTIONS
 //
 // A question is a line: `leave` or `arrive`, a Unix time, 1 to allow stops where riders phone ahead,
 // the seconds to spare at each change, 1 to go by live times, then where to start and where to end,
-// each as `STOP+SECONDS` with commas between them.
+// each as `STOP+SECONDS` with commas between them. Someone who has already set out starts at
+// `aboard`, their trip, its day, the calls where they got on and will get off, and 1 if they could get
+// off anywhere, with `/` between them.
 //
 // Lines before the questions say how services are running: `running`, a trip, a day as YYYYMMDD, and
 // each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them.
 //
 // `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there.
+//
+// `rescue`, a Unix time, a folder of live feeds, where to end as above, and each leg as `walk/SECONDS` or
+// `ride/TRIP/DAY/ON/OFF` with commas between them asks for other ways there.
 
 fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malformed, std.Overflow, NotFound } {
     let out: Vec<ptv.plan.Access> = []
@@ -20,6 +25,15 @@ fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malf
         out.push(ptv.plan.Access { stop: ids.get(two[0])?, seconds: std.num.parse_u64(two[1])?.to_u32() })
     }
     out
+}
+
+fn aboard(trips: Map<str, u64>, t: ptv.pack.Timetable, zone: time.TimeZone, from: str) -> ptv.plan.OnBoard fails { std.Malformed, std.Overflow, NotFound } {
+    let f = from.split("/")
+    let .Some(day) = ptv.clock.Day.parse(f[2]) else { fail NotFound {} }
+    let (trip, on, off) = (trips.get(f[1])?, std.num.parse_u64(f[3])?, std.num.parse_u64(f[4])?)
+    let calls = ptv.lookup.calls(t, trip)
+    let start = ptv.clock.service_start(zone, day)
+    ptv.plan.OnBoard { ride: ptv.plan.Ride { trip, day, on, off, depart: start + calls[on].departs.to_i64(), arrive: start + calls[off].arrives.to_i64(), stay: false }, anywhere: f[5] == "1" }
 }
 
 fn running(ids: Map<str, u64>, f: [str]) -> ptv.plan.Running fails { std.Malformed, std.Overflow, NotFound } {
@@ -33,7 +47,7 @@ fn running(ids: Map<str, u64>, f: [str]) -> ptv.plan.Running fails { std.Malform
 }
 
 fn hear(folder: str, f: ptv.realtime.Feed) -> Option<ptv.realtime.Snapshot> needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read("$folder/${f.network}.pb") catch { std.sys.IoError { .. } => return .None }
+    let bytes = std.sys.Fs.read("$folder/${f.id}.pb") catch { std.sys.IoError { .. } => return .None }
     let now = ptv.realtime.read(bytes.view_of()) catch { ptv.realtime.Broken {} => return .None }
     .Some(now)
 }
@@ -42,15 +56,38 @@ fn hear(folder: str, f: ptv.realtime.Feed) -> Option<ptv.realtime.Snapshot> need
 fn near(t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
     let at = ptv.pack.Point { lat: std.num.parse_f64(f[1])?, lon: std.num.parse_f64(f[2])? }
     let out = "near\n"
-    for l in ptv.nearby.lines(t, zone, at, std.num.parse_f64(f[3])?, std.num.parse_i64(f[4])?, 3_600, 2, { x => hear(f[5], x) }) {
+    let notices = ptv.trips.alerts(t, [2, 3], std.num.parse_i64(f[4])?, { x => hear(f[5], x) })
+    for l in ptv.nearby.lines(t, zone, at, std.num.parse_f64(f[3])?, std.num.parse_i64(f[4])?, 3_600, 2, notices, { x => hear(f[5], x) }) {
+        for n in l.notices { out.push("notice ${t.net.routes[l.route].id} ${notices[n].planned} ${notices[n].title}\n") }
         for w in l.ways {
             out.push("way ${t.net.routes[l.route].id} ${w.direction} ${t.net.stops[w.stop].id} ${w.metres.round().to_u64()}\n")
+            if w.bus is .Some(b) { out.push("bus ${t.net.stops[b.toward].id} ${notices[b.notice].title}\n") }
             for d in w.next {
-                let gone = match d.gone { .Some(.Cancelled) => "cancelled", .Some(.PassesStop) => "passes", .None => "runs" }
+                let gone = match d.gone { .Some(.Cancelled) => "cancelled", .Some(.PassesStop) => "passes", .Some(.EndsHere) => "ends", .Some(.Bused) => "bused", .None => "runs" }
                 out.push("due ${std.text.from_utf8_lossy(ptv.lookup.source_id(t, d.call.trip))} ${d.leaves} ${if d.late is .Some(s) { "$s" } else { "-" }} $gone\n")
             }
         }
     }
+    out
+}
+
+fn told(t: ptv.pack.Timetable, all: [ptv.plan.Leg]) -> str {
+    std.text.join([if l is .Ride(x) { "${std.text.from_utf8_lossy(ptv.lookup.source_id(t, x.trip))}/${x.on}/${x.off}" } else { "walk" } for l in all], " ")
+}
+
+fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, stops: Map<str, u64>, trips: Map<str, u64>, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow, NotFound, ptv.plan.NotCovered } {
+    let legs: Vec<ptv.plan.Leg> = []
+    for part in f[4].split(",") {
+        let p = part.split("/")
+        if p[0] == "walk" { legs.push(.Walk(ptv.plan.Walk { from: .None, to: .None, depart: 0, arrive: std.num.parse_i64(p[1])? })) } else { legs.push(.Ride(aboard(trips, t, zone, "$part/0")?.ride)) }
+    }
+    let now = std.num.parse_i64(f[1])?
+    let news = ptv.trips.Bulletin { heard: ptv.realtime.Heard { feeds: [] }, notices: ptv.trips.alerts(t, [2, 3], now, { x => hear(f[2], x) }) }
+    let .Some(r) = ptv.trips.rescue(t, zone, ptv.plan.Journey { depart: 0, arrive: 0, changes: 0, legs }, doors(stops, f[3])?, now, mut news, { x => hear(f[2], x) })? else { return "rescue\nfine\n" }
+    let why = match r.why { .Cancelled(_) => "cancelled", .PassesStop(_) => "passes", .Suspended(_) => "suspended", .Missed { .. } => "missed", .TooLate { .. } => "late" }
+    let out = "rescue\nbroken $why ${r.last}\n"
+    for c in r.ways { out.push("way ${c.arrives()} ${told(t, c.j.legs)}\n") }
+    if r.bused is .Some(b) { out.push("bus ${b.bus.on} ${b.bus.off} ${if b.first is .Some(c) { told(t, c.j.legs) } else { "" }}\n") }
     out
 }
 
@@ -76,8 +113,10 @@ pub fn main() -> u8 {
                 let f = line.split(" ")
                 if f[0] == "running" { live.push(running(trips, f)?); continue }
                 if f[0] == "near" { out.push(near(t, zone, f)?); continue }
+                if f[0] == "rescue" { out.push(rescue(t, zone, ids, trips, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
-                let q = ptv.plan.Query { from: doors(ids, f[5])?, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] } }
+                let on_board = f[5].starts_with("aboard/")
+                let q = ptv.plan.Query { from: if on_board { [] } else { doors(ids, f[5])? }, aboard: if on_board { Option.Some(aboard(trips, t, zone, f[5])?) } else { Option.None }, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] } }
                 out.push("question\n")
                 let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => { out.push("not covered\n"); continue } }
                 for j in found {
@@ -101,6 +140,7 @@ pub fn main() -> u8 {
             ptv.feed.Refused { table, line, why, .. } => { std.sys.Stdio.eprintln("$table line $line $why"); 1 }
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("couldn't read the feed or the questions"); 1 }
             std.Malformed { .. } | std.Overflow { .. } | std.NotFound { .. } => { std.sys.Stdio.eprintln("a question didn't make sense"); 1 }
+            ptv.plan.NotCovered { .. } => { std.sys.Stdio.eprintln("a trip was on a day that isn't covered"); 1 }
             time.TzError { .. } => { std.sys.Stdio.eprintln("couldn't work out Melbourne's time"); 1 }
         }
     }

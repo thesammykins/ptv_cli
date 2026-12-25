@@ -4,6 +4,8 @@ namespace ptv.nearby
 pub struct Line {
     pub route: u64
     pub ways: Vec<Way>
+    /// Entries in `notices` about this line that matter by the time anything here leaves.
+    pub notices: Vec<u64>
 }
 
 /// One direction of a line, from the closest stop where a rider can get on.
@@ -15,6 +17,17 @@ pub struct Way {
     pub metres: f64
     /// Soonest first by live times. Cancelled ones stay in their place.
     pub next: Vec<Due>
+    /// What to take when no train goes further from here.
+    pub bus: Option<Bus>
+}
+
+/// Buses that suddenly run in place of trains. PTV gives them no times.
+@derive(Copy)
+pub struct Bus {
+    /// The entry in `notices` about them.
+    pub notice: u64
+    /// The station where they end.
+    pub toward: u64
 }
 
 pub struct Due {
@@ -29,7 +42,14 @@ pub struct Due {
 
 /// Why a rider can't catch something that the timetable has.
 @derive(Copy, Eq)
-pub enum Gone { Cancelled, PassesStop }
+pub enum Gone {
+    Cancelled
+    PassesStop
+    /// It stops here, and nowhere after.
+    EndsHere
+    /// Buses run instead from here.
+    Bused
+}
 
 /// When it really leaves, as far as anyone knows.
 pub fn Due.at(d: Due) -> i64 { d.leaves + (d.late ?? 0) }
@@ -44,12 +64,16 @@ struct Found {
     /// Where its stop comes in the list of stops, which has the closest first.
     rank: u64
     due: Due
+    /// The buses that would take a rider on from here instead, and whether trains surely can't.
+    bus: Option<(Bus, bool)>
 }
 
 /// The lines that stop within `metres` and leave in the next `ahead` seconds: trains, then trams,
-/// then buses, with the closest first. Each way lists `most` departures that still run. `hear`
-/// gives the latest from a live feed, and is asked once for each network close by.
-pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, metres: f64, now: i64, ahead: i64, most: u64, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Line> {
+/// then buses, with the closest first. The buses that the timetable has in place of a train come
+/// right after it. Each way lists `most` departures that still run, or for those buses every one at
+/// `most` different times, because several leave together for different stations. `hear` gives the
+/// latest from a live feed, and is asked once for each network close by.
+pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, metres: f64, now: i64, ahead: i64, most: u64, notices: [ptv.trips.Notified], hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Line> {
     let close = ptv.lookup.near(t.net, at, [], metres)
     let ranks: Map<u64, u64> = Map.new()
     for i in 0..close.len() { ranks.insert(close[i].0, i) }
@@ -82,9 +106,9 @@ pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, met
                 // A line can have several routes, and the buses that stand in for a train aren't the train.
                 let name = "${r.mode}/${ptv.lookup.is_replacement(r)}/${ptv.lookup.line_name(r)}"
                 let line = numbers.lookup(name) ?? all.len()
-                if line == all.len() { numbers.insert(move name, line); all.push(Line { route, ways: [] }) }
+                if line == all.len() { numbers.insert(move name, line); all.push(Line { route, ways: [], notices: [] }) }
                 if !modes.contains(r.mode) { modes.push(r.mode) }
-                found.push(Found { line, direction: t.signs[t.trip_sign[x].to_u64()].direction, rank, due: Due { call: c, day, leaves, late: .None, gone: .None } })
+                found.push(Found { line, direction: t.signs[t.trip_sign[x].to_u64()].direction, rank, due: Due { call: c, day, leaves, late: .None, gone: .None }, bus: .None })
             }
         }
     }
@@ -93,12 +117,15 @@ pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, met
     heard.listen(modes, hear)
     for i in 0..found.len() {
         let due = found[i].due.clone()
+        found[i].bus = bus_instead(t, zone, notices, due)
         let .Some(update) = heard.trip(t, due.call.trip, due.day) else { continue }
         if update.trip.state is .Canceled | .Deleted { found[i].due.gone = .Some(.Cancelled); continue }
-        let here = update.expected(t, due.call.trip, ptv.clock.service_start(zone, due.day))[due.call.index]
+        let all = update.expected(t, due.call.trip, ptv.clock.service_start(zone, due.day))
+        let here = all[due.call.index]
         found[i].due.late = here.delay
-        if here.state is .Skipped { found[i].due.gone = .Some(.PassesStop) }
+        if here.state is .Skipped { found[i].due.gone = .Some(.PassesStop) } else if all.view_of()[due.call.index + 1..].all({ e => e.state is .Skipped }) { found[i].due.gone = .Some(.EndsHere) }
     }
+    for i in 0..found.len() { if found[i].bus is .Some((_, surely)) && surely { found[i].due.gone = .Some(.Bused) } }
     found.retain { f => f.due.at() >= now }
     found.sort_by { a, b => a.due.at().cmp(b.due.at()).then(a.due.call.trip.cmp(b.due.call.trip)) }
 
@@ -106,34 +133,74 @@ pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, met
         for direction in [1u64, 0] {
             // The closest stop that something still leaves from.
             let rank: Option<u64> = .None
-            for f in found { if f.line == n && f.direction == direction && f.due.gone is .None && f.rank < (rank ?? std.u64.MAX) { rank = .Some(f.rank) } }
+            for f in found { if f.line == n && f.direction == direction && (f.due.gone is .None || f.bus is .Some(_)) && f.rank < (rank ?? std.u64.MAX) { rank = .Some(f.rank) } }
             let .Some(r) = rank else { continue }
             let next: Vec<Due> = []
             let running: u64 = 0
+            let before: i64 = 0
+            let bus: Option<Bus> = .None
             for f in found {
                 if f.line != n || f.direction != direction || f.rank != r { continue }
-                if running == most { break }
-                if f.due.gone is .None { running += 1 }
+                if f.due.gone is .Some(.Bused) {
+                    // Trains that leave before the trouble starts still run.
+                    if f.bus is .Some((b, _)) && running == 0 { bus = .Some(b) }
+                    continue
+                }
+                if f.due.gone is .None {
+                    let new = !ptv.lookup.is_replacement(t.net.routes[all[n].route]) || f.due.leaves != before
+                    if new && running == most { break }
+                    if new { running += 1 }
+                    before = f.due.leaves
+                }
                 next.push(f.due.clone())
             }
-            all[n].ways.push(Way { direction, stop: close[r].0, metres: close[r].1, next })
+            if running == 0 && bus is .None { for f in found { if f.line == n && f.direction == direction && f.rank == r && bus is .None && f.bus is .Some((b, _)) { bus = .Some(b) } } }
+            if bus is .Some(_) { next = [] }
+            all[n].ways.push(Way { direction, stop: close[r].0, metres: close[r].1, next, bus })
         }
+        for i in 0..notices.len() { if notices[i].from <= now + ahead && notices[i].until > now && notices[i].is_about(t.net.routes[all[n].route]) { all[n].notices.push(i) } }
     }
     all.retain { l => !l.ways.is_empty() }
-    all.sort_by { a, b => before(t, a, b) }
-    all
+    let ranked = [{
+        let r = t.net.routes[all[i].route]
+        ((kind(r), nearest(t, all, all[i])), ptv.lookup.line_name(r), ptv.lookup.is_replacement(r), i)
+    } for i in 0..all.len()]
+    ranked.sort()
+    [all[r.3].clone() for r in ranked]
 }
 
-/// Trains first, then trams, then buses, with the closest first.
-fn before(t: ptv.pack.Timetable, a: Line, b: Line) -> std.Ordering {
-    let x = t.net.routes[a.route]
-    let y = t.net.routes[b.route]
-    kind(x).cmp(kind(y)).then(a.closest().cmp(b.closest())).then(ptv.lookup.line_name(x).cmp(ptv.lookup.line_name(y)))
+/// The buses that a rider here would take instead of this train, and whether PTV says that trains
+/// can't go on from here. When it doesn't say where, only the live feed can.
+fn bus_instead(t: ptv.pack.Timetable, zone: time.TimeZone, notices: [ptv.trips.Notified], d: Due) -> Option<(Bus, bool)> {
+    let route = ptv.lookup.route_of(t, d.call.trip)
+    if ptv.lookup.is_replacement(route) || ptv.lookup.vehicle_kind(route.mode) != "train" { return .None }
+    for i in 0..notices.len() {
+        let n = notices[i]
+        if !n.sudden || !n.is_about(route) { continue }
+        let calls = ptv.lookup.calls(t, d.call.trip)
+        let last = calls.len() - 1
+        let rest = ptv.plan.Ride { trip: d.call.trip, day: d.day, on: d.call.index, off: last, depart: d.leaves, arrive: d.leaves + (calls[last].arrives - d.call.departs).to_i64(), stay: false }
+        if !n.applies(zone, rest.depart, rest.arrive) { continue }
+        let .Some(s) = n.section else { return .Some((Bus { notice: i, toward: ptv.lookup.listed(t.net, calls[last].stop) }, false)) }
+        let .Some((on, off)) = s.within(t, rest) else { continue }
+        if on == d.call.index { return .Some((Bus { notice: i, toward: ptv.lookup.listed(t.net, calls[off].stop) }, true)) }
+    }
+    .None
 }
 
+/// Trains first, then trams, then buses.
 fn kind(r: ptv.pack.Route) -> u64 {
-    if ptv.lookup.is_replacement(r) { return 1 }
-    match ptv.lookup.vehicle_kind(r.mode) { "train" => 0, "tram" => 2, _ => 3 }
+    if ptv.lookup.is_replacement(r) { return 0 }
+    match ptv.lookup.vehicle_kind(r.mode) { "train" => 0, "tram" => 1, _ => 2 }
+}
+
+/// Metres to a line, or to the trains that these buses stand in for.
+fn nearest(t: ptv.pack.Timetable, all: [Line], l: Line) -> u64 {
+    let r = t.net.routes[l.route]
+    if ptv.lookup.is_replacement(r) {
+        for x in all { if !ptv.lookup.is_replacement(t.net.routes[x.route]) && t.net.routes[x.route].mode == r.mode && ptv.lookup.line_name(t.net.routes[x.route]) == ptv.lookup.line_name(r) { return x.closest() } }
+    }
+    l.closest()
 }
 
 fn Line.closest(l: Line) -> u64 {

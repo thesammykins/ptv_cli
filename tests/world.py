@@ -216,10 +216,10 @@ class Live:
         v.position.latitude, v.position.longitude, v.position.bearing, v.timestamp = lat, lon, 90, self.now - self.age
         self.vehicles[network].append(v)
 
-    def alert(self, network, title, routes=(), stops=()):
+    def alert(self, network, title, routes=(), stops=(), text=None):
         a = gtfs_rt.Alert()
         a.header_text.translation.add(text=title, language="en")
-        a.description_text.translation.add(text=f"{title}.  More at the station.", language="en")
+        a.description_text.translation.add(text=text or f"{title}.  More at the station.", language="en")
         a.active_period.add(start=self.now - 3600, end=self.now + 86400)
         for r in routes:
             a.informed_entity.add(route_id=r)

@@ -3,6 +3,9 @@ namespace ptv.plan
 /// How long after the time asked for a rider can still board, or before it when working back.
 const HORIZON: i32 = 129_600
 
+/// How late a service can be with a rider on board.
+const LATEST_ABOARD: i64 = 14_400
+
 const NEVER: i32 = 2_147_483_647
 const NONE: u32 = 4_294_967_295
 
@@ -70,8 +73,9 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
 
 /// Keeps each run that is under way at some point within the horizon.
 fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, q: Query) {
-    let low: i64 = if v.reverse { -HORIZON.to_i64() } else { 0 }
-    let high = low + HORIZON.to_i64()
+    // A late service that the rider is on, and what it becomes, can still be under way after their last stops were due.
+    let low: i64 = if v.reverse { -HORIZON.to_i64() } else if q.aboard is .Some(_) { -LATEST_ABOARD } else { 0 }
+    let high: i64 = if v.reverse { 0 } else { HORIZON.to_i64() }
     let words = t.day_words()
     let services = t.service_days.len() / words
     // Each day in reach and its start, and a bit per service for each of those days it runs on.

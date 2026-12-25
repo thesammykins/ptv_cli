@@ -24,7 +24,8 @@ STARTS = [dt.date(2027, 4, 2), dt.date(2026, 10, 2)]
 # A call is (stop, arrives, departs, pickup rule, drop-off rule).
 Run = collections.namedtuple("Run", "trip route calls")
 Rule = collections.namedtuple("Rule", "from_stop to_stop from_route to_route from_trip to_trip kind seconds")
-Question = collections.namedtuple("Question", "leaving at phones spare live start end")
+# `aboard` is a run, the calls where the rider got on and will get off, and whether they could get off anywhere.
+Question = collections.namedtuple("Question", "leaving at phones spare live start end aboard", defaults=[None])
 Feed = collections.namedtuple("Feed", "zip runs rules links questions days on late real")
 
 
@@ -228,6 +229,14 @@ def questions(r, stops, trips, runs, changes, timed, joins):
         # Getting off sooner can mean a longer walk and more time to spare.
         sides = [(off[0], 0)] + [(c[0], r.randint(1, 600)) for c in b.calls[1:] if c[0] != off[0] and r.random() < .5]
         extra.append(Question(leaving, at, False, r.choice([0, 0, 120]), True, [(r.choice([on[0], on[0], r.choice(stops)]), 0)], sides))
+    for _ in range(12):
+        # A rider who set out a while ago, on a service that may not be where it should.
+        i = r.choice([i for i, x in enumerate(runs) if len(x.calls) > 2] or [0])
+        calls = runs[i].calls
+        on = r.randrange(len(calls) - 1)
+        off = r.randrange(on + 1, len(calls))
+        at = r.randint(calls[on][2], max(calls[on][2], calls[-1][1])) + r.choice([0, 0, 60, 300, 1200])
+        extra.append(Question(True, at, r.random() < .3, r.choice([0, 0, 120]), r.random() < .7, [], side(), (i, on, off, r.random() < .7)))
     # Some again, for a rider who wants as long as that change gives them, or a second more, and some by live times.
     return out + [q._replace(spare=gap + r.randint(0, 1)) for q, gap in around[:12]] + [q._replace(live=True, spare=r.choice([0, 0, 120])) for q in out[:15]] + extra
 
@@ -314,9 +323,9 @@ class Search:
         real = feed.real if q.live else [[(c[1], c[2], False) for c in x.calls] for x in feed.runs]
         allowed = (0, 2, 3) if q.phones else (0,)
         short = lambda walk: walk if walk <= longest else NEVER
-        into = {b: short(min(w + far[s][b] for s, w in q.start)) for b in self.stops}
+        into = {b: short(min((w + far[s][b] for s, w in q.start), default=NEVER)) for b in self.stops}
         out = {a: short(min(far[a][s] + w for s, w in q.end)) for a in self.stops}
-        on_foot = short(min(w + far[s][e] + x for s, w in q.start for e, x in q.end))
+        on_foot = short(min((w + far[s][e] + x for s, w in q.start for e, x in q.end), default=NEVER))
         latest = q.at + HORIZON if q.leaving else q.at
         boards = {(i, k) for i, x in enumerate(feed.runs) for k, c in enumerate(x.calls[:-1]) if c[3] in allowed and not real[i][k][2] and c[2] <= latest}
 
@@ -358,10 +367,16 @@ class Search:
             walk = into[stop]
             if walk < NEVER and (not q.leaving or q.at + walk <= min(leaves, real[i][k][1])):
                 boarding[i, k].add((0 if q.leaving else leaves - walk, walk))
+        if q.aboard:
+            i, on, off, anywhere = q.aboard
+            boarding[i, on].add((0, 0))
         while boarding and rides < 12:
             for call, ways in boarding.items():
                 before[call] |= ways
             now = ride(boarding)
+            if q.aboard and rides == 1:
+                now = {end: ways for end, ways in now.items() if end[2] >= q.at and (anywhere or end[:2] == (i, off))}
+                self.seen["already on board"] += len(now) > 1
             done = []
             for (i, j, gets_in), ways in now.items():
                 stop, at = feed.runs[i].calls[j][:2]

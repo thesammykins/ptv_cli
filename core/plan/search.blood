@@ -71,6 +71,8 @@ struct Search {
     limit: i32
     /// Seconds to spare at each change.
     spare: i32
+    /// Whether the search starts on a service, so that the first new ride is a change.
+    aboard: bool
     /// Whether to look for less walking too. Without it every label counts as having walked nowhere.
     weighs_walking: bool
     /// Labels after this can't be part of a journey worth having.
@@ -179,7 +181,7 @@ fn Search.new(v: View, q: Query, limit: i32, weighs_walking: bool) -> Search {
     let (from, to) = if v.reverse { (q.to.view_of(), q.from.view_of()) } else { (q.from.view_of(), q.to.view_of()) }
     let stops = v.t.net.stops.len()
     let s = Search {
-        limit, spare: q.spare.to_i32(), weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
+        limit, spare: q.spare.to_i32(), aboard: q.aboard is .Some(_), weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
         fresh: [], boarding: [], since: 0, strolls: [], strolls_at: [(0, 0) for _ in 0..stops], least: [NEVER for _ in 0..stops]
         goal: [NEVER for _ in 0..stops], best: Reached { at: NEVER, late: 0, walked: NEVER, last: NONE, label: NONE }, soonest: [], stayed: Map.new()
     }
@@ -191,7 +193,22 @@ fn Search.new(v: View, q: Query, limit: i32, weighs_walking: bool) -> Search {
         s.fresh.push(s.labels.len().to_u32())
         s.labels.push(Label { stop: a.stop.to_u32(), at: seconds, late, walked: s.on_foot(seconds), alighted: 0, last: NONE, before: NONE, step: .Start })
     }
+    if q.aboard is .Some(b) { s.start_aboard(v, b) }
     s
+}
+
+/// Starts from every stop where someone on a service can still get off.
+fn Search.start_aboard(mut s: Search, v: View, b: OnBoard) {
+    let .Some(n) = v.runs.find_index({ r => r.trip.to_u64() == b.ride.trip && v.t.net.first_day + r.day.to_i64() == b.ride.day.n }) else { return () }
+    let r = Rider { aboard: Aboard { run: n.to_u32(), on: b.ride.on.to_u32(), off: 0, stay: b.ride.stay }, walked: 0, behind: -NEVER, before: NONE }
+    let pattern = pattern_of(v.t, b.ride.trip)
+    for i in b.ride.on + 1..v.calls_in(v.runs[n]) {
+        if b.anywhere || i == b.ride.off { s.alight(v, pattern, r, i) }
+    }
+    if !b.anywhere { return () }
+    let onward: Vec<Rider> = []
+    s.stay_on(v, r, mut onward)
+    s.ride_on(v, mut onward)
 }
 
 /// What a walk adds to a label's walking.
@@ -306,6 +323,11 @@ fn Search.ride(mut s: Search, v: View) {
             s.ride_chain(v, pattern.to_u64(), chain.to_u64(), call.to_u64(), since, mut onward)
         }
     }
+    s.ride_on(v, mut onward)
+}
+
+/// Follows riders who stay on board, into whatever each run becomes.
+fn Search.ride_on(mut s: Search, v: View, mut onward: Vec<Rider>) {
     let next: u64 = 0
     while next < onward.len() {
         let r = onward[next]
@@ -336,7 +358,7 @@ fn Search.ride_chain(mut s: Search, v: View, pattern: u64, chain: u64, first: u6
             let until = v.chains[chain + 1].to_u64()
             if !joined { for other in riders { if other.walked <= r.walked { until = std.num.min(until, other.aboard.run.to_u64()) } } }
             // Nobody changes onto their first ride.
-            let spare = if since == 0 { 0 } else { s.spare }
+            let spare = if since == 0 && !s.aboard { 0 } else { s.spare }
             let .Some((run, needs)) = s.catch_run(v, pattern, stop, i, from, until, r, spare) else { continue }
             let behind = if joined { needs } else { -NEVER }
             if joined && riders.any({ other => other.walked <= r.walked && other.behind <= behind }) { continue }
@@ -378,6 +400,8 @@ fn Search.alight(mut s: Search, v: View, pattern: u64, r: Rider, i: u64) {
     let at = v.arrive(run, i)
     let .Some(late) = v.late_off(run, i) else { return }
     if !v.reverse { late = std.num.max(late, r.behind) }
+    // Someone who is already on board has left these stops behind.
+    if s.aboard && at + late < 0 { return }
     if s.is_late(v.counts(at, late), r.walked) { return }
     let (stop, _, alights) = v.call(pattern, i)
     if !alights { return }
@@ -445,6 +469,7 @@ fn Search.journey(s: Search, v: View) -> Journey {
             .Ride(a) => {
                 legs.push(.Ride(v.ride_leg(a, if v.reverse { stay_next } else { a.stay })))
                 stay_next = a.stay
+                if l.before == NONE { break }
             }
         }
         l = s.labels[l.before.to_u64()]
