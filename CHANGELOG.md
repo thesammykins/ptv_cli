@@ -28,6 +28,8 @@
 - `plan` tells you to set out sooner when the first service is running early, and
   drops the trip when you couldn't get there in time. It used to time the walk
   for when the service was due.
+- `plan` puts a service that is running ahead of its timetable first when it gets
+  you there soonest. It could miss one when nothing else was late.
 - `vehicle` and `track` give a vehicle's number as `public_label` and `label`,
   where trams used to have only their class, such as `Z3`, and everything else
   was blank. A bearing is always from 0 to 360.

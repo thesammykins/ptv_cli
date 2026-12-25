@@ -163,7 +163,9 @@ fn timed(mut t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query,
             told = true
             if more {
                 for i in before..wanted.len() { if hear(wanted[i]) is .Some(now) { news.heard.feeds.push((wanted[i].network.clone(), now)) } }
-                if news.heard.join(mut t, zone) > 0 { again = true }
+                let _ = news.heard.join(mut t, zone)
+                // Something that the timetable makes look slower can be running sooner.
+                again = !news.heard.feeds.is_empty()
                 news.heard.tell(t, zone, mut q)
                 news.stop(t, zone, asked, mut q)
             }
@@ -173,10 +175,7 @@ fn timed(mut t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query,
                 let j = found[found.len() - n]
                 let c = news.about(t, zone, j)
                 let .Some(why) = c.trouble(if by { .None } else { .Some(asked) }, if by { .Some(asked) } else { .None }, spare) else {
-                    if more && !by && c.late() >= MINUTE {
-                        again = true
-                        if spare == 0 && look == 0 { late.push(c.clone()) }
-                    }
+                    if !by && spare == 0 && look == 0 && c.late() >= MINUTE { late.push(c.clone()) }
                     good.push(move c)
                     continue
                 }

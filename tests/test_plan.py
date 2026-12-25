@@ -334,6 +334,13 @@ def test_a_late_train_that_still_meets_the_deadline(live, news):
     assert trips(news(GWY, RMD, "--arrive-by", "08:56")) == [["08:10 Glen Waverley 08:37"]]
 
 
+def test_a_train_that_overtakes_one_running_on_time(live, news):
+    # The 08:30 leaves at 08:12 and gets in at 08:32, and the 08:10 is due at 08:37.
+    live.site.live.trip("metro", "02-GWY--1-U-0830", TODAY, [(1, "11501", None, -18 * 60), (3, "11302", -25 * 60, -25 * 60)])
+    r = news(GWY, RMD)
+    assert trips(r) == to_richmond("08:30") and to_richmond("08:10")[0] in others(r)
+
+
 def test_an_earlier_bus_makes_the_same_change_easy(live, news):
     # Without the trains, the 07:49 bus is the last that leaves time to change to the 08:44.
     live.site.live.trip("metro", "02-GWY--1-U-0750", TODAY, state=3)
