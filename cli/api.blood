@@ -97,7 +97,7 @@ fn answered(a: Result<Answer, Failed>) -> Answer fails { Failed } {
 fn api_modes(modes: [u64]) -> Vec<i64> {
     let out: Vec<i64> = []
     for m in modes {
-        let x = route_type(m).to_i64()
+        let x = ptv.lookup.route_type(m).to_i64()
         if !out.contains(x) { out.push(x) }
     }
     out

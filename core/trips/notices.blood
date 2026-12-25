@@ -1,0 +1,142 @@
+namespace ptv.trips
+
+const DAY: i64 = 86_400
+
+/// One of PTV's notices.
+pub struct Notified {
+    pub id: i64
+    pub title: str
+    pub status: str
+    pub kind: str
+    pub url: str
+    pub routes: Vec<ptv.api.Route>
+    /// PTV's numbers for the stops it names, if it names any.
+    pub stops: Vec<i64>
+    pub from: i64
+    pub until: i64
+    /// Seconds since midnight, when it only applies between two times each night.
+    pub nightly: Option<(i64, i64)>
+    /// Seconds since midnight, when it is about the one service that sets out then.
+    pub service: Option<i64>
+    pub service_change: bool
+    pub swap: Option<Swap>
+}
+
+/// Road vehicles running in place of trains.
+@derive(Copy, Eq)
+pub struct Swap {
+    pub coaches: bool
+    /// Whether some of the line's trains may still run.
+    pub partly: bool
+    /// Whether the timetable has the road vehicles, so the trains it lists do run.
+    pub timetabled: bool
+}
+
+pub fn Swap.name(s: Swap) -> str { if s.coaches { "Coaches" } else { "Buses" } }
+
+pub fn Notified.of(zone: time.TimeZone, x: ptv.api.Disruption) -> Notified {
+    let title = ptv.feed.tidy(x.title)
+    let lower = std.text.lower(title)
+    let from = ptv.clock.read_time(x.from_date) ?? std.i64.MIN
+    let until = ptv.clock.read_time(x.to_date) ?? std.i64.MAX
+    // PTV sometimes gets the month of the end wrong.
+    if until < from { until = from + DAY }
+    let nights = (lower.contains("each night") || lower.contains("evening")) && from > std.i64.MIN && until < std.i64.MAX
+    let trains = lower.contains("replace trains") || lower.contains("replace evening trains")
+    Notified {
+        id: x.disruption_id, status: ptv.feed.tidy(x.disruption_status), kind: ptv.feed.tidy(x.disruption_type), url: x.url.clone(), routes: x.routes.clone(), stops: [s.stop_id for s in x.stops]
+        from, until, nightly: if nights { .Some((ptv.clock.time_of_day(zone, from), ptv.clock.time_of_day(zone, until))) } else { .None }
+        service: named_service(title), service_change: changes_service(lower, std.text.lower(ptv.feed.tidy(x.disruption_type)))
+        swap: if trains { .Some(Swap { coaches: lower.contains("coaches replace"), partly: lower.contains("part of the"), timetabled: false }) } else { .None }
+        title
+    }
+}
+
+/// Reads the time in a title such as "The 6:28am Waurn Ponds to Southern Cross service will not run".
+fn named_service(title: str) -> Option<i64> {
+    let words = title.split(" ")
+    if words.len() < 2 || words[0] != "The" || !words[1].contains(":") { return .None }
+    ptv.clock.read_clock(words[1])
+}
+
+/// Whether a notice that names one service means this ride.
+fn Notified.names(n: Notified, t: ptv.pack.Timetable, zone: time.TimeZone, r: ptv.plan.Ride, sets_out: i64) -> bool {
+    let calls = ptv.lookup.calls(t, r.trip)
+    let first = t.net.stops[ptv.lookup.listed(t.net, calls[0].stop)].name.replace(" Railway Station", "").replace(" Station", "")
+    ptv.clock.time_of_day(zone, r.depart - calls[r.on].departs.to_i64() + calls[0].departs.to_i64()) / MINUTE == sets_out / MINUTE && n.title.contains(first)
+}
+
+const WAYS_UP: [str; 4] = ["lift", "ramp", "escalator", "elevator"]
+
+const AROUND_STATIONS: [str; 18] = [
+    "car park", "carpark", "car space", "parking", "bike", "toilet", "entrance", "pedestrian", "subway", "access", "footpath", "ticket office", "kiosk", "eftpos", "top up"
+    "topping up", "myki", "public exits"
+]
+
+/// Whether a notice changes a trip, rather than a station's car park or toilets. Without a lift
+/// some riders can't make the trip, so those always count. So does anything not recognised.
+fn changes_service(title: str, kind: str) -> bool {
+    if WAYS_UP.any({ w => title.contains(w) }) { return true }
+    match kind {
+        "cancellation" | "incomplete trip" | "diversion" | "planned diversion" | "planned works" | "timetable/route changes" => true
+        "power outage" | "station detour" => false
+        _ => !AROUND_STATIONS.any({ w => title.contains(w) })
+    }
+}
+
+/// Whether a notice applies while someone is on board.
+fn Notified.applies(n: Notified, zone: time.TimeZone, depart: i64, arrive: i64) -> bool {
+    if arrive <= n.from || depart >= n.until { return false }
+    let .Some((starts, ends)) = n.nightly else { return true }
+    let on = ptv.clock.time_of_day(zone, depart)
+    let off = ptv.clock.time_of_day(zone, arrive)
+    if starts > ends { off > starts || on >= starts || on < ends } else { off > starts && on < ends }
+}
+
+/// Whether a notice is about a line, or about the buses that stand in for its trains.
+fn Notified.is_about(n: Notified, r: ptv.pack.Route) -> bool {
+    let line = if ptv.lookup.is_replacement(r) { ptv.api.only_words(ptv.lookup.line_name(r)) } else { "" }
+    n.routes.any({ x => ptv.api.same_line(x, r) || (!line.is_empty() && x.route_type == 0 && ptv.api.only_words(x.route_name) == line) })
+}
+
+/// Whether the timetable already has the works in a notice. PTV adds the buses and coaches about
+/// three weeks ahead, and the trains that it still lists on those days do run.
+fn Notified.is_timetabled(n: Notified, t: ptv.pack.Timetable, zone: time.TimeZone, day: ptv.clock.Day) -> bool {
+    let .Some(today) = ptv.lookup.covered(t.net, day) else { return false }
+    let start = ptv.clock.service_start(zone, day)
+    // V/Line runs some coaches beside its trains all year, so this looks for more than twice as
+    // many as at the same hours on a usual day of the week.
+    let weeks: Vec<u64> = [0 for _ in 0..(t.net.days - today % 7 + 6) / 7]
+    for p in 0..t.pattern_route.len() {
+        let route = t.net.routes[t.pattern_route[p].to_u64()]
+        if !(ptv.lookup.is_replacement(route) || ptv.lookup.vehicle_kind(route.mode) == "coach") || !n.is_about(route) { continue }
+        for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+            let calls = ptv.lookup.calls(t, x)
+            if !n.applies(zone, start + calls[0].departs.to_i64(), start + calls[calls.len() - 1].arrives.to_i64()) { continue }
+            // Metro's replacement buses only ever run in place of trains.
+            if ptv.lookup.is_replacement(route) && t.runs(t.trip_service[x].to_u64(), today) { return true }
+            for w in 0..weeks.len() { if t.runs(t.trip_service[x].to_u64(), today % 7 + w * 7) { weeks[w] += 1 } }
+        }
+    }
+    let now = weeks[today / 7]
+    weeks.sort()
+    now > weeks[weeks.len() / 2] * 2
+}
+
+/// Whether a notice matters at the stops where the rider gets on and off. One that names no stop
+/// or station is about the whole line.
+pub fn Notified.is_here(n: Notified, t: ptv.pack.Timetable, c: Choice) -> bool {
+    let end = n.title.find(" Station") catch { std.NotFound { .. } => 0 }
+    let station = if n.title[..end].contains(":") { "" } else { std.text.lower(n.title[..end]) }
+    if n.stops.is_empty() && station.is_empty() { return true }
+    for leg in c.j.legs {
+        let .Ride(r) = leg else { continue }
+        let calls = ptv.lookup.calls(t, r.trip)
+        for i in [r.on, r.off] {
+            let stop = t.net.stops[calls[i].stop]
+            if n.stops.contains((stop.number ?? 0).to_i64()) { return true }
+            if !station.is_empty() && std.text.lower(t.net.stops[ptv.lookup.listed(t.net, calls[i].stop)].name).starts_with(station) { return true }
+        }
+    }
+    false
+}

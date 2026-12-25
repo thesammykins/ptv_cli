@@ -94,7 +94,7 @@ fn stop_row(t: ptv.pack.Network, suburbs: [Option<u64>], s: u64, metres: Option<
     let number = ptv_number(stop)
     let at = stop.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
     StopRow {
-        stop_id: number, ptv_stop_id: number, stop_name: stop.name.clone(), stop_suburb: suburb_name(t, suburbs, s), route_type: route_type(mode)
+        stop_id: number, ptv_stop_id: number, stop_name: stop.name.clone(), stop_suburb: suburb_name(t, suburbs, s), route_type: ptv.lookup.route_type(mode)
         stop_latitude: at.lat, stop_longitude: at.lon, stop_distance: metres, gtfs_stop_id: stop.id.clone(), mode: mode_name(mode)
         wheelchair_boarding: match stop.wheelchair { .Unknown => .None, .StepFree => .Some(1), .Not => .Some(2) }
     }

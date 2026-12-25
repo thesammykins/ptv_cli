@@ -33,12 +33,12 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
         let start = ptv.clock.service_start(zone, day)
         for c in ptv.lookup.departures(d.t, stops, day, routes) {
             let planned = start + c.departs.to_i64()
-            if planned >= at - WINDOW && planned <= at + WINDOW { coming.push(Coming { call: c, day, start, mode: route_of(d.t, c.trip).mode }) }
+            if planned >= at - WINDOW && planned <= at + WINDOW { coming.push(Coming { call: c, day, start, mode: ptv.lookup.route_of(d.t, c.trip).mode }) }
         }
     }
 
     let running = [c.mode for c in coming]
-    let feeds = feeds_for(running, .TripUpdates)
+    let feeds = ptv.realtime.feeds_for(running, .TripUpdates)
     let key = s.open_data()
     let api = s.api_if_set()?
     let boards = if api is .Some(_) { boards_at(d.t, coming) } else { [] }
@@ -53,11 +53,11 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
 
     let page = NextPage {}
     let used: Vec<str> = ["gtfs_static"]
-    if !radio.lives.is_empty() { used.push("opendata_realtime") }
+    if !radio.heard.feeds.is_empty() { used.push("opendata_realtime") }
     let all: Vec<Leaving> = []
     for c in coming {
         let l = scheduled(d.t, zone, c)
-        if radio.about(d.t, c.mode, c.call.trip, c.day) is .Some(news) {
+        if radio.about(d.t, c.call.trip, c.day) is .Some(news) {
             if news.update.trip.state is .Canceled | .Deleted { continue }
             l.expect(zone, news.update.expected(d.t, c.call.trip, c.start)[c.call.index])
             l.row.schedule_relationship = news.update.trip.state.name()
@@ -109,8 +109,6 @@ struct Coming {
     mode: u64
 }
 
-fn route_of(t: ptv.pack.Timetable, trip: u64) -> view ptv.pack.Route { t.net.routes[t.pattern_route[ptv.plan.pattern_of(t, trip)].to_u64()] }
-
 /// Each mode once.
 fn feed_modes(all: [u64]) -> Vec<u64> {
     let out: Vec<u64> = []
@@ -120,12 +118,12 @@ fn feed_modes(all: [u64]) -> Vec<u64> {
 
 /// A departure as the timetable has it.
 fn scheduled(t: ptv.pack.Timetable, zone: time.TimeZone, c: Coming) -> Leaving {
-    let r = route_of(t, c.call.trip)
+    let r = ptv.lookup.route_of(t, c.call.trip)
     let stop = t.net.stops[c.call.stop]
     let l = Leaving { planned: .None, expected: .None, row: NextRow {
         ptv_stop_id: ptv_number(stop).to_i64(), platform_number: if stop.platform.is_empty() { .None } else { .Some(stop.platform.clone()) }
         route_label: if r.short_name.is_empty() { r.long_name.clone() } else { r.short_name.clone() }, towards: t.signs[t.trip_sign[c.call.trip].to_u64()].headsign.clone()
-        gtfs_stop_id: stop.id.clone(), gtfs_route_id: r.id.clone(), service_date: compact(c.day), trip_id: ptv.lookup.trip_id(t, c.call.trip)
+        gtfs_stop_id: stop.id.clone(), gtfs_route_id: r.id.clone(), service_date: c.day.compact(), trip_id: ptv.lookup.trip_id(t, c.call.trip)
     } }
     l.set_times(zone, .Some(c.start + c.call.departs.to_i64()), .None)
     l
@@ -143,7 +141,7 @@ fn Leaving.expect(mut l: Leaving, zone: time.TimeZone, x: ptv.realtime.Expected)
 fn boards_at(t: ptv.pack.Timetable, coming: [Coming]) -> Vec<(i64, i64)> {
     let out: Vec<(i64, i64)> = []
     for c in coming {
-        let board = (route_type(c.mode).to_i64(), ptv_number(t.net.stops[c.call.stop]).to_i64())
+        let board = (ptv.lookup.route_type(c.mode).to_i64(), ptv_number(t.net.stops[c.call.stop]).to_i64())
         if board.1 > 0 && !out.contains(board) { out.push(board) }
     }
     out
@@ -155,7 +153,7 @@ fn boards_at(t: ptv.pack.Timetable, coming: [Coming]) -> Vec<(i64, i64)> {
 fn add_board(mut all: Vec<Leaving>, mut page: NextPage, zone: time.TimeZone, t: ptv.pack.Timetable, mode: i64, board: ptv.api.Departures) -> bool {
     let any = false
     for x in board.departures {
-        let .Some(planned) = read_time(x.scheduled_departure_utc ?? "") else { continue }
+        let .Some(planned) = ptv.clock.read_time(x.scheduled_departure_utc ?? "") else { continue }
         let .Some(line) = board.routes.get_view("${x.route_id}") else { continue }
         let bound = if board.runs.get_view(x.run_ref) is .Some(r) { tidy(r.destination_name) } else { "" }
         let fits: Vec<u64> = []
@@ -164,7 +162,7 @@ fn add_board(mut all: Vec<Leaving>, mut page: NextPage, zone: time.TimeZone, t: 
             if l.row.ptv_stop_id != x.stop_id || !l.row.ptv_run_ref.is_empty() || l.planned is .None { continue }
             if (l.planned ?? 0) - planned > 60 || planned - (l.planned ?? 0) > 60 { continue }
             let route = t.net.routes.find_index({ r => r.id == l.row.gtfs_route_id }) ?? continue
-            if route_type(t.net.routes[route].mode).to_i64() == mode && same_line(line, t.net.routes[route]) { fits.push(i) }
+            if ptv.lookup.route_type(t.net.routes[route].mode).to_i64() == mode && ptv.api.same_line(line, t.net.routes[route]) { fits.push(i) }
         }
         let same = [i for i in fits if std.text.eq_fold(all[i].row.towards, bound)]
         let .Some(i) = only(if same.is_empty() { fits } else { same }) else { continue }
@@ -192,5 +190,5 @@ fn timetable_stop(t: ptv.pack.Network, suburbs: [Option<u64>], s: u64) -> ApiSto
 }
 
 fn timetable_line(r: ptv.pack.Route) -> ApiLine {
-    ApiLine { route_type: route_type(r.mode).to_i64(), route_id: 0, ptv_route_id: 0, route_name: r.long_name.clone(), route_number: r.short_name.clone(), route_gtfs_id: r.id.clone() }
+    ApiLine { route_type: ptv.lookup.route_type(r.mode).to_i64(), route_id: 0, ptv_route_id: 0, route_name: r.long_name.clone(), route_number: r.short_name.clone(), route_gtfs_id: r.id.clone() }
 }

@@ -116,7 +116,7 @@ fn disruptions(o: Options, a: DisruptionArgs) needs { std.sys.Stdio, std.sys.Fs,
             for (mode, items) in api_groups(all) {
                 let into = match api_group(mode) { .Some(m) => m.to_u64(), .None => 4u64 }
                 for x in items {
-                    if !lines.is_empty() && !x.routes.any({ r => lines.any({ l => same_line(r, net.routes[l]) }) }) { continue }
+                    if !lines.is_empty() && !x.routes.any({ r => lines.any({ l => ptv.api.same_line(r, net.routes[l]) }) }) { continue }
                     if groups[into].1.any({ y => y.disruption_id is .Some(n) && n == x.disruption_id }) { continue }
                     let row = disruption(zone, x)
                     row.id = "v3:${x.disruption_id}"
@@ -130,7 +130,7 @@ fn disruptions(o: Options, a: DisruptionArgs) needs { std.sys.Stdio, std.sys.Fs,
     }
     if key is .Some(_) {
         for i in 0..feeds.len() {
-            let got: Option<Live> = try { .Some(hear(feeds[i], answered(answers[next + i])?)?) } catch { Failed { why } => { list.warnings.push("live alerts are missing: $why"); .None } }
+            let got: Option<Live> = try { .Some(hear(feeds[i], answered(answers[next + i])?, now())?) } catch { Failed { why } => { list.warnings.push("live alerts are missing: $why"); .None } }
             let .Some(l) = got else { continue }
             if !used.contains("opendata_alerts") { used.push("opendata_alerts") }
             fresh.opendata_realtime = .Some(worse(fresh.opendata_realtime, l.age()))
@@ -191,23 +191,6 @@ fn api_group(name: str) -> Option<i64> {
     if name.contains("bus") { .Some(2) } else { .None }
 }
 
-/// Whether the API and the timetable mean the same line. Their IDs differ, so its mode has to
-/// match with its number, or its name where it has no number.
-fn same_line(a: ptv.api.Route, r: ptv.pack.Route) -> bool {
-    if a.route_type != route_type(r.mode).to_i64() { return false }
-    let (number, name) = (tidy(a.route_number), tidy(a.route_name))
-    if !number.is_empty() { return std.text.eq_fold(number, r.short_name) }
-    !name.is_empty() && (std.text.eq_fold(name, r.short_name) || only_words(name) == only_words(r.long_name))
-}
-
-/// A name in lower case without its punctuation, because the API writes "Ballarat-Wendouree"
-/// and "Morwell & Moe" where the timetable has "Ballarat/Wendouree" and "Morwell, Moe".
-fn only_words(name: str) -> str {
-    let out = ""
-    for c in std.text.lower(name).chars() { if c < 128 && !std.text.is_ascii_alnum(c.to_u8()) { out.push(" ") } else { std.text.push_char(mut out, c) } }
-    tidy(out)
-}
-
 fn disruption(zone: time.TimeZone, d: ptv.api.Disruption) -> Disruption {
     Disruption {
         disruption_id: .Some(d.disruption_id), ptv_disruption_id: .Some(d.disruption_id), title: tidy(d.title), url: public_url(d.url), description: tidy(d.description)
@@ -237,7 +220,7 @@ fn alert(t: ptv.pack.Network, zone: time.TimeZone, mode: u64, a: ptv.realtime.Al
         if !e.route.is_empty() && !x.routes.any({ r => r.gtfs_route_id == route }) {
             let known = t.routes.find_index({ r => r.id == route })
             x.routes.push(DisruptedLine {
-                route_type: route_type(mode).to_i64(), route_id: 0, ptv_route_id: 0, direction: .None
+                route_type: ptv.lookup.route_type(mode).to_i64(), route_id: 0, ptv_route_id: 0, direction: .None
                 route_name: if known is .Some(i) { tidy(t.routes[i].long_name) } else { e.route.clone() }
                 route_number: if known is .Some(i) { tidy(t.routes[i].short_name) } else { "" }, gtfs_route_id: route
             })
@@ -247,7 +230,7 @@ fn alert(t: ptv.pack.Network, zone: time.TimeZone, mode: u64, a: ptv.realtime.Al
             let known = t.stops.find_index({ s => s.id == stop })
             let number: i64 = if known is .Some(i) { ptv_number(t.stops[i]).to_i64() } else { 0 }
             x.stops.push(DisruptedStop {
-                route_type: route_type(mode).to_i64(), stop_id: number, ptv_stop_id: number
+                route_type: ptv.lookup.route_type(mode).to_i64(), stop_id: number, ptv_stop_id: number
                 stop_name: if known is .Some(i) { tidy(t.stops[i].name) } else { e.stop.clone() }, gtfs_stop_id: stop
             })
         }

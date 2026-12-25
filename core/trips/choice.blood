@@ -1,0 +1,154 @@
+namespace ptv.trips
+
+/// What the live services say about the trips being compared.
+pub struct Bulletin {
+    pub heard: ptv.realtime.Heard
+    pub notices: Vec<Notified>
+}
+
+/// A trip to choose, with the news about each of its legs.
+pub struct Choice {
+    pub j: ptv.plan.Journey
+    pub legs: Vec<LegNews>
+}
+
+pub struct LegNews {
+    /// Seconds late getting on and off, or early when below zero. `.None` without live times.
+    pub on: Option<i64>
+    pub off: Option<i64>
+    pub cancelled: bool
+    /// Whether it will pass the stop where the rider gets on or off.
+    pub skips: bool
+    pub swap: Option<Swap>
+    /// Entries in `Bulletin.notices` about this line at this time.
+    pub notices: Vec<u64>
+}
+
+/// Puts a trip together with the news about it.
+fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey) -> Choice {
+    let legs: Vec<LegNews> = []
+    // When the last vehicle really gets in.
+    let before: Option<i64> = .None
+    for i in 0..j.legs.len() {
+        let leg = j.legs[i]
+        let x = LegNews { on: .None, off: .None, cancelled: false, skips: false, swap: .None, notices: [] }
+        if leg is .Ride(r) {
+            let route = ptv.lookup.route_of(t, r.trip)
+            if n.heard.trip(t, r.trip, r.day) is .Some(update) {
+                x.cancelled = update.trip.state is .Canceled | .Deleted
+                if !x.cancelled {
+                    let all = update.expected(t, r.trip, ptv.clock.service_start(zone, r.day))
+                    x.on = all[r.on].delay
+                    x.off = all[r.off].arrival_delay
+                    // Someone who stays on board doesn't need it to stop where it becomes another service.
+                    let stays_on = i + 1 < j.legs.len() && j.legs[i + 1] is .Ride(next) && next.stay
+                    if stays_on && x.off is .None { for k in r.on..r.off { if all[k].delay is .Some(d) { x.off = .Some(d) } } }
+                    x.skips = (all[r.on].state is .Skipped && !r.stay) || (all[r.off].state is .Skipped && !stays_on)
+                }
+            }
+            for k in 0..n.notices.len() {
+                let y = n.notices[k]
+                if !y.applies(zone, r.depart, r.arrive) || !y.is_about(route) { continue }
+                if y.service is .Some(sets_out) {
+                    if !y.names(t, zone, r, sets_out) { continue }
+                    if y.title.contains("will not run") { x.cancelled = true }
+                }
+                x.notices.push(k)
+                if y.swap is .Some(s) && x.swap is .None {
+                    let timetabled = ptv.lookup.is_replacement(route) || y.is_timetabled(t, zone, r.day)
+                    if timetabled || ptv.lookup.vehicle_kind(route.mode) == "train" { x.swap = .Some(Swap { timetabled, ..s }) }
+                }
+            }
+        }
+        if leg is .Ride(r) {
+            // Whoever stays on board is as late as the vehicle, whatever the feed says it does next.
+            if r.stay && before is .Some(there) {
+                let held = there - r.depart
+                if held > (x.on ?? 0) { x.on = .Some(held) }
+                if held > (x.off ?? 0) { x.off = .Some(held) }
+            }
+            before = .Some(r.arrive + (x.off ?? 0))
+        }
+        legs.push(move x)
+    }
+    Choice { j: j.clone(), legs }
+}
+
+/// The notices about a trip, each once.
+pub fn Bulletin.on(n: Bulletin, c: Choice) -> Vec<Notified> {
+    let seen: Vec<u64> = []
+    for x in c.legs { for i in x.notices { if !seen.contains(i) { seen.push(i) } } }
+    seen.sort()
+    [n.notices[i].clone() for i in seen]
+}
+
+/// Seconds to spare at each change, going by live times.
+pub fn Choice.spares(c: Choice) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let ready: Option<i64> = .None
+    for i in 0..c.j.legs.len() {
+        match c.j.legs[i] {
+            .Walk(w) => if ready is .Some(at) { ready = .Some(at + w.arrive - w.depart) }
+            .Ride(r) => {
+                if ready is .Some(at) && !r.stay { out.push(r.depart + (c.legs[i].on ?? 0) - at) }
+                ready = .Some(r.arrive + (c.legs[i].off ?? 0))
+            }
+        }
+    }
+    out
+}
+
+/// Whether a small delay would make the rider miss a change.
+pub fn Choice.is_tight(c: Choice) -> bool { c.spares().any({ s => s < ENOUGH_SPARE }) }
+
+/// Whether a trip has these times on a clock.
+pub fn Choice.is_at(c: Choice, depart: i64, arrive: i64) -> bool { c.j.depart / MINUTE == depart / MINUTE && c.j.arrive / MINUTE == arrive / MINUTE }
+
+/// When the trip should really end, going by the last vehicle's delay.
+pub fn Choice.arrives(c: Choice) -> i64 { c.j.arrive + c.late() }
+
+/// Seconds late at the end of the trip, or early when below zero.
+pub fn Choice.late(c: Choice) -> i64 {
+    let late: i64 = 0
+    for i in 0..c.j.legs.len() { if c.j.legs[i] is .Ride(_) { late = c.legs[i].off ?? 0 } }
+    late
+}
+
+/// Minutes spent walking.
+pub fn Choice.walked(c: Choice) -> i64 {
+    let seconds: i64 = 0
+    for leg in c.j.legs { if leg is .Walk(w) { seconds += w.arrive - w.depart } }
+    (seconds + 30) / MINUTE
+}
+
+/// The best trip gets there first, or leaves last when there is a time to be there by.
+fn Choice.compare(x: Choice, y: Choice, by: bool) -> std.Ordering {
+    if by { y.j.depart.cmp(x.j.depart).then(x.arrives().cmp(y.arrives())) } else { x.arrives().cmp(y.arrives()).then(y.j.depart.cmp(x.j.depart)) }
+}
+
+/// Whether a trip is no worse than another in any way that a rider would choose by.
+fn Choice.is_as_good(c: Choice, other: Choice) -> bool {
+    c.arrives() <= other.arrives() && c.j.depart >= other.j.depart && c.j.changes <= other.j.changes && c.walked() <= other.walked()
+}
+
+/// The first stop of a trip, or `.None` when it starts at the rider's own address.
+pub fn Choice.start(c: Choice, t: ptv.pack.Timetable) -> Option<u64> {
+    if c.j.legs.is_empty() { return .None }
+    match c.j.legs[0] { .Walk(w) => w.from, .Ride(r) => .Some(ptv.lookup.calls(t, r.trip)[r.on].stop) }
+}
+
+/// The last stop of a trip, or `.None` when it ends at the rider's own address.
+pub fn Choice.finish(c: Choice, t: ptv.pack.Timetable) -> Option<u64> {
+    if c.j.legs.is_empty() { return .None }
+    match c.j.legs[c.j.legs.len() - 1] { .Walk(w) => w.to, .Ride(r) => .Some(ptv.lookup.calls(t, r.trip)[r.off].stop) }
+}
+
+/// Whether the rider has to phone ahead, or signal the driver, to get on or off.
+pub fn Choice.needs_a_call(c: Choice, t: ptv.pack.Timetable) -> bool {
+    for leg in c.j.legs {
+        let .Ride(r) = leg else { continue }
+        let calls = ptv.lookup.calls(t, r.trip)
+        if calls[r.on].pickup > 1 || calls[r.off].drop_off > 1 { return true }
+    }
+    false
+}

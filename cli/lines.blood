@@ -104,7 +104,7 @@ fn list_lines(o: Options, modes: [u64]) needs { std.sys.Stdio, std.sys.Fs, std.s
 
 fn line_row(r: ptv.pack.Route) -> LineRow {
     LineRow {
-        route_type: route_type(r.mode), route_name: r.long_name.clone(), route_number: r.short_name.clone()
+        route_type: ptv.lookup.route_type(r.mode), route_name: r.long_name.clone(), route_number: r.short_name.clone()
         route_gtfs_id: r.id.clone(), gtfs_route_id: r.id.clone(), mode: mode_name(r.mode)
     }
 }
@@ -119,7 +119,7 @@ fn show_line(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys
         let stops: Map<str, Vec<LineStop>> = Map.new()
         for w in ways { stops.insert("${w.id}", [line_stop(d.t.net, suburbs, s) for s in w.stops]) }
         let directions = [DirectionRow {
-            direction_id: w.id, direction_name: w.headsign.clone(), route_type: route_type(r.mode)
+            direction_id: w.id, direction_name: w.headsign.clone(), route_type: ptv.lookup.route_type(r.mode)
             route_direction_description: "${r.long_name} ${w.headsign}".trim()
         } for w in ways]
         return print_json(LineDetail { route: line_row(r), directions, stops, data_source: "gtfs_static", freshness: d.fresh.clone() })?
@@ -139,7 +139,7 @@ fn line_stop(t: ptv.pack.Network, suburbs: [Option<u64>], s: u64) -> LineStop {
     let at = stop.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
     LineStop {
         stop_id: number, ptv_stop_id: number, stop_name: stop.name.clone(), stop_suburb: suburb_name(t, suburbs, s)
-        route_type: route_type(ptv.lookup.mode_of(stop.id)), stop_latitude: at.lat, stop_longitude: at.lon, stop_sequence: 0, gtfs_stop_id: stop.id.clone()
+        route_type: ptv.lookup.route_type(ptv.lookup.mode_of(stop.id)), stop_latitude: at.lat, stop_longitude: at.lon, stop_sequence: 0, gtfs_stop_id: stop.id.clone()
     }
 }
 

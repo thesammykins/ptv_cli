@@ -159,7 +159,7 @@ fn report(t: ptv.pack.Network, c: FeedCheck, at: i64, days: i64, asked: bool, sk
     let basis = if published is .Some(_) { "publication" } else { "ingest_fallback" }
     let inside = ptv.lookup.covered(t, today) is .Some(_)
     let old = if !inside {
-        "the timetable covers ${coverage(t).start} to ${coverage(t).end}, not ${compact(today)}"
+        "the timetable covers ${coverage(t).start} to ${coverage(t).end}, not ${today.compact()}"
     } else if at - born > days * DAY {
         "the timetable is ${tenths(hours / 24.0)} days old, and $days is the most"
     } else { "" }
@@ -183,7 +183,7 @@ fn report(t: ptv.pack.Network, c: FeedCheck, at: i64, days: i64, asked: bool, sk
         (.Unknown, "nothing has shown whether a newer feed exists")
     }
     Report {
-        state: age.name(), reason, source_url: origin(c.source_url), dataset_source_url: origin(t.feed.url), requested_service_date: compact(today)
+        state: age.name(), reason, source_url: origin(c.source_url), dataset_source_url: origin(t.feed.url), requested_service_date: today.compact()
         coverage: coverage(t), coverage_state: if inside { "covered" } else { "outside" }
         publication_time: said(published), ingested_at: .Some(utc(t.feed.built_at)), age_basis: basis, age_hours: hours, actual_bytes: t.feed.bytes
         stale_after_days: days, feed_etag: t.feed.etag.clone(), feed_last_modified: t.feed.last_modified.clone()

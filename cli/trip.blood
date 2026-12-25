@@ -47,7 +47,7 @@ fn trip(o: Options, a: TripArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env,
     let zone = melbourne()?
     let day = service_day(zone, a.date)?
     let d = open(o)?
-    let page = TripPage { trip: running(d.t, a.trip.trim(), day)?, service_date: compact(day), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
+    let page = TripPage { trip: running(d.t, a.trip.trim(), day)?, service_date: day.compact(), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
     if o.json { return print_json(page)? }
     let start = ptv.clock.service_start(zone, day)
     let table = Table.of(["SEQ", "STOP", "ARR", "DEP"])

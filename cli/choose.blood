@@ -103,18 +103,8 @@ fn spread(all: [f64]) -> f64 {
 fn vehicles_at(t: ptv.pack.Network, places: [u64]) -> str {
     let modes: Vec<u64> = []
     for p in places { for s in t.places[p].stops { modes.push(ptv.lookup.mode_of(t.stops[s].id)) } }
-    let kinds = [k.clone() for k in ["train", "tram", "coach", "bus"] if modes.any({ m => vehicle_kind(m) == k })]
+    let kinds = [k.clone() for k in ["train", "tram", "coach", "bus"] if modes.any({ m => ptv.lookup.vehicle_kind(m) == k })]
     std.text.join(kinds, ", ")
-}
-
-/// What riders call something that runs in this mode.
-fn vehicle_kind(mode: u64) -> str {
-    match mode {
-        1 | 2 | 10 => "train"
-        3 => "tram"
-        5 => "coach"
-        _ => "bus"
-    }
 }
 
 /// A key someone pressed.

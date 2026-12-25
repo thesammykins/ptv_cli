@@ -61,7 +61,7 @@ fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Tty, s
     let calls = limited(ptv.lookup.departures(d.t, stops, day, routes), o.limit)
     let start = ptv.clock.service_start(zone, day)
     let rows = [departure(d.t, zone, day, start, c) for c in calls]
-    let page = Timetable { departures: rows, service_date: compact(day), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
+    let page = Timetable { departures: rows, service_date: day.compact(), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
     // Live feeds only know trips that are running or about to.
     let away = day.n - ptv.clock.day_of(zone, now()).n
     if away >= -1 && away <= 1 { page.add_live(o, d.t, zone, calls, day, start)? }
@@ -76,12 +76,12 @@ fn Timetable.add_live(mut p: Timetable, o: Options, t: ptv.pack.Timetable, zone:
 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let .Some(key) = Settings.load(o)?.open_data() else { return () }
     let modes = [r.feed_mode for r in p.departures]
-    let feeds = feeds_for(modes, .TripUpdates)
+    let feeds = ptv.realtime.feeds_for(modes, .TripUpdates)
     let asks = [live_question(key, f) for f in feeds]
     let radio = Radio.of(feeds, fetch_all(asks))
     p.warnings = radio.warnings.clone()
     for i in 0..calls.len() {
-        let .Some(news) = radio.about(t, p.departures[i].feed_mode, calls[i].trip, day) else { continue }
+        let .Some(news) = radio.about(t, calls[i].trip, day) else { continue }
         p.data_source = "gtfs_static+opendata_realtime"
         p.freshness.opendata_realtime = radio.age.clone()
         p.departures[i].schedule_relationship = .Some(news.update.trip.state.name())
@@ -106,7 +106,7 @@ fn departure(t: ptv.pack.Timetable, zone: time.TimeZone, day: ptv.clock.Day, sta
     Departure {
         trip_id: ptv.lookup.trip_id(t, c.trip), route_id: r.id.clone(), stop_id: t.net.stops[c.stop].id.clone(), stop_sequence: c.index + 1
         departure_sec: c.departs, arrival_sec: c.arrives, headsign: sign.headsign.clone(), route_short_name: r.short_name.clone(), route_long_name: r.long_name.clone()
-        feed_mode: r.mode, direction_id: sign.direction, service_date: compact(day), block_id: ptv.lookup.block_of(t, c.trip), pickup_type: c.pickup, drop_off_type: c.drop_off
+        feed_mode: r.mode, direction_id: sign.direction, service_date: day.compact(), block_id: ptv.lookup.block_of(t, c.trip), pickup_type: c.pickup, drop_off_type: c.drop_off
         departure_time: stamp(zone, start + c.departs.to_i64()), arrival_time: stamp(zone, start + c.arrives.to_i64())
         estimated_departure_time: .None, delay_seconds: .None, schedule_relationship: .None
     }

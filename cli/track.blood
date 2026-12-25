@@ -67,7 +67,7 @@ fn track(o: Options, a: TrackArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     let .Some(x) = ptv.lookup.trip_called(d.t, trip.trip_id) else { fail Failed { why: "there's no trip \"${a.trip}\"" } }
     let start = ptv.clock.service_start(zone, day)
     let page = TrackPage {
-        realtime: Match {}, vehicle: .None, service_date: compact(day), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
+        realtime: Match {}, vehicle: .None, service_date: day.compact(), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
         stops: [TrackStop {
             stop_id: s.stop_id.clone(), stop_name: s.stop_name.clone(), stop_sequence: s.stop_sequence, scheduled_time: stamp(zone, start + s.departure_sec.to_i64())
             estimated_time: "", delay_seconds: .None, schedule_relationship: "SCHEDULED", service_status: "scheduled"
@@ -75,8 +75,8 @@ fn track(o: Options, a: TrackArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.En
         trip
     }
     let mode = page.trip.feed_mode
-    let times = feeds_for([mode], .TripUpdates)
-    let places = feeds_for([mode], .VehiclePositions)
+    let times = ptv.realtime.feeds_for([mode], .TripUpdates)
+    let places = ptv.realtime.feeds_for([mode], .VehiclePositions)
     if times.is_empty() { page.warnings.push("this trip has no live feed; showing scheduled times only") } else if Settings.load(o)?.open_data() is .Some(key) {
         let asks = [live_question(key, f) for f in times]
         for f in places { asks.push(live_question(key, f)) }
@@ -84,15 +84,15 @@ fn track(o: Options, a: TrackArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.En
         let radio = Radio.of(times, answers)
         page.warnings = radio.warnings.clone()
         page.freshness.opendata_realtime = radio.age.clone()
-        if !radio.lives.is_empty() {
+        if !radio.heard.feeds.is_empty() {
             page.data_source = "gtfs_static+opendata_realtime"
-            if radio.about(d.t, mode, x, day) is .Some(news) { page.follow(zone, news.update.expected(d.t, x, start), news.update.trip.state) }
+            if radio.about(d.t, x, day) is .Some(news) { page.follow(zone, news.update.expected(d.t, x, start), news.update.trip.state) }
             else { page.warnings.push("the live feed doesn't have this trip now; showing scheduled times only") }
         }
-        let seen_at: Option<Live> = try { .Some(hear(places[0], answered(answers[times.len()])?)?) } catch { Failed { why } => { page.warnings.push("where it is now is missing: $why"); .None } }
+        let seen_at: Option<Live> = try { .Some(hear(places[0], answered(answers[times.len()])?, now())?) } catch { Failed { why } => { page.warnings.push("where it is now is missing: $why"); .None } }
         if seen_at is .Some(l) {
             for v in l.now.vehicles {
-                if v.trip.date != compact(day) || "$mode:${v.trip.id}" != page.trip.trip_id { continue }
+                if v.trip.date != day.compact() || "$mode:${v.trip.id}" != page.trip.trip_id { continue }
                 page.freshness.opendata_realtime = .Some(worse(page.freshness.opendata_realtime, l.age()))
                 page.vehicle = .Some(TrackVehicle { label: tidy(v.label), latitude: v.latitude, longitude: v.longitude, bearing: v.bearing, speed: v.speed, freshness: l.age() })
                 break
@@ -128,7 +128,7 @@ fn TrackPage.follow(mut p: TrackPage, zone: time.TimeZone, all: [ptv.realtime.Ex
         p.stops[i].service_status = match x.state {
             .Skipped => "skipped"
             .NoData => "no data"
-            _ => if x.at is .Some(at) && read_time(p.stops[i].scheduled_time) is .Some(planned) { lateness(at - planned) } else { "scheduled" }
+            _ => if x.at is .Some(at) && ptv.clock.read_time(p.stops[i].scheduled_time) is .Some(planned) { lateness(at - planned) } else { "scheduled" }
         }
     }
 }

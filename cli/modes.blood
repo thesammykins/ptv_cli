@@ -29,13 +29,3 @@ fn mode_name(mode: u64) -> str {
         _ => "Transit"
     }
 }
-
-/// The Timetable API's number for a mode: 0 train, 1 tram, 2 bus, 3 V/Line.
-fn route_type(mode: u64) -> u64 {
-    match mode {
-        2 => 0
-        3 => 1
-        4 | 6 | 11 => 2
-        _ => 3
-    }
-}

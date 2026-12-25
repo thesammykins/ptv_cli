@@ -29,7 +29,7 @@ struct Part {
     calls: Vec<(u64, i64)> = []
     /// Where the vehicle changes to another line, and which.
     becomes: Vec<(u64, str)> = []
-    swap: Option<Swap> = .None
+    swap: Option<ptv.trips.Swap> = .None
     on: Option<i64> = .None
     off: Option<i64> = .None
 }
@@ -40,7 +40,7 @@ const NOTABLE_WALK: i64 = 10
 const WEEKDAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
-fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], open: u64, news: Bulletin, lost: [Lost], notices: bool, start: End) -> str {
+fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [ptv.trips.Choice], open: u64, news: ptv.trips.Bulletin, gone: [(str, str)], notices: bool, start: End) -> str {
     let c = choices[open]
     let out = s.ink.line(0, 2, "${s.from_name} to ${s.to_name}")
     let day = ptv.clock.day_of(s.zone, s.asked)
@@ -55,17 +55,17 @@ fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], open: u64, new
         if i == open { continue }
         // With several places to start from, each trip may use a different one.
         let other = start.shown(t.net, choices[i].start(t))
-        let names = [p.route.clone() for p in choices[i].parts(t) if p.ride]
+        let names = [p.route.clone() for p in parts(choices[i], t) if p.ride]
         out.push(s.summary(choices[i], i + 1, "${if other.place_id == s.from.place_id { "" } else { "from ${clean(other.name)}: " }}${std.text.join(names, ", ")}"))
     }
-    if !lost.is_empty() { out.push("\n") }
-    for l in lost { out.push(s.ink.line(0, 0, "${s.ink.warn(lost_trip(s.zone, l, choices))} ${s.ink.dim(clean(l.why))}")) }
+    if !gone.is_empty() { out.push("\n") }
+    for g in gone { out.push(s.ink.line(0, 0, "${s.ink.warn(g.0)} ${s.ink.dim(clean(g.1))}")) }
     out.push(s.notes(t, c, news, notices))
     out
 }
 
 /// Says at the top that buses or coaches run in place of trains on these lines.
-fn Sheet.swaps(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], news: Bulletin) -> str {
+fn Sheet.swaps(s: Sheet, t: ptv.pack.Timetable, choices: [ptv.trips.Choice], news: ptv.trips.Bulletin) -> str {
     let out = ""
     let links: Vec<str> = []
     for timetabled in [false, true] {
@@ -76,7 +76,7 @@ fn Sheet.swaps(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], news: Bulleti
             for c in choices {
                 for i in 0..c.legs.len() {
                     if c.legs[i].swap is .Some(w) && w.coaches == coaches && w.timetabled == timetabled && c.j.legs[i] is .Ride(r) {
-                        let name = line_name(route_of(t, r.trip))
+                        let name = clean(ptv.lookup.line_name(ptv.lookup.route_of(t, r.trip)))
                         if !lines.contains(name) { lines.push(name) }
                         partly = partly && w.partly
                     }
@@ -102,7 +102,7 @@ fn listed_names(all: [str]) -> str {
 }
 
 /// A trip in a line: its number, its times, what it takes and, for one that isn't open, its lines.
-fn Sheet.summary(s: Sheet, c: Choice, number: u64, lines: str) -> str {
+fn Sheet.summary(s: Sheet, c: ptv.trips.Choice, number: u64, lines: str) -> str {
     let zone = s.zone
     let day = ptv.clock.day_of(zone, s.asked)
     let leaves = ptv.clock.day_of(zone, c.j.depart)
@@ -132,9 +132,9 @@ fn Sheet.summary(s: Sheet, c: Choice, number: u64, lines: str) -> str {
 fn other_day(day: ptv.clock.Day, usual: ptv.clock.Day) -> str { if day.n == usual.n { "" } else { "${WEEKDAYS[day.weekday()][..3]} " } }
 
 /// Every step of a trip.
-fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: Choice) -> str {
+fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: ptv.trips.Choice) -> str {
     let out = ""
-    let all = c.parts(t)
+    let all = parts(c, t)
     let spares = c.spares()
     let change: u64 = 0
     for i in 0..all.len() {
@@ -165,7 +165,7 @@ fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: Choice) -> str {
             let spare = spares[change]
             change += 1
             let to = if same_stop(t.net, p.to, ride.from) { platform_or_stop(t.net, ride.from) } else if platform_of(t.net, ride.from).starts_with("Bay") { platform_of(t.net, ride.from) } else { stop_name(t.net, ride.from, "") }
-            let tight = if spare < ENOUGH_SPARE { ", ${s.ink.warn(to_spare(spare))}" } else { "" }
+            let tight = if spare < ptv.trips.ENOUGH_SPARE { ", ${s.ink.warn(to_spare(spare))}" } else { "" }
             out.push(s.at(p.arrive, "$here${if walk > 0 { ", walk $walk min to $to" } else { "" }}$tight"))
         } else if walk > 0 && next is .Some(n) {
             out.push(s.at(p.arrive, "$here, walk $walk min to ${if same_stop(t.net, p.to, n.to) { "the street" } else { stop_name(t.net, n.to, s.to_name) }}"))
@@ -191,9 +191,9 @@ fn Sheet.is_start(s: Sheet, t: ptv.pack.Timetable, stop: Option<u64>) -> bool {
 }
 
 /// PTV's notices about this trip: changes to the service in full, and the rest counted.
-fn Sheet.notes(s: Sheet, t: ptv.pack.Timetable, c: Choice, news: Bulletin, all: bool) -> str {
+fn Sheet.notes(s: Sheet, t: ptv.pack.Timetable, c: ptv.trips.Choice, news: ptv.trips.Bulletin, all: bool) -> str {
     let out = ""
-    let more: Vec<Notified> = []
+    let more: Vec<ptv.trips.Notified> = []
     for n in news.on(c) {
         if n.swap is .Some(_) && c.legs.any({ x => x.swap is .Some(_) }) { continue }
         if n.service_change && n.is_here(t, c) { out.push(s.note(n)) } else { more.push(n.clone()) }
@@ -209,13 +209,13 @@ fn Sheet.notes(s: Sheet, t: ptv.pack.Timetable, c: Choice, news: Bulletin, all: 
     out
 }
 
-fn Sheet.note(s: Sheet, n: Notified) -> str {
+fn Sheet.note(s: Sheet, n: ptv.trips.Notified) -> str {
     let title = s.ink.line(0, 2, clean(n.title))
     if n.url.is_empty() { title } else { "$title${s.ink.line(2, 0, s.ink.dim(clean(n.url)))}" }
 }
 
 /// A trip's walks and rides, joining the rides that the rider stays on board between.
-fn Choice.parts(c: Choice, t: ptv.pack.Timetable) -> Vec<Part> {
+fn parts(c: ptv.trips.Choice, t: ptv.pack.Timetable) -> Vec<Part> {
     let out: Vec<Part> = []
     for i in 0..c.j.legs.len() {
         match c.j.legs[i] {
@@ -226,7 +226,7 @@ fn Choice.parts(c: Choice, t: ptv.pack.Timetable) -> Vec<Part> {
             .Ride(r) => {
                 let all = ptv.lookup.calls(t, r.trip)
                 let start = r.depart - all[r.on].departs.to_i64()
-                let route = route_of(t, r.trip)
+                let route = ptv.lookup.route_of(t, r.trip)
                 let x = c.legs[i]
                 let calls: Vec<(u64, i64)> = [(all[k].stop, start + all[k].arrives.to_i64()) for k in r.on + 1..r.off]
                 let last = out.len()
@@ -242,20 +242,13 @@ fn Choice.parts(c: Choice, t: ptv.pack.Timetable) -> Vec<Part> {
                     continue
                 }
                 out.push(Part {
-                    ride: true, from: .Some(all[r.on].stop), to: .Some(all[r.off].stop), depart: r.depart, arrive: r.arrive, route: route_name(route), kind: vehicle_name(t, r.trip)
+                    ride: true, from: .Some(all[r.on].stop), to: .Some(all[r.off].stop), depart: r.depart, arrive: r.arrive, route: route_name(route), kind: ptv.lookup.vehicle_name(t, r.trip)
                     towards: clean(t.signs[t.trip_sign[r.trip].to_u64()].headsign), calls, swap: x.swap, on: x.on, off: x.off
                 })
             }
         }
     }
     out
-}
-
-/// Minutes spent walking.
-fn Choice.walked(c: Choice) -> i64 {
-    let seconds: i64 = 0
-    for leg in c.j.legs { if leg is .Walk(w) { seconds += w.arrive - w.depart } }
-    (seconds + 30) / MINUTE
 }
 
 /// Minutes from one time to another as a clock shows them.
@@ -306,21 +299,11 @@ fn same_stop(t: ptv.pack.Network, a: Option<u64>, b: Option<u64>) -> bool {
     }
 }
 
-/// Whether the rider has to phone ahead, or signal the driver, to get on or off.
-fn Choice.needs_a_call(c: Choice, t: ptv.pack.Timetable) -> bool {
-    for leg in c.j.legs {
-        let .Ride(r) = leg else { continue }
-        let calls = ptv.lookup.calls(t, r.trip)
-        if calls[r.on].pickup > 1 || calls[r.off].drop_off > 1 { return true }
-    }
-    false
+fn plan_option(c: ptv.trips.Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: ptv.trips.Bulletin) -> PlanOption {
+    PlanOption { legs: [plan_leg(c, t, zone, page, news, i) for i in 0..c.j.legs.len()], depart: stamp(zone, c.j.depart), arrive: stamp(zone, c.j.arrive), transfers: c.j.changes }
 }
 
-fn Choice.option(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: Bulletin) -> PlanOption {
-    PlanOption { legs: [c.leg(t, zone, page, news, i) for i in 0..c.j.legs.len()], depart: stamp(zone, c.j.depart), arrive: stamp(zone, c.j.arrive), transfers: c.j.changes }
-}
-
-fn Choice.leg(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: Bulletin, i: u64) -> PlanLeg {
+fn plan_leg(c: ptv.trips.Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: ptv.trips.Bulletin, i: u64) -> PlanLeg {
     let r = match c.j.legs[i] {
         .Walk(w) => return PlanLeg { walk: true, from: plan_stop(t.net, w.from, page.from), to: plan_stop(t.net, w.to, page.to), depart: stamp(zone, w.depart), arrive: stamp(zone, w.arrive) }
         .Ride(r) => r
@@ -328,14 +311,14 @@ fn Choice.leg(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanP
     let x = c.legs[i]
     let calls = ptv.lookup.calls(t, r.trip)
     let (on, off) = (calls[r.on], calls[r.off])
-    let route = route_of(t, r.trip)
+    let route = ptv.lookup.route_of(t, r.trip)
     let trip = ptv.lookup.trip_id(t, r.trip)
     let block = ptv.lookup.block_of(t, r.trip)
     let notices = [news.notices[n].id for n in x.notices]
     PlanLeg {
         walk: false, from: plan_stop(t.net, .Some(on.stop), page.from), to: plan_stop(t.net, .Some(off.stop), page.to), depart: stamp(zone, r.depart), arrive: stamp(zone, r.arrive)
-        route_short_name: tidy(route.short_name), route_long_name: tidy(route.long_name), mode: .Some(if is_replacement(route) { 2 } else { route_type(route.mode) })
-        mode_name: if is_replacement(route) { "Replacement Bus" } else { mode_name(route.mode) }, gtfs_feed_mode: .Some(route.mode)
+        route_short_name: tidy(route.short_name), route_long_name: tidy(route.long_name), mode: .Some(if ptv.lookup.is_replacement(route) { 2 } else { ptv.lookup.route_type(route.mode) })
+        mode_name: if ptv.lookup.is_replacement(route) { "Replacement Bus" } else { mode_name(route.mode) }, gtfs_feed_mode: .Some(route.mode)
         headsign: tidy(t.signs[t.trip_sign[r.trip].to_u64()].headsign), trip_id: trip.clone(), gtfs_trip_id: trip, block_id: block.clone(), gtfs_block_id: block
         platform: t.net.stops[on.stop].platform.clone(), stay_onboard: only_if(r.stay), conditional: only_if(on.pickup > 1 || off.drop_off > 1)
         pickup_policy: if on.pickup == 0 { .None } else { .Some(on.pickup) }, drop_off_policy: if off.drop_off == 0 { .None } else { .Some(off.drop_off) }

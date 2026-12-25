@@ -124,7 +124,7 @@ const READ_AT_ONCE: u64 = 262_144
 
 fn coverage(t: ptv.pack.Network) -> Coverage {
     let first = ptv.clock.Day { n: t.first_day }
-    Coverage { start: compact(first), end: compact(first.plus(t.days.to_i64() - 1)) }
+    Coverage { start: first.compact(), end: first.plus(t.days.to_i64() - 1).compact() }
 }
 
 /// How far into the timetable a day is.

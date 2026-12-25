@@ -137,7 +137,7 @@ fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
         // The API has a page for each mode at a station, and each names that mode's lines.
         let pages: Vec<(i64, i64)> = []
         for s in ptv.lookup.shown(d.t.net, stops) {
-            let one = (route_type(ptv.lookup.mode_of(d.t.net.stops[s].id)).to_i64(), ptv_number(d.t.net.stops[s]).to_i64())
+            let one = (ptv.lookup.route_type(ptv.lookup.mode_of(d.t.net.stops[s].id)).to_i64(), ptv_number(d.t.net.stops[s]).to_i64())
             if one.1 > 0 && !pages.contains(one) { pages.push(one) }
         }
         let query = [("stop_amenities", "true"), ("stop_accessibility", "true"), ("stop_staffing", "true"), ("stop_disruptions", "true")]
@@ -177,7 +177,7 @@ fn station_from_timetable(t: ptv.pack.Timetable, asked: str, stops: [u64]) -> St
         }
     }
     Station {
-        stop_id: ptv_number(s).to_i64(), ptv_stop_id: ptv_number(s).to_i64(), stop_name: s.name.clone(), route_type: route_type(ptv.lookup.mode_of(s.id)).to_i64()
+        stop_id: ptv_number(s).to_i64(), ptv_stop_id: ptv_number(s).to_i64(), stop_name: s.name.clone(), route_type: ptv.lookup.route_type(ptv.lookup.mode_of(s.id)).to_i64()
         station_type: "", station_description: "", stop_latitude: at.lat, stop_longitude: at.lon, stop_location: StationSpot { gps: StationPoint { latitude: at.lat, longitude: at.lon } }, stop_landmark: "", stop_amenities: .None, stop_accessibility: .None, stop_staffing: Map.new()
         routes: [timetable_line(t.net.routes[r]) for r in ptv.lookup.routes_at(t, stops)], disruption_ids: [], ptv_disruption_ids: [], gtfs_stop_id: s.id.clone()
         location_type: if s.kind is .Station { .Some(1) } else { .None }
@@ -228,7 +228,7 @@ fn StationPage.add(mut p: StationPage, zone: time.TimeZone, t: ptv.pack.Timetabl
         for i in 0..p.stop.routes.len() {
             if p.stop.routes[i].ptv_route_id != 0 { continue }
             let known = t.net.routes.find_index({ x => x.id == p.stop.routes[i].route_gtfs_id }) ?? continue
-            if same_line(r, t.net.routes[known]) { p.stop.routes[i].route_id = r.route_id; p.stop.routes[i].ptv_route_id = r.route_id }
+            if ptv.api.same_line(r, t.net.routes[known]) { p.stop.routes[i].route_id = r.route_id; p.stop.routes[i].ptv_route_id = r.route_id }
         }
     }
     for n in s.disruption_ids { if !p.stop.disruption_ids.contains(n) { p.stop.disruption_ids.push(n); p.stop.ptv_disruption_ids.push(n) } }

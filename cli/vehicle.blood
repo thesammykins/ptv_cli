@@ -203,11 +203,11 @@ const API_MODES: [i64; 5] = [0, 1, 2, 3, 4]
 /// and a vehicle's own number beats a run that happens to have the same one.
 fn at_stop(o: Options, api: Api, query: str, stop: str, line: Option<ptv.api.Route>) -> Option<VehiclePage> needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let boards: Vec<(i64, i64)> = []
-    if digits(stop) is .Some(n) { for m in API_MODES { boards.push((m, n)) } } else {
+    if ptv.clock.digits(stop) is .Some(n) { for m in API_MODES { boards.push((m, n)) } } else {
         let (net, _) = open_network(o)?
         let (_, stops) = stops_at(o, net, stop, [])?
         for s in stops {
-            let board = (route_type(ptv.lookup.mode_of(net.stops[s].id)).to_i64(), ptv_number(net.stops[s]).to_i64())
+            let board = (ptv.lookup.route_type(ptv.lookup.mode_of(net.stops[s].id)).to_i64(), ptv_number(net.stops[s]).to_i64())
             if board.1 > 0 && !boards.contains(board) { boards.push(board) }
         }
     }
@@ -333,8 +333,8 @@ fn from_run(query: str, matched_by: str, route: ptv.api.Route, run: ptv.api.Run)
 }
 
 fn leaving_at(d: ptv.api.Departure) -> Option<i64> {
-    if read_time(d.estimated_departure_utc ?? "") is .Some(at) { return .Some(at) }
-    read_time(d.scheduled_departure_utc ?? "")
+    if ptv.clock.read_time(d.estimated_departure_utc ?? "") is .Some(at) { return .Some(at) }
+    ptv.clock.read_time(d.scheduled_departure_utc ?? "")
 }
 
 fn vehicle_stop(d: ptv.api.Departure, stops: Map<str, ptv.api.Stop>) -> VehicleStop {
@@ -386,11 +386,11 @@ fn VehiclePage.add_live(mut p: VehiclePage, s: Settings) needs { std.sys.Env, st
         if lost { p.warnings.push("live vehicle positions need an Open Data key; run 'ptv auth opendata login'") }
         return ()
     }
-    let feeds = feeds_for(modes, .VehiclePositions)
+    let feeds = ptv.realtime.feeds_for(modes, .VehiclePositions)
     let asks = [live_question(key, f) for f in feeds]
     let answers = fetch_all(asks)
     for i in 0..feeds.len() {
-        let l = try { hear(feeds[i], answered(answers[i])?)? } catch { Failed { why } => { p.warnings.push("live vehicle positions are missing: $why"); continue } }
+        let l = try { hear(feeds[i], answered(answers[i])?, now())? } catch { Failed { why } => { p.warnings.push("live vehicle positions are missing: $why"); continue } }
         // Several vehicles can wear one label, so take the one heard from last.
         let latest: Option<u64> = .None
         for j in 0..l.now.vehicles.len() {
@@ -471,7 +471,7 @@ fn yes_or_no(it: Option<bool>) -> str { if it is .Some(yes) { "$yes" } else { ""
 
 /// Such as `2026-12-24 00:53:47`, in Melbourne.
 fn when(zone: time.TimeZone, text: str) -> str {
-    let .Some(at) = read_time(text) else { return text.clone() }
+    let .Some(at) = ptv.clock.read_time(text) else { return text.clone() }
     let local = stamp(zone, at)
     "${local[..10]} ${local[11..19]}"
 }
@@ -486,7 +486,7 @@ fn span(seconds: Option<i64>) -> str {
 
 fn spot_line(zone: time.TimeZone, label: str, s: Option<VehicleStop>) -> str {
     let .Some(x) = s else { return "" }
-    let when = if read_time(x.estimated_departure_utc) is .Some(at) { " (est ${clock(zone, at)})" } else if read_time(x.scheduled_departure_utc) is .Some(at) { " (scheduled ${clock(zone, at)})" } else { "" }
+    let when = if ptv.clock.read_time(x.estimated_departure_utc) is .Some(at) { " (est ${clock(zone, at)})" } else if ptv.clock.read_time(x.scheduled_departure_utc) is .Some(at) { " (scheduled ${clock(zone, at)})" } else { "" }
     "$label: ${clean(x.stop_name)}$when\n"
 }
 

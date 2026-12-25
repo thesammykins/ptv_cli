@@ -115,7 +115,7 @@ fn feed_row(f: ptv.realtime.Feed) -> FeedRow {
 fn feed_report(f: ptv.realtime.Feed, got: Result<Answer, Failed>) -> FeedReport needs { std.sys.Clock } {
     let r = feed_row(f)
     let out = FeedReport { id: r.id.clone(), mode: r.mode.clone(), kind: r.kind.clone(), title: r.title.clone(), url: r.url.clone(), authentication: FeedKey { header: r.authentication.header.clone(), required: true }, description: r.description.clone(), ok: false }
-    let l = try { hear(f, answered(got)?)? } catch { Failed { why } => { out.error = why.clone(); return out } }
+    let l = try { hear(f, answered(got)?, now())? } catch { Failed { why } => { out.error = why.clone(); return out } }
     out.ok = true
     out.gtfs_realtime_version = tidy(l.now.version)
     out.incrementality = if l.now.full { "full_dataset" } else { "differential" }

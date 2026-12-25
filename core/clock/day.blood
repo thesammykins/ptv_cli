@@ -52,3 +52,9 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let of_year = (153 * shifted + 2) / 5 + day - 1
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
+
+/// Such as `20261223`, as the feeds write it.
+pub fn Day.compact(d: Day) -> str {
+    let (y, m, day) = d.ymd()
+    "$y${if m < 10 { "0" } else { "" }}$m${if day < 10 { "0" } else { "" }}$day"
+}

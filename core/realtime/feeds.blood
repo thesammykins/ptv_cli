@@ -42,3 +42,10 @@ pub fn feed_for(mode: u64, kind: Kind) -> Option<Feed> {
     for f in FEEDS { if f.network == network && f.kind == kind { return .Some(f.clone()) } }
     .None
 }
+
+/// The live feeds of one kind about these modes, each once.
+pub fn feeds_for(modes: [u64], kind: Kind) -> Vec<Feed> {
+    let out: Vec<Feed> = []
+    for m in modes { if feed_for(m, kind) is .Some(f) && !out.any({ x => x.id == f.id }) { out.push(f) } }
+    out
+}

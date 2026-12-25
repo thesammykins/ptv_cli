@@ -1,0 +1,18 @@
+namespace ptv.api
+
+/// Whether the API and the timetable mean the same line. Their IDs differ, so its mode has to
+/// match with its number, or its name where it has no number.
+pub fn same_line(a: ptv.api.Route, r: ptv.pack.Route) -> bool {
+    if a.route_type != ptv.lookup.route_type(r.mode).to_i64() { return false }
+    let (number, name) = (ptv.feed.tidy(a.route_number), ptv.feed.tidy(a.route_name))
+    if !number.is_empty() { return std.text.eq_fold(number, r.short_name) }
+    !name.is_empty() && (std.text.eq_fold(name, r.short_name) || only_words(name) == only_words(r.long_name))
+}
+
+/// A name in lower case without its punctuation, because the API writes "Ballarat-Wendouree"
+/// and "Morwell & Moe" where the timetable has "Ballarat/Wendouree" and "Morwell, Moe".
+pub fn only_words(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() { if c < 128 && !std.text.is_ascii_alnum(c.to_u8()) { out.push(" ") } else { std.text.push_char(mut out, c) } }
+    ptv.feed.tidy(out)
+}

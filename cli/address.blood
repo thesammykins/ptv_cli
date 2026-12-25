@@ -82,7 +82,7 @@ fn short_address(full: str) -> str {
     let parts: Vec<str> = []
     for raw in tidy(full).split(", ") {
         let council = ["City of ", "Shire of ", "Rural City of ", "Borough of "].any({ x => raw.starts_with(x) })
-        if council || raw == "Victoria" || raw == "Australia" || (raw.len() == 4 && digits(raw) is .Some(_)) { continue }
+        if council || raw == "Victoria" || raw == "Australia" || (raw.len() == 4 && ptv.clock.digits(raw) is .Some(_)) { continue }
         let numbered = !parts.is_empty() && parts.len() == 1 && parts[0].len() <= 6 && parts[0].byte(0) >= '0' && parts[0].byte(0) <= '9'
         if numbered { parts[0] = "${parts[0]} $raw" } else { parts.push(raw.clone()) }
     }

@@ -72,3 +72,40 @@ fn merged(move runs: Vec<Vec<u64>>) -> Vec<u64> {
     }
     line
 }
+
+/// The route that a trip runs on.
+pub fn route_of(t: ptv.pack.Timetable, trip: u64) -> view ptv.pack.Route { t.net.routes[t.pattern_route[ptv.plan.pattern_of(t, trip)].to_u64()] }
+
+/// The Timetable API's number for a mode: 0 train, 1 tram, 2 bus, 3 V/Line.
+pub fn route_type(mode: u64) -> u64 {
+    match mode {
+        2 => 0
+        3 => 1
+        4 | 6 | 11 => 2
+        _ => 3
+    }
+}
+
+/// What riders call something that runs in this mode.
+pub fn vehicle_kind(mode: u64) -> str {
+    match mode {
+        1 | 2 | 10 => "train"
+        3 => "tram"
+        5 => "coach"
+        _ => "bus"
+    }
+}
+
+/// What a rider would call the vehicle on this trip, such as `train`.
+pub fn vehicle_name(t: ptv.pack.Timetable, trip: u64) -> str {
+    let r = route_of(t, trip)
+    if is_replacement(r) { "bus" } else { vehicle_kind(r.mode) }
+}
+
+/// Metro publishes the buses that stand in for its trains among the trains.
+pub fn is_replacement(r: ptv.pack.Route) -> bool { std.text.eq_fold(r.short_name.trim(), "Replacement Bus") }
+
+/// Such as `Belgrave`, for its trains and for the buses that stand in for them.
+pub fn line_name(r: ptv.pack.Route) -> str {
+    if is_replacement(r) { r.long_name.replace(" Line", "") } else if r.short_name.is_empty() { r.long_name.clone() } else { r.short_name.clone() }
+}

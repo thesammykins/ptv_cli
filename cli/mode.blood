@@ -207,7 +207,7 @@ fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Optio
     let api = Settings.load(o)?.api()?
     let mode = m.number()
     // PTV's own number needs no looking up. A name could be several stops, so the timetable settles it.
-    let (title, numbers): (str, Vec<i64>) = if digits(name) is .Some(n) { ("Stop $n", [n]) } else { numbered_stops(o, m, name)? }
+    let (title, numbers): (str, Vec<i64>) = if ptv.clock.digits(name) is .Some(n) { ("Stop $n", [n]) } else { numbered_stops(o, m, name)? }
     let only = if route is .Some(r) { "/route/${one_api_line(api_lines(api, m)?.routes, api_mode_name(mode), r)?.route_id}" } else { "" }
     let most = if o.limit > 0 { o.limit } else { USUAL_DEPARTURES }
     let query = [("max_results", "$most"), ("expand", "1"), ("expand", "2"), ("expand", "3"), ("expand", "4"), ("expand", "5")]
@@ -268,8 +268,8 @@ fn leaving(page: NextPage, zone: time.TimeZone, d: ptv.api.Departure) -> Leaving
         departure_sequence: d.departure_sequence, departure_note: tidy(d.departure_note)
         route_label: if label.is_empty() { "${d.route_id}" } else { label }, towards: if bound.is_empty() { "-" } else { bound }
     } }
-    let planned = read_time(d.scheduled_departure_utc ?? "")
-    let expected = read_time(d.estimated_departure_utc ?? "")
+    let planned = ptv.clock.read_time(d.scheduled_departure_utc ?? "")
+    let expected = ptv.clock.read_time(d.estimated_departure_utc ?? "")
     l.set_times(zone, planned, expected)
     if planned is .Some(p) && expected is .Some(e) { l.row.service_status = lateness(e - p) }
     l
