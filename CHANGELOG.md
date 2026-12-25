@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
 - `plan` says when buses suddenly replace trains, and how to get there on them.
   It used to say only that a train was cancelled or wouldn't stop, and could
