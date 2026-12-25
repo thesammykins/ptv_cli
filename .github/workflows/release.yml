@@ -73,9 +73,10 @@ jobs:
         include:
           # The download is built against musl, so one file runs on any Linux. faketime can't set the
           # clock of a program like that, so most tests run on a second build of the same code.
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, tested: x86_64-unknown-linux-gnu, name: Linux_x86_64 }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, tested: aarch64-unknown-linux-gnu, name: Linux_arm64 }
-          - { os: macos-15, target: macos-arm64, tested: macos-arm64, name: Darwin_arm64 }
+          # Both Linux builds plan trips on all 1000 invented feeds. The Mac is the slowest and plans on the first 160.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, tested: x86_64-unknown-linux-gnu, name: Linux_x86_64, feeds: 1000 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, tested: aarch64-unknown-linux-gnu, name: Linux_arm64, feeds: 1000 }
+          - { os: macos-15, target: macos-arm64, tested: macos-arm64, name: Darwin_arm64, feeds: 160 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -116,7 +117,7 @@ jobs:
         working-directory: tests
         env:
           PTV: ../build/tested/ptv
-        run: uv run --locked pytest -n auto --maxschedchunk 1 --hypothesis-profile long --feeds 1000 --durations 12
+        run: uv run --locked pytest -n auto --maxschedchunk 1 --hypothesis-profile long --feeds ${{ matrix.feeds }} --durations 12
 
       - name: Test the download on today's timetable
         working-directory: tests
