@@ -59,6 +59,23 @@ pub fn doors(t: ptv.pack.Network, place: u64) -> Vec<ptv.plan.Access> {
     [ptv.plan.Access { stop: s, seconds: 0 } for s in t.places[place].stops if t.stops[s].kind is .Platform]
 }
 
+/// Metres a second on the way to or from a stop.
+const WALKING_SPEED: f64 = 1.4
+
+/// Every stop on the street within `metres` of a point, and how long it takes to walk there.
+pub fn around(t: ptv.pack.Network, at: ptv.pack.Point, metres: f64) -> Vec<ptv.plan.Access> {
+    let out: Vec<ptv.plan.Access> = []
+    for i in 0..t.stops.len() {
+        if !t.stops[i].street { continue }
+        let .Some(there) = t.stops[i].at else { continue }
+        let away = ptv.pack.distance(at, there)
+        if away <= metres { out.push(ptv.plan.Access { stop: i, seconds: walk_seconds(away) }) }
+    }
+    out
+}
+
+pub fn walk_seconds(metres: f64) -> u32 { (metres / WALKING_SPEED).ceil().to_u32() }
+
 /// A place's name with its suburb, such as "Church St/Bridge Rd, Richmond".
 pub fn title(t: ptv.pack.Network, place: u64) -> str {
     let p = t.places[place]

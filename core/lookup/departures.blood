@@ -62,7 +62,8 @@ pub fn calls(t: ptv.pack.Timetable, trip: u64) -> Vec<Call> {
     [call(t, p, trip, i) for i in 0..(t.calls_from[p + 1] - t.calls_from[p]).to_u64()]
 }
 
-fn call(t: ptv.pack.Timetable, pattern: u64, trip: u64, index: u64) -> Call {
+/// The call that a trip on this pattern makes at `index`.
+pub fn call(t: ptv.pack.Timetable, pattern: u64, trip: u64, index: u64) -> Call {
     let c = t.calls[t.calls_from[pattern].to_u64() + index]
     let at = t.times_from[t.trip_profile[trip].to_u64()].to_u64() + index * 2
     Call {

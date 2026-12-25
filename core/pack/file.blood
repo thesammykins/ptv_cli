@@ -3,7 +3,7 @@ namespace ptv.pack
 const MAGIC: [u8; 8] = b"ptv-pack"
 
 /// Raise this whenever `Timetable` or a type inside it changes, because the file has no field names.
-pub const FORMAT: u8 = 5
+pub const FORMAT: u8 = 6
 
 const MAX_BYTES: u64 = 134_217_728
 

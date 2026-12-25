@@ -25,7 +25,7 @@ pub struct LegNews {
 }
 
 /// Puts a trip together with the news about it.
-fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey) -> Choice {
+pub fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey) -> Choice {
     let legs: Vec<LegNews> = []
     // When the last vehicle really gets in.
     let before: Option<i64> = .None

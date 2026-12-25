@@ -26,6 +26,7 @@ about 90 seconds, and all but 10 seconds of it is `test_planner.py`.
 | `test_picker.py` | Choosing a place in a real terminal |
 | `test_anything.py` | Random names, options, feeds and API answers |
 | `test_planner.py` | The planner against a search that tries every trip |
+| `test_nearby.py` | The lines near a point, for the Android app |
 | `test_real.py` | The timetable published today, only with `--real` |
 
 `world.py` holds the invented timetable, live feeds and API. Its services are

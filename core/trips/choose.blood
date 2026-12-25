@@ -33,6 +33,9 @@ fn Why.service(w: Why) -> (ptv.plan.Ride, bool) {
 
 const MINUTE: i64 = 60
 
+/// How far from now a trip can be for the live feeds to know about it.
+pub const NEWS_REACH: i64 = 180 * MINUTE
+
 /// How many times to look again when live news changes things.
 const MOST_LOOKS: u64 = 4
 

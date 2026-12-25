@@ -167,9 +167,6 @@ struct PlanNotice {
 /// How long the live services get to answer. The trip is still right without them.
 const NEWS_SECONDS: u64 = 5
 
-/// How far from now a trip can be for the live feeds to know about it.
-const NEWS_REACH: i64 = 3 * HOUR
-
 fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let zone = melbourne()?
     let radius = read_metres(a.radius)?
@@ -196,7 +193,7 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     }
 
     // The live services answer while the planner works.
-    let far = asked > asked_at + NEWS_REACH || asked < asked_at - NEWS_REACH
+    let far = asked > asked_at + ptv.trips.NEWS_REACH || asked < asked_at - ptv.trips.NEWS_REACH
     let feeds = if a.no_disruptions || far { [] } else { ptv.realtime.feeds_for([1, 2, 3, 4], .TripUpdates) }
     let key: Option<str> = if feeds.is_empty() { .None } else { s.open_data() }
     let api: Option<Api> = if a.no_disruptions { .None } else { s.api_if_set()? }
@@ -279,19 +276,10 @@ fn address_end(s: Settings, t: ptv.pack.Network, text: str, radius: f64, address
 
 /// A point on the map, and every stop within reach of it on foot.
 fn End.near(t: ptv.pack.Network, at: ptv.pack.Point, name: str, radius: f64, attribution: str) -> End fails { Failed } {
-    let doors: Vec<ptv.plan.Access> = []
-    for i in 0..t.stops.len() {
-        if !t.stops[i].street { continue }
-        let .Some(there) = t.stops[i].at else { continue }
-        let metres = ptv.pack.distance(at, there)
-        if metres <= radius { doors.push(ptv.plan.Access { stop: i, seconds: (metres / WALKING_SPEED).ceil().to_u32() }) }
-    }
+    let doors = ptv.place.around(t, at, radius)
     if doors.is_empty() { fail Failed { why: "there's no stop within ${radius.round().to_u64()} metres of $name; try a larger --radius" } }
     End { places: [], name: name.clone(), at, doors, attribution: attribution.clone() }
 }
-
-/// Metres a second on the way to or from a stop.
-const WALKING_SPEED: f64 = 1.4
 
 /// The place that a trip really uses, given the first or last stop on it.
 fn End.used(e: End, t: ptv.pack.Network, stop: Option<u64>) -> Option<u64> {

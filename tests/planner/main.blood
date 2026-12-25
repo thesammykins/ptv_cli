@@ -1,6 +1,7 @@
 namespace plancheck
 
-// Asks the planner alone, so `tests/exhaustive.py` can compare it with a search that tries everything.
+// Asks the parts of the core that no command shows: the planner alone, so `tests/exhaustive.py` can compare
+// it with a search that tries everything, and the lines near a point.
 // usage: plancheck FEED.zip QUESTIONS
 //
 // A question is a line: `leave` or `arrive`, a Unix time, 1 to allow stops where riders phone ahead,
@@ -9,6 +10,8 @@ namespace plancheck
 //
 // Lines before the questions say how services are running: `running`, a trip, a day as YYYYMMDD, and
 // each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them.
+//
+// `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there.
 
 fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malformed, std.Overflow, NotFound } {
     let out: Vec<ptv.plan.Access> = []
@@ -27,6 +30,28 @@ fn running(ids: Map<str, u64>, f: [str]) -> ptv.plan.Running fails { std.Malform
     }
     let .Some(day) = ptv.clock.Day.parse(f[2]) else { fail NotFound {} }
     ptv.plan.Running { trip: ids.get(f[1])?, day, calls }
+}
+
+fn hear(folder: str, f: ptv.realtime.Feed) -> Option<ptv.realtime.Snapshot> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read("$folder/${f.network}.pb") catch { std.sys.IoError { .. } => return .None }
+    let now = ptv.realtime.read(bytes.view_of()) catch { ptv.realtime.Broken {} => return .None }
+    .Some(now)
+}
+
+/// A line for each way, then one for each departure it has.
+fn near(t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
+    let at = ptv.pack.Point { lat: std.num.parse_f64(f[1])?, lon: std.num.parse_f64(f[2])? }
+    let out = "near\n"
+    for l in ptv.nearby.lines(t, zone, at, std.num.parse_f64(f[3])?, std.num.parse_i64(f[4])?, 3_600, 2, { x => hear(f[5], x) }) {
+        for w in l.ways {
+            out.push("way ${t.net.routes[l.route].id} ${w.direction} ${t.net.stops[w.stop].id} ${w.metres.round().to_u64()}\n")
+            for d in w.next {
+                let gone = match d.gone { .Some(.Cancelled) => "cancelled", .Some(.PassesStop) => "passes", .None => "runs" }
+                out.push("due ${std.text.from_utf8_lossy(ptv.lookup.source_id(t, d.call.trip))} ${d.leaves} ${if d.late is .Some(s) { "$s" } else { "-" }} $gone\n")
+            }
+        }
+    }
+    out
 }
 
 pub fn main() -> u8 {
@@ -50,6 +75,7 @@ pub fn main() -> u8 {
             for line in std.sys.Fs.read_text(args[1])?.lines() {
                 let f = line.split(" ")
                 if f[0] == "running" { live.push(running(trips, f)?); continue }
+                if f[0] == "near" { out.push(near(t, zone, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
                 let q = ptv.plan.Query { from: doors(ids, f[5])?, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] } }
                 out.push("question\n")

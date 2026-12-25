@@ -76,6 +76,27 @@ fn merged(move runs: Vec<Vec<u64>>) -> Vec<u64> {
 /// The route that a trip runs on.
 pub fn route_of(t: ptv.pack.Timetable, trip: u64) -> view ptv.pack.Route { t.net.routes[t.pattern_route[ptv.plan.pattern_of(t, trip)].to_u64()] }
 
+/// Stations on the way that a sign can name, and that a train may have left behind.
+const WAYS_ROUND: [(str, [str; 5]); 2] = [
+    (" via City Loop", ["Parliament", "Melbourne Central", "Flagstaff", "", ""])
+    (" via Metro Tunnel", ["Anzac", "Town Hall", "State Library", "Parkville", "Arden"])
+]
+
+/// What a trip's sign means to someone who gets on at this call. The published sign still says
+/// "via City Loop" long after the train has left it.
+pub fn sign_from(t: ptv.pack.Timetable, trip: u64, on: u64) -> str {
+    let sign = t.signs[t.trip_sign[trip].to_u64()].headsign.clone()
+    for (via, stations) in WAYS_ROUND {
+        if !sign.ends_with(via) { continue }
+        let ahead = calls(t, trip).view_of()[on + 1..].any({ c => {
+            let name = t.net.stops[listed(t.net, c.stop)].name
+            stations.any({ s => !s.is_empty() && name.starts_with(s) })
+        } })
+        if !ahead { return sign[..sign.len() - via.len()].clone() }
+    }
+    sign
+}
+
 /// The Timetable API's number for a mode: 0 train, 1 tram, 2 bus, 3 V/Line.
 pub fn route_type(mode: u64) -> u64 {
     match mode {

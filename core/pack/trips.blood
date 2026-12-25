@@ -7,6 +7,8 @@ pub struct Route {
     pub mode: u64
     pub short_name: str
     pub long_name: str
+    /// The colour PTV draws it in, as `0xRRGGBB`.
+    pub colour: Option<u32>
 }
 
 pub struct Routes {
@@ -19,6 +21,7 @@ pub fn read_routes(f: ptv.feed.Folder) -> Routes fails { ptv.feed.Refused } {
     let id = t.required("route_id")?
     let short = t.column("route_short_name")
     let long = t.column("route_long_name")
+    let colour = t.column("route_color")
     let r = Routes { ids: Map.new(), all: [] }
     while t.next()? {
         let key = t.name_of(id, "route_id")?
@@ -28,10 +31,22 @@ pub fn read_routes(f: ptv.feed.Folder) -> Routes fails { ptv.feed.Refused } {
             mode: f.mode
             short_name: t.prose(short, "route_short_name")?
             long_name: t.prose(long, "route_long_name")?
+            colour: read_colour(t.text(colour))
         })
         r.ids.insert(move key, r.all.len() - 1)
     }
     r
+}
+
+/// Reads `8F1A95`. A colour is only decoration, so one that makes no sense is left out.
+fn read_colour(text: [u8]) -> Option<u32> {
+    if text.len() != 6 { return .None }
+    let n: u32 = 0
+    for c in text {
+        let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
 }
 
 /// One mode's trips as `trips.txt` lists them, before their times are known.

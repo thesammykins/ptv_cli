@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+The timetable file has a new format, so run `ptv gtfs update` once after
+upgrading. It now holds the colour PTV draws each line in, for the Android app.
+No command prints anything different.
+
 ## 1.0.1
 
 Most of what 1.0.0 made slower is quick again, and the answers are the same.

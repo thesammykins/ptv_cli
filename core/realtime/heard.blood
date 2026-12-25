@@ -3,6 +3,14 @@ namespace ptv.realtime
 /// What the live feeds say about trips, by the network each one covers (`Feed.network`).
 pub struct Heard { pub feeds: Vec<(str, Snapshot)> }
 
+/// Hears the live feeds about these modes. `hear` gives the latest from one, if it can.
+pub fn Heard.listen(mut h: Heard, modes: [u64], hear: Feed -> Option<Snapshot>) {
+    for f in feeds_for(modes, .TripUpdates) {
+        if h.feeds.any({ x => x.0 == f.network }) { continue }
+        if hear(f) is .Some(now) { h.feeds.push((f.network.clone(), now)) }
+    }
+}
+
 /// The news about a trip on one service day.
 pub fn Heard.trip(h: Heard, t: ptv.pack.Timetable, trip: u64, day: ptv.clock.Day) -> Option<view TripUpdate> {
     let .Some(i) = h.feed_about(ptv.lookup.route_of(t, trip).mode) else { return .None }
