@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 
 The timetable file has a new format, so run `ptv gtfs update` once after
 upgrading. It now holds the colour PTV draws each line in, for the Android app.
