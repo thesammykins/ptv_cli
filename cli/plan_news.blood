@@ -1,7 +1,7 @@
 namespace ptvcli
 
 /// Reads PTV's notices, which arrive as one answer for each mode.
-fn read_notices(zone: time.TimeZone, answers: [Result<Answer, Failed>], mut warnings: Vec<str>) -> Vec<ptv.trips.Notified> {
+fn read_notices(t: ptv.pack.Timetable, zone: time.TimeZone, answers: [Result<Answer, Failed>], mut warnings: Vec<str>) -> Vec<ptv.trips.Notified> {
     let out: Vec<ptv.trips.Notified> = []
     let missing: Vec<str> = []
     for a in answers {
@@ -10,7 +10,7 @@ fn read_notices(zone: time.TimeZone, answers: [Result<Answer, Failed>], mut warn
         for list in all.disruptions.values_view() {
             for x in list {
                 if out.any({ y => y.id == x.disruption_id }) { continue }
-                let n = ptv.trips.Notified.of(zone, x)
+                let n = ptv.trips.Notified.of(t, zone, x)
                 n.url = public_url(x.url)
                 out.push(move n)
             }
@@ -44,6 +44,7 @@ fn because(t: ptv.pack.Timetable, zone: time.TimeZone, why: ptv.trips.Why) -> st
     match why {
         .Cancelled(r) => "Its ${timed_name(t, zone, r)} is cancelled."
         .PassesStop(r) => "Its ${timed_name(t, zone, r)} won't stop where you need it."
+        .Suspended(r) => "Buses run instead of its ${timed_name(t, zone, r)}."
         .Missed { first, late, next } => if late >= MINUTE { "Its ${ptv.lookup.vehicle_name(t, first.trip)} is ${late / MINUTE} min late, so you'd miss the ${timed_name(t, zone, next)}." } else { "The ${timed_name(t, zone, next)} is leaving early, so you'd miss it." }
         .TooLate { last, arrives } => "Its ${ptv.lookup.vehicle_name(t, last.trip)} is running late, so you'd arrive at ${hour_minute(zone, arrives)}."
     }

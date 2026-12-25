@@ -388,6 +388,78 @@ def test_coaches_that_run_all_year_dont_mean_works(live, extra, timetabled):
     assert ("Coaches replace this train" not in out, "Coaches replace some trains on the Ballarat line." in out) == (timetabled, timetabled)
 
 
+def stop_trains(live, text="Due to a fault, buses are replacing trains between Glen Waverley and East Malvern Stations.", day="Thursday 24 December 2026"):
+    """PTV gives sudden trouble no end but the day in its title."""
+    live.site.api.notice(607, "metro_train", f"Glen Waverley Line: Buses replacing trains on {day}", "Part Suspended", [7], end=None, text=text)
+
+
+def bused(r):
+    """The trip on the buses: the rides before it, its two stops, and what comes after it."""
+    b = r.json["replacement_bus"]
+    return told({"legs": b.get("legs", [])}), b["from"]["name"], b["to"]["name"], [x["route_short_name"] for x in b.get("then", []) if not x["walk"]]
+
+
+@pytest.mark.parametrize("ends, before, on, off, after, options", [
+    # From inside the part without trains, which starts and ends at the stations PTV names.
+    ((GWY, RMD), [], GWY, "East Malvern Station", ["Glen Waverley"], [["08:15 688 09:25", "10:05 Belgrave 10:55"]]),
+    # Trains still run as far as East Malvern. Nothing else goes to Glen Waverley until the next morning.
+    ((RMD, GWY), ["08:05 Glen Waverley 08:18"], "East Malvern Station", GWY, [], [["05:05 Glen Waverley 05:32"]]),
+    # This train turns into the one to Glen Waverley, which now ends early. Waiting all night at Flinders Street is the next best.
+    ((BEG, GWY), ["08:05 Belgrave 09:00", "09:00 Glen Waverley 09:18"], "East Malvern Station", GWY, [], [["08:05 Belgrave 09:00", "05:00 Glen Waverley 05:32"]]),
+])
+@pytest.mark.parametrize("feed", [False, True])
+def test_trains_that_suddenly_cant_run(live, news, ends, before, on, off, after, options, feed):
+    stop_trains(live)
+    if feed:
+        # The feed cancels some trains and has others pass every stop on that part. It's silent about the rest.
+        live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, state=3)
+        live.site.live.trip("metro", "02-GWY--1-D-0800", TODAY, [(2, "11301", 0, 0), (3, "11401", 0, 0), (4, "11501", "skip", "skip")])
+    r = news(*ends)
+    assert bused(r) == (before, on, off, after) and trips(r) == options
+    assert r.json["replacement_bus"]["disruption_id"] == 607 and 607 in [d["id"] for d in r.json["disruptions"]]
+    assert "won't make it" not in r.err
+    out = live("plan", *ends).out
+    assert "Buses replace trains between Glen Waverley and East Malvern.\nThey have no set times.\n" in out and out.count("Replacement bus ") == 1
+
+
+def test_the_rest_of_a_line_that_suddenly_cant_run(live, news):
+    stop_trains(live)
+    r = news("East Malvern Station", RMD)
+    assert "replacement_bus" not in r.json and told(r.json) == ["08:04 Glen Waverley 08:17"] and [d["id"] for d in r.json["disruptions"]] == [607]
+    # It ends with the last service of the day in its title.
+    assert told(news(GWY, RMD, "--depart", "2026-12-25 08:05").json) == ["08:10 Glen Waverley 08:37"]
+    late = news(GWY, RMD, "--depart", "2026-12-24 23:55")
+    assert bused(late)[1:3] == (GWY, "East Malvern Station")
+
+
+def test_only_the_buses_go_there(live, news):
+    # The timetable ends today, so there's no train tomorrow either.
+    live.at(8, 2, dt.date(2027, 4, 30))
+    stop_trains(live, day="Friday 30 April 2027")
+    r = news(RMD, GWY)
+    assert (r.json["options"], r.json["legs"], bused(r)[0], r.json["to"]["name"]) == ([], [], ["08:05 Glen Waverley 08:18"], GWY)
+    out = live("plan", RMD, GWY).out
+    assert out.rstrip().endswith("Replacement bus to Glen Waverley Station") and "\n1  " not in out
+    assert "no trip with set times" in news(RMD, GWY, "--choice", "1", code=1).err
+
+
+def test_being_there_by_a_time_when_trains_cant_run(live, news):
+    stop_trains(live)
+    # The 08:20 would get there at 08:52. It leaves East Malvern, where the bus takes over, at 08:38.
+    assert bused(news(RMD, GWY, "--arrive-by", "09:00")) == (["08:25 Glen Waverley 08:38"], "East Malvern Station", GWY, [])
+
+
+def test_trains_that_cant_run_somewhere_ptv_doesnt_name(live, news):
+    # Without the stations, only the live feed can say which trains don't run.
+    stop_trains(live, "Buses are replacing trains. Allow extra travel time of up to 30 minutes.")
+    assert "replacement_bus" not in news(GWY, RMD).json
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, state=3)
+    r = news(GWY, RMD)
+    assert bused(r) == ([], GWY, RMD, []) and r.json["replacement_bus"]["extra_minutes"] == 30 and told(r.json) == ["08:30 Glen Waverley 08:57"]
+    out = live("plan", GWY, RMD).out
+    assert "Buses replace trains on the Glen Waverley line.\nThey have no set times. Allow up to 30 min extra.\n" in out
+
+
 def test_station_notices_are_counted_unless_asked_for(live):
     live.site.api.notice(604, "metro_train", "Richmond Station: Car park closure", "Station Works", [7])
     assert "1 other notice" in (out := live("plan", GWY, RMD).out) and "Car park" not in out

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `plan` says when buses suddenly replace trains, and how to get there on them.
+  It used to say only that a train was cancelled or wouldn't stop, and could
+  offer a later train that won't run either. PTV gives these buses no times, so
+  they come before the numbered trips, and in `replacement_bus` in the JSON.
+
 ## 1.0.2
 
 The timetable file has a new format, so run `ptv gtfs update` once after

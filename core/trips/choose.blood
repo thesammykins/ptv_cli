@@ -3,7 +3,22 @@ namespace ptv.trips
 /// The trips worth choosing between, best first, and those that live news rules out.
 pub struct Chosen {
     pub choices: Vec<Choice>
+    /// The quickest way there while buses suddenly replace trains, unless something else is as quick.
+    pub bused: Option<Bused>
     pub lost: Vec<Lost>
+}
+
+/// A trip on the buses that run when trains suddenly can't. PTV gives them no times, so it
+/// has no time of arrival.
+pub struct Bused {
+    /// The way to where the bus leaves, or `.None` for a rider who is there already.
+    pub first: Option<Choice>
+    /// The entry in `Bulletin.notices` about it.
+    pub notice: u64
+    /// The part of the train's ride that the bus takes over, with the train's own times.
+    pub bus: ptv.plan.Ride
+    /// The rest of the way, with times that no longer count.
+    pub after: Vec<ptv.plan.Leg>
 }
 
 /// A trip that the timetable offers and that won't work. Several can leave together for one reason.
@@ -11,6 +26,8 @@ pub struct Lost {
     pub depart: i64
     pub arrive: i64
     pub why: Why
+    /// Whether it needed a train where buses run instead.
+    pub bused: bool
 }
 
 /// Why live news rules a trip out.
@@ -19,6 +36,8 @@ pub enum Why {
     Cancelled(ptv.plan.Ride)
     /// It will pass the stop where the rider gets on or off.
     PassesStop(ptv.plan.Ride)
+    /// Trains can't run on part of the way.
+    Suspended(ptv.plan.Ride)
     /// The first gets in this many seconds late, or the next leaves early.
     Missed { first: ptv.plan.Ride, late: i64, next: ptv.plan.Ride }
     /// The last ride gets there at this time, which is after the rider has to be there.
@@ -28,7 +47,7 @@ pub enum Why {
 /// The service to do without when looking for another trip, and whether it still runs, so that
 /// another trip can use it.
 fn Why.service(w: Why) -> (ptv.plan.Ride, bool) {
-    match w { .Cancelled(r) => (r, false), .PassesStop(r) => (r, true), .Missed { next, .. } => (next, true), .TooLate { last, .. } => (last, true) }
+    match w { .Cancelled(r) => (r, false), .PassesStop(r) | .Suspended(r) => (r, true), .Missed { next, .. } => (next, true), .TooLate { last, .. } => (last, true) }
 }
 
 const MINUTE: i64 = 60
@@ -47,14 +66,52 @@ const WORTH_THE_RISK: i64 = 60 * MINUTE
 
 /// Chooses the trips to offer. `found` is what the planner says to `q` by the timetable alone.
 /// `hear` gives the latest from a live feed, and is asked once for each network that a trip uses.
-pub fn choose(t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query, move found: Vec<ptv.plan.Journey>, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Chosen fails { ptv.plan.NotCovered } {
+pub fn choose(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, move found: Vec<ptv.plan.Journey>, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Chosen fails { ptv.plan.NotCovered } {
+    let asked: Vec<ptv.realtime.Feed> = []
+    let (all, stuck) = timed(t, zone, q.clone(), move found, mut news, mut asked, hear)?
+    let .Some((lost, leg)) = stuck else { return all }
+    let by = q.when is .ArriveBy(_)
+    if all.choices.any({ c => !(c.compare(lost, by) is .Greater) }) { return all }
+    let .Ride(r) = lost.j.legs[leg] else { return all }
+    let .Some(cut) = lost.legs[leg].cut else { return all }
+    let calls = ptv.lookup.calls(t, r.trip)
+    let start = r.depart - calls[r.on].departs.to_i64()
+    let (gets_on, gets_off) = (start + calls[cut.on].departs.to_i64(), start + calls[cut.off].departs.to_i64())
+    let first: Option<Choice> = .None
+    if leg > 0 && cut.on == r.on && leg == 1 && lost.j.legs[0] is .Walk(w) {
+        // Only a walk to where the train would have left, which matters when it isn't inside the station.
+        if w.from is .None || ptv.lookup.listed(t.net, w.from ?? 0) != ptv.lookup.listed(t.net, calls[r.on].stop) {
+            let sets_out = if q.when is .LeaveAt(n) { n } else { w.depart }
+            let walk = ptv.plan.Walk { depart: sets_out, arrive: sets_out + w.arrive - w.depart, ..w }
+            first = .Some(news.about(t, zone, ptv.plan.Journey { depart: walk.depart, arrive: walk.arrive, changes: 0, legs: [.Walk(walk)] }))
+        }
+    } else if leg > 0 || cut.on > r.on {
+        let .Some(place) = t.net.places.find_index({ p => p.stops.contains(calls[cut.on].stop) }) else { return all }
+        let near = ptv.plan.Query { from: q.from.clone(), to: ptv.place.doors(t.net, place), when: if by { .ArriveBy(gets_on) } else { q.when }, on_request: q.on_request }
+        let way = ptv.plan.plan(t, zone, near)?
+        let (there, _) = timed(t, zone, move near, move way, mut news, mut asked, hear)?
+        if there.choices.is_empty() { return all }
+        first = .Some(there.choices[0].clone())
+    }
+    let after: Vec<ptv.plan.Leg> = []
+    if cut.off < r.off { after.push(.Ride(ptv.plan.Ride { on: cut.off, depart: gets_off, ..r })) }
+    for l in lost.j.legs.view_of()[leg + 1..] { after.push(l) }
+    all.bused = .Some(Bused { first, notice: cut.notice, bus: ptv.plan.Ride { on: cut.on, off: cut.off, depart: gets_on, arrive: gets_off, ..r }, after })
+    all.lost.retain { l => !l.bused }
+    all
+}
+
+/// The trips with times, and the first trip that needed a train where buses run instead: that
+/// trip and the leg.
+fn timed(t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query, move found: Vec<ptv.plan.Journey>, mut news: Bulletin, mut wanted: Vec<ptv.realtime.Feed>, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> (Chosen, Option<(Choice, u64)>) fails { ptv.plan.NotCovered } {
     let (asked, by) = match q.when { .LeaveAt(n) => (n, false), .ArriveBy(n) => (n, true) }
     let choices: Vec<Choice> = []
     let lost: Vec<Lost> = []
+    let stuck: Option<(Choice, u64)> = .None
     // Trips that the timetable alone would have offered, and that are running late.
     let late: Vec<Choice> = []
     let used: Vec<u64> = []
-    let wanted: Vec<ptv.realtime.Feed> = []
+    let told = false
     // When the best trip has a tight change, look again for the best without one.
     for spare in [0i64, ENOUGH_SPARE] {
         if spare > 0 {
@@ -68,11 +125,13 @@ pub fn choose(t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query
             // trips on networks that the ones before it didn't.
             let before = wanted.len()
             for j in found { for leg in j.legs { if leg is .Ride(r) { used.push(ptv.lookup.route_of(t, r.trip).mode) } } }
-            wanted = ptv.realtime.feeds_for(used, .TripUpdates)
-            let more = wanted.len() > before
+            for f in ptv.realtime.feeds_for(used, .TripUpdates) { if !wanted.any({ x => x.id == f.id }) { wanted.push(f.clone()) } }
+            let more = wanted.len() > before || !told
+            told = true
             if more {
                 for i in before..wanted.len() { if hear(wanted[i]) is .Some(now) { news.heard.feeds.push((wanted[i].network.clone(), now)) } }
                 news.heard.tell(t, zone, mut q)
+                news.stop(t, zone, asked, mut q)
             }
             let good: Vec<Choice> = []
             // Whether the planner can do better, now that it knows more.
@@ -91,10 +150,13 @@ pub fn choose(t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query
                 }
                 again = true
                 let (r, runs) = why.service()
+                let leg = c.j.legs.find_index({ l => l is .Ride(x) && x.trip == r.trip && x.day.n == r.day.n }) ?? 0
+                let bused = c.legs[leg].cut is .Some(_) && why is .Cancelled(_) | .PassesStop(_) | .Suspended(_)
+                if bused && stuck is .None { stuck = .Some((c.clone(), leg)) }
                 // The planner now knows how late services are, and another trip may still use this one.
                 if !runs || !more { q.without.push((r.trip, r.day)) }
                 // Later looks only turn up trips that the timetable alone wouldn't have offered.
-                if spare == 0 && look == 0 { lost.push(Lost { depart: j.depart, arrive: j.arrive, why }) }
+                if spare == 0 && look == 0 { lost.push(Lost { depart: j.depart, arrive: j.arrive, why, bused }) }
             }
             if !good.is_empty() { fit = good }
             if !again || look == MOST_LOOKS { break }
@@ -114,7 +176,32 @@ pub fn choose(t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query
     }
     // Another trip at the same times leaves nothing to explain.
     lost.retain { l => !choices.any({ c => c.is_at(l.depart, l.arrive) }) }
-    Chosen { choices, lost }
+    (Chosen { choices, bused: .None, lost }, stuck)
+}
+
+/// Tells the planner where trains suddenly can't run. The live feed only knows about the next few hours.
+fn Bulletin.stop(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, asked: i64, mut q: ptv.plan.Query) {
+    for y in n.notices {
+        let .Some(s) = y.section else { continue }
+        for p in 0..t.pattern_route.len() {
+            let route = t.net.routes[t.pattern_route[p].to_u64()]
+            if ptv.lookup.is_replacement(route) || !y.is_about(route) { continue }
+            for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+                let calls = ptv.lookup.calls(t, x)
+                let last = calls.len() - 1
+                for day in [ptv.clock.day_of(zone, asked).plus(-1), ptv.clock.day_of(zone, asked), ptv.clock.day_of(zone, asked).plus(1)] {
+                    let start = ptv.clock.service_start(zone, day)
+                    let whole = ptv.plan.Ride { trip: x, day, on: 0, off: last, depart: start + calls[0].departs.to_i64(), arrive: start + calls[last].arrives.to_i64(), stay: false }
+                    if !y.applies(zone, whole.depart, whole.arrive) { continue }
+                    let .Some((on, off)) = s.within(t, whole) else { continue }
+                    let i = q.live.find_index({ l => l.trip == x && l.day.n == day.n }) ?? q.live.len()
+                    if i == q.live.len() { q.live.push(ptv.plan.Running { trip: x, day, calls: [ptv.plan.Lateness { arrives: 0, departs: 0, skips: false } for _ in calls] }) }
+                    // It can still end where the buses start, or set out from where they end.
+                    for k in on..=off { if (k > on || on == 0) && (k < off || off == last) { q.live[i].calls[k].skips = true } }
+                }
+            }
+        }
+    }
 }
 
 /// What stops a rider from making this trip with `spare` seconds to spare at each change.
@@ -126,6 +213,7 @@ fn Choice.trouble(c: Choice, deadline: Option<i64>, spare: i64) -> Option<Why> {
         let x = c.legs[i]
         if x.cancelled { return .Some(.Cancelled(r)) }
         if x.skips { return .Some(.PassesStop(r)) }
+        if x.cut is .Some(cut) && cut.certain { return .Some(.Suspended(r)) }
         if before is .Some((first, late)) {
             if !r.stay && first.arrive + late + walk + spare > r.depart + (x.on ?? 0) { return .Some(.Missed { first, late, next: r }) }
         }

@@ -272,10 +272,10 @@ class Api:
     def utc(self, seconds=0):
         return dt.datetime.fromtimestamp(self.now + seconds, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def notice(self, number, mode, title, kind, routes, start=-3600, end=86400, status="Current", stops=()):
+    def notice(self, number, mode, title, kind, routes, start=-3600, end=86400, status="Current", stops=(), text=None):
         """`mode` is the API's name for the kind of service, such as `metro_train`."""
         self.notices.append((mode, {
-            "disruption_id": number, "title": title, "url": f"http://ptv.vic.gov.au/live-travel-updates/{number}?utm=me", "description": f"{title}.\r\n More soon.", "disruption_status": status, "disruption_type": kind,
+            "disruption_id": number, "title": title, "url": f"http://ptv.vic.gov.au/live-travel-updates/{number}?utm=me", "description": text or f"{title}.\r\n More soon.", "disruption_status": status, "disruption_type": kind,
             "published_on": self.utc(-7200), "last_updated": self.utc(-7100), "from_date": self.utc(start), "to_date": self.utc(end) if end else None,
             "routes": [{**{k: v for k, v in api_route(r).items() if k not in ("geopath", "route_service_status")}, "direction": None} for r in API_ROUTES if r[1] in routes],
             "stops": [{"stop_id": s, "stop_name": "A stop", "route_type": 0} for s in stops], "colour": "#ffd500", "display_on_board": False, "display_status": False,

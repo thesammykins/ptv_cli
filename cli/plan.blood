@@ -50,6 +50,8 @@ struct PlanPage {
     /// Every trip worth choosing between, best first. The fields above repeat the open one.
     options: Vec<PlanOption>
     @std.Json(omit_empty: true)
+    replacement_bus: Option<PlanBus> = .None
+    @std.Json(omit_empty: true)
     disruptions: Vec<PlanNotice>
     time_zone: str = "Australia/Melbourne"
     @std.Json(omit_empty: true)
@@ -78,6 +80,36 @@ struct PlanOption {
     depart: str
     arrive: str
     transfers: u64
+}
+
+/// The way there on buses that suddenly replace trains. PTV gives them no times.
+@derive(std.Json)
+struct PlanBus {
+    /// The trains it replaces, such as `Lilydale`.
+    line: str
+    from: PlanStop
+    to: PlanStop
+    /// The way to where the bus leaves, unless the trip starts there.
+    @std.Json(omit_empty: true)
+    legs: Vec<PlanLeg>
+    /// What to take after the bus.
+    @std.Json(omit_empty: true)
+    then: Vec<PlanNext>
+    /// How much longer PTV says it could take.
+    @std.Json(omit_empty: true)
+    extra_minutes: Option<u64>
+    disruption_id: i64
+}
+
+@derive(std.Json)
+struct PlanNext {
+    walk: bool
+    @std.Json(omit_empty: true)
+    route_short_name: str
+    @std.Json(omit_empty: true)
+    mode_name: str
+    from: PlanStop
+    to: PlanStop
 }
 
 @derive(std.Json)
@@ -210,42 +242,49 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     }
 
     let news = ptv.trips.Bulletin { heard: ptv.realtime.Heard { feeds: [] }, notices: [] }
-    if api is .Some(_) { news.notices = read_notices(zone, answers.view_of()[answers.len() - 4..], mut page.warnings) } else if !a.no_disruptions { page.warnings.push("disruptions weren't checked; that needs Timetable API credentials: run 'ptv auth login'") }
+    if api is .Some(_) { news.notices = read_notices(d.t, zone, answers.view_of()[answers.len() - 4..], mut page.warnings) } else if !a.no_disruptions { page.warnings.push("disruptions weren't checked; that needs Timetable API credentials: run 'ptv auth login'") }
     let radio = Radio.off([])
     let at = now()
-    let chosen = ptv.trips.choose(d.t, zone, move q, move found, mut news, { f => radio.tune(f, feeds, answers, key is .Some(_), at) }) catch { ptv.plan.NotCovered { first, last } => fail not_covered(first, last) }
+    let chosen = ptv.trips.choose(d.t, zone, q, move found, mut news, { f => radio.tune(f, feeds, answers, key is .Some(_), at) }) catch { ptv.plan.NotCovered { first, last } => fail not_covered(first, last) }
     for w in radio.warnings { page.warnings.push(w.clone()) }
     let gone = lost_trips(d.t, zone, chosen)
-    if chosen.choices.is_empty() { fail Failed { why: std.text.join(["${g.0} ${g.1}" for g in gone], "\n") } }
+    if chosen.choices.is_empty() && chosen.bused is .None { fail Failed { why: std.text.join(["${g.0} ${g.1}" for g in gone], "\n") } }
     let choices = limited(chosen.choices.clone(), o.limit)
     let open = (a.choice ?? 1).saturating_sub(1)
     if a.choice is .Some(n) && (n == 0 || n > choices.len()) {
-        fail Failed { why: if choices.len() == 1 { "there's only one trip to choose" } else { "--choice takes a number from 1 to ${choices.len()}" } }
+        fail Failed { why: if choices.is_empty() { "there's no trip with set times to choose" } else if choices.len() == 1 { "there's only one trip to choose" } else { "--choice takes a number from 1 to ${choices.len()}" } }
     }
-    if choices[open].needs_a_call(d.t) { page.warnings.push("this trip uses a stop where you have to phone ahead or signal the driver") }
+    if !choices.is_empty() && choices[open].needs_a_call(d.t) { page.warnings.push("this trip uses a stop where you have to phone ahead or signal the driver") }
     if !news.heard.feeds.is_empty() {
         page.data_source.push("+opendata_realtime")
         page.freshness.opendata_realtime = radio.age.clone()
     }
     if api is .Some(_) && !news.notices.is_empty() { page.data_source.push("+ptv_api_v3") }
-    page.from = from.shown(d.t.net, choices[open].start(d.t))
-    page.to = to.shown(d.t.net, choices[open].finish(d.t))
+    let (start, finish) = if choices.is_empty() { bused_ends(d.t, chosen) } else { (choices[open].start(d.t), choices[open].finish(d.t)) }
+    page.from = from.shown(d.t.net, start)
+    page.to = to.shown(d.t.net, finish)
     if o.json {
         for w in page.warnings { note(w) }
         for g in gone { note("${g.0} ${g.1}"); page.warnings.push("${g.0} ${g.1}") }
         page.options = [plan_option(c, d.t, zone, page, news) for c in choices]
-        let best = page.options[open]
-        page.legs = best.legs.clone()
-        page.depart = best.depart.clone()
-        page.arrive = best.arrive.clone()
-        page.transfers = best.transfers
-        page.disruptions = [notice_row(n) for n in news.on(choices[open])]
+        if !choices.is_empty() {
+            let best = page.options[open]
+            page.legs = best.legs.clone()
+            page.depart = best.depart.clone()
+            page.arrive = best.arrive.clone()
+            page.transfers = best.transfers
+            page.disruptions = [notice_row(n) for n in news.on(choices[open])]
+        }
+        if chosen.bused is .Some(b) {
+            page.replacement_bus = .Some(plan_bus(b, d.t, zone, page, news))
+            if !page.disruptions.any({ n => n.id == news.notices[b.notice].id }) { page.disruptions.push(notice_row(news.notices[b.notice])) }
+        }
         return print_json(page)?
     }
     for w in page.warnings { note(w) }
     let ink = Ink.of(1)
-    let out = Sheet { ink, zone, asked, by, stops: a.stops, from: page.from.clone(), to: page.to.clone(), from_name: from.spoken(d.t.net, choices[open].start(d.t)), to_name: to.spoken(d.t.net, choices[open].finish(d.t)) }
-    print(out.show(d.t, choices, open, news, gone, a.notices, from))?
+    let out = Sheet { ink, zone, asked, by, stops: a.stops, from: page.from.clone(), to: page.to.clone(), from_name: from.spoken(d.t.net, start), to_name: to.spoken(d.t.net, finish) }
+    print(out.show(d.t, choices, open, chosen.bused, news, gone, a.notices, from))?
     if !thanks.is_empty() { print("\n${ink.dim("Address search: ${clean(std.text.join(thanks, "; "))}")}\n")? }
 }
 

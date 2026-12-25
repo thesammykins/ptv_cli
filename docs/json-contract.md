@@ -77,7 +77,7 @@ equality.
 | `train/tram/bus/vline <route>` | `route`, `directions[]`, `stops`, `disruptions[]`, `time_zone` |
 | `train/tram/bus/vline lines` | `routes[]`, compatibility `route`, `status` |
 | `vehicle` | query/match evidence, explicit PTV fields, separate `position` and `gtfs_realtime`, optional next/last stop, `warnings[]` |
-| `plan` | `from`, `to`, `legs[]`, `depart`, `arrive`, `transfers`, `options[]`, optional `disruptions[]`, `time_zone`, optional `attribution[]` and `warnings[]`, `data_source`, `freshness` |
+| `plan` | `from`, `to`, `legs[]`, `depart`, `arrive`, `transfers`, `options[]`, optional `disruptions[]`, `time_zone`, optional `replacement_bus`, `attribution[]` and `warnings[]`, `data_source`, `freshness` |
 | `disruptions` | mode-keyed `disruptions`, `status`, `time_zone` |
 | `fare` | endpoint-specific `FareEstimateResultStatus` and `FareEstimateResult`; this endpoint does not return the generic PTV `status` object |
 | `outlets` | `outlets[]`, `status`, additive `data_source`, optional `snapshot_generated_at`, `source_notice`, `warnings` |
@@ -113,6 +113,12 @@ use the explicit identifier inside each mapped value as identity.
   `delay_seconds` appear when a live feed has the trip, or when you stay on board from one
   that is late. `replaced:true` means PTV says that buses or coaches run instead of the
   train and the timetable doesn't have them yet, so the leg's times are the train's.
+- `plan.replacement_bus` appears when buses suddenly replace trains and nothing in `options` gets
+  there as soon as those trains would have. PTV gives the buses no times. The rider takes them from
+  `from` to `to`, `legs[]` is the way to `from`, and `then[]` is what to take afterwards, without
+  times. `disruption_id` is the notice, which is in `disruptions` too, and `extra_minutes` is how
+  much longer PTV says to allow. When nothing else goes there, `options` and the top-level `legs`
+  are empty, and `depart` and `arrive` repeat the time asked about.
 - `plan.disruptions` and a leg's `disruption_ids` hold only notices that apply while the
   rider is on board.
 - `plan` pickup/drop-off policies use GTFS values: `0` regular, `1` forbidden,

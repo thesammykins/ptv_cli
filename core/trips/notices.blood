@@ -2,10 +2,13 @@ namespace ptv.trips
 
 const DAY: i64 = 86_400
 
-/// One of PTV's notices.
+/// One of PTV's notices, from the Timetable API or from a live feed.
 pub struct Notified {
+    /// The Timetable API's number for it. The live feeds have none.
     pub id: i64
     pub title: str
+    /// PTV's longer explanation.
+    pub text: str
     pub status: str
     pub kind: str
     pub url: str
@@ -20,6 +23,20 @@ pub struct Notified {
     pub service: Option<i64>
     pub service_change: bool
     pub swap: Option<Swap>
+    /// Whether PTV can't run part of a line and didn't plan it.
+    pub sudden: bool
+    /// The part of a line without trains, when it names both ends.
+    pub section: Option<Section>
+    /// Minutes that it says a trip could take on top.
+    pub extra: Option<u64>
+}
+
+/// Part of a line, between two stations.
+pub struct Section {
+    /// Its ends, in the order PTV names them.
+    pub ends: (u64, u64)
+    /// Every station from one end to the other.
+    pub stations: Vec<u64>
 }
 
 /// Road vehicles running in place of trains.
@@ -34,22 +51,132 @@ pub struct Swap {
 
 pub fn Swap.name(s: Swap) -> str { if s.coaches { "Coaches" } else { "Buses" } }
 
-pub fn Notified.of(zone: time.TimeZone, x: ptv.api.Disruption) -> Notified {
+/// Reads a notice from the Timetable API.
+pub fn Notified.of(t: ptv.pack.Timetable, zone: time.TimeZone, x: ptv.api.Disruption) -> Notified {
     let title = ptv.feed.tidy(x.title)
-    let lower = std.text.lower(title)
     let from = ptv.clock.read_time(x.from_date) ?? std.i64.MIN
-    let until = ptv.clock.read_time(x.to_date) ?? std.i64.MAX
+    let until = ptv.clock.read_time(x.to_date) ?? last_service(zone, title) ?? std.i64.MAX
     // PTV sometimes gets the month of the end wrong.
     if until < from { until = from + DAY }
-    let nights = (lower.contains("each night") || lower.contains("evening")) && from > std.i64.MIN && until < std.i64.MAX
-    let trains = lower.contains("replace trains") || lower.contains("replace evening trains")
-    Notified {
-        id: x.disruption_id, status: ptv.feed.tidy(x.disruption_status), kind: ptv.feed.tidy(x.disruption_type), url: x.url.clone(), routes: x.routes.clone(), stops: [s.stop_id for s in x.stops]
-        from, until, nightly: if nights { .Some((ptv.clock.time_of_day(zone, from), ptv.clock.time_of_day(zone, until))) } else { .None }
-        service: named_service(title), service_change: changes_service(lower, std.text.lower(ptv.feed.tidy(x.disruption_type)))
-        swap: if trains { .Some(Swap { coaches: lower.contains("coaches replace"), partly: lower.contains("part of the"), timetabled: false }) } else { .None }
-        title
+    let n = Notified.read(title, ptv.feed.tidy(x.description), ptv.feed.tidy(x.disruption_type), x.routes, from, until)
+    n.id = x.disruption_id
+    n.status = ptv.feed.tidy(x.disruption_status)
+    n.url = x.url.clone()
+    n.stops = [s.stop_id for s in x.stops]
+    let lower = std.text.lower(title)
+    if (lower.contains("each night") || lower.contains("evening")) && from > std.i64.MIN && until < std.i64.MAX { n.nightly = .Some((ptv.clock.time_of_day(zone, from), ptv.clock.time_of_day(zone, until))) }
+    n.find_section(t)
+    n
+}
+
+/// Reads an alert from the live feed about this mode's lines, at a moment in Unix time. `.None` once it's over.
+pub fn Notified.heard(t: ptv.pack.Timetable, mode: u64, x: ptv.realtime.Alert, now: i64) -> Option<Notified> {
+    let (from, until) = if x.periods.is_empty() { (std.i64.MIN, std.i64.MAX) } else {
+        let .Some(i) = x.periods.find_index({ p => (p.end ?? std.i64.MAX) > now }) else { return .None }
+        (x.periods[i].start ?? std.i64.MIN, x.periods[i].end ?? std.i64.MAX)
     }
+    let (head, text) = (ptv.feed.tidy(x.title), ptv.feed.tidy(x.description))
+    let routes: Vec<ptv.api.Route> = []
+    for who in x.affects {
+        let .Some(r) = t.net.routes.find_index({ r => r.mode == mode && ptv.pack.own_id(r.id) == who.route }) else { continue }
+        let name = ptv.lookup.line_name(t.net.routes[r])
+        if routes.any({ y => y.route_name == name }) { continue }
+        routes.push(ptv.api.Route { route_type: ptv.lookup.route_type(mode).to_i64(), route_name: name })
+    }
+    // Planned work says what it is in its heading. Sudden trouble only says "Suspended" or "Minor Delay" there.
+    let planned = head.starts_with("Planned")
+    let title = if planned && head.contains(": ") { head[(head.find(": ") catch { std.NotFound { .. } => 0 }) + 2..].clone() } else { first_words(text) }
+    let n = Notified.read(if title.is_empty() { head.clone() } else { title }, text, if planned { "Planned Works" } else { head }, routes, from, until)
+    n.url = x.url.clone()
+    n.find_section(t)
+    .Some(n)
+}
+
+fn Notified.read(title: str, text: str, kind: str, routes: Vec<ptv.api.Route>, from: i64, until: i64) -> Notified {
+    let lower = std.text.lower(title)
+    let more = std.text.lower(text)
+    let suspended = std.text.lower(kind).contains("suspended")
+    let trains = lower.contains("replace trains") || lower.contains("replace evening trains") || lower.contains("replacing trains") || (suspended && more.contains("buses") && more.contains("replac"))
+    Notified {
+        id: 0, status: "", url: "", stops: [], nightly: .None, from, until, extra: extra_minutes(more), section: .None, sudden: trains && suspended
+        service: named_service(title), service_change: changes_service(lower, std.text.lower(kind))
+        swap: if trains { .Some(Swap { coaches: lower.contains("coaches replac"), partly: lower.contains("part of the"), timetabled: false }) } else { .None }
+        title: title.clone(), text: text.clone(), kind: kind.clone(), routes: routes.clone()
+    }
+}
+
+/// What is wrong, from an alert that goes on to say why and what to do about it.
+fn first_words(text: str) -> str {
+    let end = text.len()
+    for stop in [" due to ", ". "] { end = std.num.min(end, text.find(stop) catch { std.NotFound { .. } => end }) }
+    let out = text[..end]
+    if out.ends_with(".") { out[..out.len() - 1].clone() } else { out.clone() }
+}
+
+/// Reads the minutes in "Allow extra travel time of up to 30 minutes".
+fn extra_minutes(lower: str) -> Option<u64> {
+    for sentence in lower.split(". ") {
+        let words = sentence.split(" ")
+        if !words.any({ w => w == "allow" }) { continue }
+        for i in 1..words.len() {
+            let n = std.num.parse_u64(words[i - 1]) ?? 0
+            if n > 0 && words[i].starts_with("minute") { return .Some(n) }
+        }
+    }
+    .None
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// When the last service ends on the day in a title such as "Buses replacing trains on Friday 25
+/// December 2026". Sudden trouble has no other end.
+fn last_service(zone: time.TimeZone, title: str) -> Option<i64> {
+    let words = title.split(" ")
+    if words.len() < 3 { return .None }
+    let last = words[words.len() - 3..]
+    let .Some(month) = MONTHS.find_index({ m => m == last[1] }) else { return .None }
+    let .Some(day) = ptv.clock.Day.parse("${last[2]}${two(month + 1)}${two(std.num.parse_u64(last[0]) ?? 0)}") else { return .None }
+    .Some(ptv.clock.service_start(zone, day) + DAY + 3 * 3_600)
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Finds the part of its line that a notice means by "between Lilydale and Ringwood".
+fn Notified.find_section(mut n: Notified, t: ptv.pack.Timetable) {
+    if !n.sudden { return () }
+    for said in [n.title.clone(), n.text.clone()] {
+        let lower = std.text.lower(said)
+        let at = lower.find("between ") catch { std.NotFound { .. } => continue }
+        for r in 0..t.net.routes.len() {
+            if ptv.lookup.is_replacement(t.net.routes[r]) || !n.is_about(t.net.routes[r]) { continue }
+            for way in ptv.lookup.directions(t, r) {
+                let .Some((a, rest)) = station_at(t.net, way.stops, lower[at + 8..].clone()) else { continue }
+                if !rest.starts_with(" and ") { continue }
+                let .Some((b, _)) = station_at(t.net, way.stops, rest[5..].clone()) else { continue }
+                if a == b { continue }
+                let found = way.stops.view_of()[std.num.min(a, b)..std.num.max(a, b) + 1]
+                // One notice can be about two lines that share the track.
+                if n.section is .Some(s) {
+                    for x in found { if !s.stations.contains(x) { s.stations.push(x) } }
+                    n.section = .Some(s.clone())
+                } else { n.section = .Some(Section { ends: (way.stops[a], way.stops[b]), stations: found.to_vec() }) }
+            }
+        }
+        if n.section is .Some(_) { return () }
+    }
+}
+
+/// Which of these stations some words start with, and the words after it. "Glen" isn't Glen Waverley.
+fn station_at(t: ptv.pack.Network, stations: [u64], words: str) -> Option<(u64, str)> {
+    let best: Option<(u64, u64)> = .None
+    for i in 0..stations.len() {
+        let name = std.text.lower(ptv.feed.tidy(t.stops[stations[i]].name)).replace(" railway station", "").replace(" station", "")
+        if !words.starts_with(name) || (words.len() > name.len() && std.text.is_ascii_alnum(words.byte(name.len()))) { continue }
+        if name.len() > (if best is .Some(b) { b.1 } else { 0 }) { best = .Some((i, name.len())) }
+    }
+    let .Some((i, length)) = best else { return .None }
+    let rest = words[length..]
+    .Some((i, if rest.starts_with(" station") { rest[8..].clone() } else { rest.clone() }))
 }
 
 /// Reads the time in a title such as "The 6:28am Waurn Ponds to Southern Cross service will not run".
@@ -139,4 +266,13 @@ pub fn Notified.is_here(n: Notified, t: ptv.pack.Timetable, c: Choice) -> bool {
         }
     }
     false
+}
+
+/// The part of a ride that runs through a section, counted along the trip's own calls.
+fn Section.within(s: Section, t: ptv.pack.Timetable, r: ptv.plan.Ride) -> Option<(u64, u64)> {
+    let calls = ptv.lookup.calls(t, r.trip)
+    let inside = [s.stations.contains(ptv.lookup.listed(t.net, c.stop)) for c in calls]
+    let part: Option<(u64, u64)> = .None
+    for i in r.on..r.off { if inside[i] && inside[i + 1] { part = .Some((if part is .Some(p) { p.0 } else { i }, i + 1)) } }
+    part
 }

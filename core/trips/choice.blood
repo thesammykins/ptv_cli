@@ -20,8 +20,22 @@ pub struct LegNews {
     /// Whether it will pass the stop where the rider gets on or off.
     pub skips: bool
     pub swap: Option<Swap>
+    pub cut: Option<Cut>
     /// Entries in `Bulletin.notices` about this line at this time.
     pub notices: Vec<u64>
+}
+
+/// The part of a ride where buses suddenly run instead of the train.
+@derive(Copy)
+pub struct Cut {
+    /// The entry in `Bulletin.notices` that says so.
+    pub notice: u64
+    /// Where the bus takes over and where it ends, counted along the trip's own calls.
+    pub on: u64
+    pub off: u64
+    /// Whether PTV says which stations the buses run between. Without that, trains may still run
+    /// on this part, and only the live feed can say.
+    pub certain: bool
 }
 
 /// Puts a trip together with the news about it.
@@ -31,7 +45,7 @@ pub fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j
     let before: Option<i64> = .None
     for i in 0..j.legs.len() {
         let leg = j.legs[i]
-        let x = LegNews { on: .None, off: .None, cancelled: false, skips: false, swap: .None, notices: [] }
+        let x = LegNews { on: .None, off: .None, cancelled: false, skips: false, swap: .None, cut: .None, notices: [] }
         if leg is .Ride(r) {
             let route = ptv.lookup.route_of(t, r.trip)
             if n.heard.trip(t, r.trip, r.day) is .Some(update) {
@@ -54,6 +68,13 @@ pub fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j
                     if y.title.contains("will not run") { x.cancelled = true }
                 }
                 x.notices.push(k)
+                if y.sudden {
+                    if ptv.lookup.is_replacement(route) || ptv.lookup.vehicle_kind(route.mode) != "train" { continue }
+                    let part: Option<(u64, u64)> = if y.section is .Some(s) { s.within(t, r) } else { .Some((r.on, r.off)) }
+                    // Trains still run on the rest of the line.
+                    let .Some((on, off)) = part else { continue }
+                    if x.cut is .None { x.cut = .Some(Cut { notice: k, on, off, certain: y.section is .Some(_) }) }
+                }
                 if y.swap is .Some(s) && x.swap is .None {
                     let timetabled = ptv.lookup.is_replacement(route) || y.is_timetabled(t, zone, r.day)
                     if timetabled || ptv.lookup.vehicle_kind(route.mode) == "train" { x.swap = .Some(Swap { timetabled, ..s }) }

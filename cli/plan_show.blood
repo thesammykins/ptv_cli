@@ -40,13 +40,18 @@ const NOTABLE_WALK: i64 = 10
 const WEEKDAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
-fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [ptv.trips.Choice], open: u64, news: ptv.trips.Bulletin, gone: [(str, str)], notices: bool, start: End) -> str {
-    let c = choices[open]
+fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [ptv.trips.Choice], open: u64, bused: Option<ptv.trips.Bused>, news: ptv.trips.Bulletin, gone: [(str, str)], notices: bool, start: End) -> str {
     let out = s.ink.line(0, 2, "${s.from_name} to ${s.to_name}")
     let day = ptv.clock.day_of(s.zone, s.asked)
     let (_, month, date) = day.ymd()
     out.push(s.ink.line(0, 0, s.ink.dim("${WEEKDAYS[day.weekday()]} $date ${MONTH_NAMES[(month - 1).to_u64()]}, ${if s.by { "arriving by" } else { "leaving from" }} ${hour_minute(s.zone, s.asked)}")))
     out.push("\n")
+    if bused is .Some(b) {
+        out.push(s.bused(t, b, news))
+        if choices.is_empty() { return out }
+        out.push("\n")
+    }
+    let c = choices[open]
     out.push(s.swaps(t, choices, news))
     out.push(s.summary(c, open + 1, ""))
     out.push(s.full(t, c))
@@ -60,7 +65,7 @@ fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [ptv.trips.Choice], open
     }
     if !gone.is_empty() { out.push("\n") }
     for g in gone { out.push(s.ink.line(0, 0, "${s.ink.warn(g.0)} ${s.ink.dim(clean(g.1))}")) }
-    out.push(s.notes(t, c, news, notices))
+    out.push(s.notes(t, c, bused, news, notices))
     out
 }
 
@@ -94,6 +99,33 @@ fn Sheet.swaps(s: Sheet, t: ptv.pack.Timetable, choices: [ptv.trips.Choice], new
     for link in links { out.push(s.ink.line(0, 0, s.ink.dim(clean(link)))) }
     "$out\n"
 }
+
+/// The trip on buses that suddenly replace trains.
+fn Sheet.bused(s: Sheet, t: ptv.pack.Timetable, b: ptv.trips.Bused, news: ptv.trips.Bulletin) -> str {
+    let n = news.notices[b.notice]
+    let calls = ptv.lookup.calls(t, b.bus.trip)
+    let line = clean(ptv.lookup.line_name(ptv.lookup.route_of(t, b.bus.trip)))
+    let part = if n.section is .Some(x) { "between ${station_name(t.net, x.ends.0)} and ${station_name(t.net, x.ends.1)}" } else { "on the $line line" }
+    let out = s.ink.line(0, 0, s.ink.warn("Buses replace trains $part."))
+    out.push(s.ink.line(0, 0, s.ink.dim("They have no set times.${if n.extra is .Some(m) { " Allow up to $m min extra." } else { "" }}")))
+    if !n.url.is_empty() { out.push(s.ink.line(0, 0, s.ink.dim(clean(n.url)))) }
+    out.push("\n")
+    let to = "to ${stop_name(t.net, .Some(calls[b.bus.off].stop), "")}"
+    // Under the times on the way there, when there are some.
+    let left: u64 = if b.first is .Some(_) { 10 } else { 3 }
+    if b.first is .Some(c) { out.push(s.full(t, c)) }
+    out.push(s.ink.line(left, 0, if b.first is .Some(_) { "Replacement bus $to" } else { "Replacement bus from ${stop_name(t.net, .Some(calls[b.bus.on].stop), "")} $to" }))
+    for leg in b.after {
+        match leg {
+            .Walk(w) => if !same_stop(t.net, w.from, w.to) { out.push(s.ink.line(left, 0, "Walk ${minutes(w.depart, w.arrive)} min to ${stop_name(t.net, w.to, s.to_name)}")) }
+            .Ride(r) => out.push(s.ink.line(left, 0, "${with_kind(route_name(ptv.lookup.route_of(t, r.trip)), ptv.lookup.vehicle_name(t, r.trip))} to ${stop_name(t.net, .Some(ptv.lookup.calls(t, r.trip)[r.off].stop), "")}"))
+        }
+    }
+    out
+}
+
+/// Such as "Lilydale".
+fn station_name(t: ptv.pack.Network, stop: u64) -> str { stop_name(t, .Some(stop), "").replace(" Station", "") }
 
 /// Such as "Alamein, Belgrave and Lilydale".
 fn listed_names(all: [str]) -> str {
@@ -191,11 +223,12 @@ fn Sheet.is_start(s: Sheet, t: ptv.pack.Timetable, stop: Option<u64>) -> bool {
 }
 
 /// PTV's notices about this trip: changes to the service in full, and the rest counted.
-fn Sheet.notes(s: Sheet, t: ptv.pack.Timetable, c: ptv.trips.Choice, news: ptv.trips.Bulletin, all: bool) -> str {
+fn Sheet.notes(s: Sheet, t: ptv.pack.Timetable, c: ptv.trips.Choice, bused: Option<ptv.trips.Bused>, news: ptv.trips.Bulletin, all: bool) -> str {
     let out = ""
     let more: Vec<ptv.trips.Notified> = []
     for n in news.on(c) {
         if n.swap is .Some(_) && c.legs.any({ x => x.swap is .Some(_) }) { continue }
+        if bused is .Some(b) && news.notices[b.notice].id == n.id { continue }
         if n.service_change && n.is_here(t, c) { out.push(s.note(n)) } else { more.push(n.clone()) }
     }
     if !out.is_empty() { out = "\n$out" }
@@ -337,4 +370,35 @@ fn plan_stop(t: ptv.pack.Network, stop: Option<u64>, end: PlanEnd) -> PlanStop {
     let at = x.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
     let mode = ptv.lookup.mode_of(x.id).to_i64()
     PlanStop { index: s.to_i64(), id: x.id.clone(), gtfs_stop_id: x.id.clone(), name: tidy(x.name), lat: at.lat, lon: at.lon, mode, gtfs_feed_mode: mode }
+}
+
+/// Where a trip on the buses starts and ends.
+fn bused_ends(t: ptv.pack.Timetable, c: ptv.trips.Chosen) -> (Option<u64>, Option<u64>) {
+    let .Some(b) = c.bused else { return (.None, .None) }
+    let calls = ptv.lookup.calls(t, b.bus.trip)
+    let start: Option<u64> = if b.first is .Some(way) { way.start(t) } else { .Some(calls[b.bus.on].stop) }
+    let finish: Option<u64> = .Some(calls[b.bus.off].stop)
+    for leg in b.after { finish = match leg { .Walk(w) => w.to, .Ride(r) => .Some(ptv.lookup.calls(t, r.trip)[r.off].stop) } }
+    (start, finish)
+}
+
+fn plan_bus(b: ptv.trips.Bused, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: ptv.trips.Bulletin) -> PlanBus {
+    let calls = ptv.lookup.calls(t, b.bus.trip)
+    let n = news.notices[b.notice]
+    PlanBus {
+        line: tidy(ptv.lookup.line_name(ptv.lookup.route_of(t, b.bus.trip))), from: plan_stop(t.net, .Some(calls[b.bus.on].stop), page.from), to: plan_stop(t.net, .Some(calls[b.bus.off].stop), page.to)
+        legs: if b.first is .Some(c) { [plan_leg(c, t, zone, page, news, i) for i in 0..c.j.legs.len()] } else { [] }
+        then: [plan_next(l, t, page) for l in b.after], extra_minutes: n.extra, disruption_id: n.id
+    }
+}
+
+fn plan_next(l: ptv.plan.Leg, t: ptv.pack.Timetable, page: PlanPage) -> PlanNext {
+    match l {
+        .Walk(w) => PlanNext { walk: true, route_short_name: "", mode_name: "", from: plan_stop(t.net, w.from, page.from), to: plan_stop(t.net, w.to, page.to) }
+        .Ride(r) => {
+            let calls = ptv.lookup.calls(t, r.trip)
+            let route = ptv.lookup.route_of(t, r.trip)
+            PlanNext { walk: false, route_short_name: tidy(route.short_name), mode_name: if ptv.lookup.is_replacement(route) { "Replacement Bus" } else { mode_name(route.mode) }, from: plan_stop(t.net, .Some(calls[r.on].stop), page.from), to: plan_stop(t.net, .Some(calls[r.off].stop), page.to) }
+        }
+    }
 }
