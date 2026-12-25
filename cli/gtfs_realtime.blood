@@ -125,7 +125,7 @@ fn feed_report(f: ptv.realtime.Feed, got: Result<Answer, Failed>) -> FeedReport 
     out.trip_update_count = l.now.trips.len()
     out.vehicle_count = l.now.vehicles.len()
     out.alert_count = l.now.alerts.len()
-    for v in l.now.vehicles { if !v.label.is_empty() { out.sample_public_label = tidy(v.label); out.sample_static_gtfs_trip_id = v.trip.id.clone(); break } }
+    for v in l.now.vehicles { if !v.number.is_empty() { out.sample_public_label = tidy(v.number); out.sample_static_gtfs_trip_id = v.trip.id.clone(); break } }
     out
 }
 

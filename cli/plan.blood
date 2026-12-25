@@ -245,8 +245,15 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     if api is .Some(_) { news.notices = read_notices(d.t, zone, answers.view_of()[answers.len() - 4..], mut page.warnings) } else if !a.no_disruptions { page.warnings.push("disruptions weren't checked; that needs Timetable API credentials: run 'ptv auth login'") }
     let radio = Radio.off([])
     let at = now()
-    let chosen = ptv.trips.choose(d.t, zone, q, move found, mut news, { f => radio.tune(f, feeds, answers, key is .Some(_), at) }) catch { ptv.plan.NotCovered { first, last } => fail not_covered(first, last) }
-    for w in radio.warnings { page.warnings.push(w.clone()) }
+    // The networks that can't be heard, and why.
+    let silent: Vec<(str, str)> = []
+    let chosen = ptv.trips.choose(mut d.t, zone, q, move found, mut news, { f => {
+        let heard = radio.tune(f, feeds, answers, key is .Some(_), at)
+        if heard is .None && !radio.warnings.is_empty() { silent.push((f.network.clone(), radio.warnings[radio.warnings.len() - 1].clone())) }
+        heard
+    } }) catch { ptv.plan.NotCovered { first, last } => fail not_covered(first, last) }
+    let ridden = chosen.modes(d.t)
+    for f in ptv.realtime.feeds_for(ridden, .TripUpdates) { for (network, why) in silent { if network == f.network && !page.warnings.contains(why) { page.warnings.push(why.clone()) } } }
     let gone = lost_trips(d.t, zone, chosen)
     if chosen.choices.is_empty() && chosen.bused is .None { fail Failed { why: std.text.join(["${g.0} ${g.1}" for g in gone], "\n") } }
     let choices = limited(chosen.choices.clone(), o.limit)

@@ -210,9 +210,24 @@ class Live:
                     event.delay, event.time = late, start + due * 60 + late
         self.trips[network].append(update)
 
-    def vehicle(self, network, trip, day, label, lat, lon):
+    def extra(self, network, trip, day, calls, route=""):
+        """A service that the timetable doesn't have. `calls` is (stop, minutes after midnight, seconds late), or "skip" for the last."""
+        update = gtfs_rt.TripUpdate()
+        update.trip.trip_id, update.trip.start_date, update.trip.schedule_relationship, update.trip.route_id = trip, day.strftime("%Y%m%d"), 1, route
+        update.trip.start_time = clock(calls[0][1])
+        for place, (stop, minutes, late) in enumerate(calls, 1):
+            call = update.stop_time_update.add(stop_sequence=place, stop_id=stop)
+            if late == "skip":
+                call.schedule_relationship = 1
+                continue
+            for event in [call.departure] if place == 1 else [call.arrival, call.departure]:
+                event.delay, event.time = late, service_start(day) + minutes * 60 + late
+        self.trips[network].append(update)
+
+    def vehicle(self, network, trip, day, number, lat, lon, start=""):
+        """The feeds put what is painted on a vehicle in `id`. Trams have their class in `label`."""
         v = gtfs_rt.VehiclePosition()
-        v.trip.trip_id, v.trip.start_date, v.vehicle.label, v.vehicle.id = trip, day.strftime("%Y%m%d"), label, f"private-{label}"
+        v.trip.trip_id, v.trip.start_date, v.trip.start_time, v.vehicle.id, v.vehicle.label = trip, day.strftime("%Y%m%d"), start, number, "Z3" if network == "tram" else ""
         v.position.latitude, v.position.longitude, v.position.bearing, v.timestamp = lat, lon, 90, self.now - self.age
         self.vehicles[network].append(v)
 

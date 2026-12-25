@@ -63,8 +63,26 @@ fn track(o: Options, a: TrackArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     let zone = melbourne()?
     let day = service_day(zone, a.date)?
     let d = open(o)?
-    let trip = running(d.t, a.trip.trim(), day)?
-    let .Some(x) = ptv.lookup.trip_called(d.t, trip.trip_id) else { fail Failed { why: "there's no trip \"${a.trip}\"" } }
+    // Only the live feed has some services, so it comes before looking for the trip.
+    let id = a.trip.trim()
+    let mode = ptv.lookup.mode_of(id)
+    let times = ptv.realtime.feeds_for([mode], .TripUpdates)
+    let places = ptv.realtime.feeds_for([mode], .VehiclePositions)
+    let key: Option<str> = if times.is_empty() { .None } else { Settings.load(o)?.open_data() }
+    let asks: Vec<Ask> = []
+    if key is .Some(k) { for f in [times[0].clone(), places[0].clone()] { asks.push(live_question(k, f)) } }
+    let answers = fetch_all(asks)
+    let radio = if key is .Some(_) { Radio.of(times, answers) } else { Radio.off(times) }
+    let seen_at: Option<Live> = .None
+    let unseen = ""
+    if key is .Some(_) {
+        try { seen_at = .Some(hear(places[0], answered(answers[1])?, now())?) } catch { Failed { why } => unseen = "where it is now is missing: $why" }
+        // Vehicles go by the names that trips end up with.
+        if seen_at is .Some(l) && !radio.heard.feeds.is_empty() { radio.heard.feeds[0].1.vehicles = l.now.vehicles.clone() }
+        let _ = radio.heard.join(mut d.t, zone)
+    }
+    let trip = running(d.t, id, day)?
+    let .Some(x) = ptv.lookup.trip_called(d.t, trip.trip_id) else { fail Failed { why: "there's no trip \"$id\"" } }
     let start = ptv.clock.service_start(zone, day)
     let page = TrackPage {
         realtime: Match {}, vehicle: .None, service_date: day.compact(), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
@@ -74,31 +92,24 @@ fn track(o: Options, a: TrackArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.En
         } for s in trip.stops]
         trip
     }
-    let mode = page.trip.feed_mode
-    let times = ptv.realtime.feeds_for([mode], .TripUpdates)
-    let places = ptv.realtime.feeds_for([mode], .VehiclePositions)
-    if times.is_empty() { page.warnings.push("this trip has no live feed; showing scheduled times only") } else if Settings.load(o)?.open_data() is .Some(key) {
-        let asks = [live_question(key, f) for f in times]
-        for f in places { asks.push(live_question(key, f)) }
-        let answers = fetch_all(asks)
-        let radio = Radio.of(times, answers)
-        page.warnings = radio.warnings.clone()
+    page.warnings = radio.warnings.clone()
+    if times.is_empty() { page.warnings.push("this trip has no live feed; showing scheduled times only") } else if key is .Some(_) {
         page.freshness.opendata_realtime = radio.age.clone()
         if !radio.heard.feeds.is_empty() {
             page.data_source = "gtfs_static+opendata_realtime"
             if radio.about(d.t, x, day) is .Some(news) { page.follow(zone, news.update.expected(d.t, x, start), news.update.trip.state) }
             else { page.warnings.push("the live feed doesn't have this trip now; showing scheduled times only") }
         }
-        let seen_at: Option<Live> = try { .Some(hear(places[0], answered(answers[times.len()])?, now())?) } catch { Failed { why } => { page.warnings.push("where it is now is missing: $why"); .None } }
+        if !unseen.is_empty() { page.warnings.push(unseen.clone()) }
         if seen_at is .Some(l) {
-            for v in l.now.vehicles {
+            for v in if radio.heard.feeds.is_empty() { l.now.vehicles } else { radio.heard.feeds[0].1.vehicles } {
                 if v.trip.date != day.compact() || "$mode:${v.trip.id}" != page.trip.trip_id { continue }
                 page.freshness.opendata_realtime = .Some(worse(page.freshness.opendata_realtime, l.age()))
-                page.vehicle = .Some(TrackVehicle { label: tidy(v.label), latitude: v.latitude, longitude: v.longitude, bearing: v.bearing, speed: v.speed, freshness: l.age() })
+                page.vehicle = .Some(TrackVehicle { label: tidy(v.number), latitude: v.latitude, longitude: v.longitude, bearing: v.bearing, speed: v.speed, freshness: l.age() })
                 break
             }
         }
-    } else { page.warnings = Radio.off(times).warnings.clone() }
+    }
     for w in page.warnings { note(w) }
     if o.json { return print_json(page)? }
     let table = Table.of(["SEQ", "STOP", "SCHEDULED", "ESTIMATED", "DELAY", "STATUS"])

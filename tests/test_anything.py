@@ -71,7 +71,7 @@ def test_live_feeds(live, data):
             case "repeat":
                 body[at:at] = body[at : at + 40]
     live.site.answer = lambda path: (200, {}, bytes(body)) if path.startswith("/realtime") else None
-    command = data.draw(some.sampled_from([["next", "1071"], ["track", "2:02-GWY--1-D-0800"], ["disruptions"], ["timetable", "1071"], ["gtfs", "realtime", "--all"], ["plan", "1078", "1162"]]))
+    command = data.draw(some.sampled_from([["next", "1071"], ["track", "2:02-GWY--1-D-0800"], ["disruptions"], ["timetable", "1071"], ["vehicle", "20M"], ["gtfs", "realtime", "--all"], ["plan", "1078", "1162"]]))
     live("--json", *command, code=None)
 
 
@@ -80,6 +80,7 @@ def samples(live):
     for minute in ("00", "20", "40"):
         feed.trip("metro", f"02-GWY--1-D-08{minute}", TODAY, [(n + 1, s, r.randint(-90, 900), r.randint(-90, 900)) for n, s in enumerate(["11212", "11301", "11401", "11501"])])
         feed.vehicle("metro", f"02-GWY--1-D-08{minute}", TODAY, f"{minute}M", -37.82, 144.98)
+    feed.extra("metro", "vic:02GWY:_:H:vpt._Glen Waverley_7001_20261224", TODAY, [("11212", 485, 0), ("11301", 489, 60), ("vic:rail:EML", 503, "skip"), ("11501", 517, 60)], route="vic-02-GWY")
     feed.alert("metro", "Belgrave Line: Delays", routes=["vic-02-BEG"], stops=["11213"])
     return [feed.feed("metro", kind) for kind in ("trip-updates", "vehicle-positions", "service-alerts")]
 

@@ -53,11 +53,11 @@ fn hear(folder: str, f: ptv.realtime.Feed) -> Option<ptv.realtime.Snapshot> need
 }
 
 /// A line for each way, then one for each departure it has.
-fn near(t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
+fn near(mut t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
     let at = ptv.pack.Point { lat: std.num.parse_f64(f[1])?, lon: std.num.parse_f64(f[2])? }
     let out = "near\n"
     let notices = ptv.trips.alerts(t, [2, 3], std.num.parse_i64(f[4])?, { x => hear(f[5], x) })
-    for l in ptv.nearby.lines(t, zone, at, std.num.parse_f64(f[3])?, std.num.parse_i64(f[4])?, 3_600, 2, notices, { x => hear(f[5], x) }) {
+    for l in ptv.nearby.lines(mut t, zone, at, std.num.parse_f64(f[3])?, std.num.parse_i64(f[4])?, 3_600, 2, notices, { x => hear(f[5], x) }) {
         for n in l.notices { out.push("notice ${t.net.routes[l.route].id} ${notices[n].planned} ${notices[n].title}\n") }
         for w in l.ways {
             out.push("way ${t.net.routes[l.route].id} ${w.direction} ${t.net.stops[w.stop].id} ${w.metres.round().to_u64()}\n")
@@ -78,7 +78,7 @@ fn told(t: ptv.pack.Timetable, all: [ptv.plan.Leg]) -> str {
     std.text.join([if l is .Ride(x) { "${std.text.from_utf8_lossy(ptv.lookup.source_id(t, x.trip))}/${x.on}/${x.off}" } else { "walk" } for l in all], " ")
 }
 
-fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, stops: Map<str, u64>, trips: Map<str, u64>, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow, NotFound, ptv.plan.NotCovered } {
+fn rescue(mut t: ptv.pack.Timetable, zone: time.TimeZone, stops: Map<str, u64>, trips: Map<str, u64>, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow, NotFound, ptv.plan.NotCovered } {
     let legs: Vec<ptv.plan.Leg> = []
     for part in f[4].split(",") {
         let p = part.split("/")
@@ -86,7 +86,7 @@ fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, stops: Map<str, u64>, trip
     }
     let now = std.num.parse_i64(f[1])?
     let news = ptv.trips.Bulletin { heard: ptv.realtime.Heard { feeds: [] }, notices: ptv.trips.alerts(t, [2, 3], now, { x => hear(f[2], x) }) }
-    let .Some(r) = ptv.trips.rescue(t, zone, ptv.plan.Journey { depart: 0, arrive: 0, changes: 0, legs }, doors(stops, f[3])?, now, mut news, { x => hear(f[2], x) })? else { return "rescue\nfine\n" }
+    let .Some(r) = ptv.trips.rescue(mut t, zone, ptv.plan.Journey { depart: 0, arrive: 0, changes: 0, legs }, doors(stops, f[3])?, now, mut news, { x => hear(f[2], x) })? else { return "rescue\nfine\n" }
     let why = match r.why { .Cancelled(_) => "cancelled", .PassesStop(_) => "passes", .Suspended(_) => "suspended", .Missed { .. } => "missed", .TooLate { .. } => "late" }
     let out = "rescue\nbroken $why ${r.last}\n"
     for c in r.ways { out.push("way ${c.arrives()} ${told(t, c.j.legs)}\n") }
@@ -115,8 +115,8 @@ pub fn main() -> u8 {
             for line in std.sys.Fs.read_text(args[1])?.lines() {
                 let f = line.split(" ")
                 if f[0] == "running" { live.push(running(trips, f)?); continue }
-                if f[0] == "near" { out.push(near(t, zone, f)?); continue }
-                if f[0] == "rescue" { out.push(rescue(t, zone, ids, trips, f)?); continue }
+                if f[0] == "near" { out.push(near(mut t, zone, f)?); continue }
+                if f[0] == "rescue" { out.push(rescue(mut t, zone, ids, trips, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
                 let on_board = f[5].starts_with("aboard/")
                 let q = ptv.plan.Query { from: if on_board { [] } else { doors(ids, f[5])? }, aboard: if on_board { Option.Some(aboard(trips, t, zone, f[5])?) } else { Option.None }, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] } }

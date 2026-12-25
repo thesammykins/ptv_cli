@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `next`, `timetable`, `track` and `plan` show services that only the live feeds
+  have. On some days PTV's timetable leaves out most of a line's buses: on Boxing
+  Day morning `next` said that the next 736 at Mitcham was 88 minutes away, and
+  there was one in 4. Their `trip_id` works in `track`, and their
+  `schedule_relationship` is `ADDED` in `next` and `timetable`.
+- `vehicle` finds any train, tram, bus or V/Line train by the number on it, from
+  the live feeds, and says its line, where it's going and its next stop. It needs
+  only an Open Data key, and no `--stop` or `--route`. A bus's number is its
+  plate, and any carriage of a V/Line train will do.
+
+### Fixed
+
+- V/Line renames its trips in every timetable, so anyone whose timetable was a
+  week old got no live V/Line times. `ptv` now recognises a renamed trip by its
+  line, its start and its stops, which also brings live times to more buses.
+- `plan` tells you to set out sooner when the first service is running early, and
+  drops the trip when you couldn't get there in time. It used to time the walk
+  for when the service was due.
+- `vehicle` and `track` give a vehicle's number as `public_label` and `label`,
+  where trams used to have only their class, such as `Z3`, and everything else
+  was blank. A bearing is always from 0 to 360.
+
 ## 1.0.3
 
 - `plan` says when buses suddenly replace trains, and how to get there on them.

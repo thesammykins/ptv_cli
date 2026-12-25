@@ -26,22 +26,12 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     let here = ptv.lookup.routes_at(d.t, stops)
     if a.route is .Some(r) && !routes.any({ x => here.contains(x) }) { fail Failed { why: "route \"$r\" doesn't stop at $title; run 'ptv stops on $r' to list its stops" } }
     let at = now()
-    let today = ptv.clock.day_of(zone, at)
-    let _ = covered_day(d.t.net, today)?
-    let coming: Vec<Coming> = []
-    for day in [today.plus(-1), today, today.plus(1)] {
-        let start = ptv.clock.service_start(zone, day)
-        for c in ptv.lookup.departures(d.t, stops, day, routes) {
-            let planned = start + c.departs.to_i64()
-            if planned >= at - WINDOW && planned <= at + WINDOW { coming.push(Coming { call: c, day, start, mode: ptv.lookup.route_of(d.t, c.trip).mode }) }
-        }
-    }
-
-    let running = [c.mode for c in coming]
-    let feeds = ptv.realtime.feeds_for(running, .TripUpdates)
+    let _ = covered_day(d.t.net, ptv.clock.day_of(zone, at))?
+    let here_modes = [ptv.lookup.mode_of(d.t.net.stops[x].id) for x in stops]
+    let feeds = ptv.realtime.feeds_for(here_modes, .TripUpdates)
     let key = s.open_data()
     let api = s.api_if_set()?
-    let boards = if api is .Some(_) { boards_at(d.t, coming) } else { [] }
+    let boards = if api is .Some(_) { boards_at(d.t, coming_to(d.t, zone, stops, routes, at)) } else { [] }
     let asks: Vec<Ask> = []
     if key is .Some(k) { for f in feeds { asks.push(live_question(k, f)) } }
     if api is .Some(x) {
@@ -50,12 +40,13 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     }
     let answers = fetch_all(asks)
     let radio = if key is .Some(_) { Radio.of(feeds, answers) } else { Radio.off(feeds) }
+    let _ = radio.heard.join(mut d.t, zone)
 
     let page = NextPage {}
     let used: Vec<str> = ["gtfs_static"]
     if !radio.heard.feeds.is_empty() { used.push("opendata_realtime") }
     let all: Vec<Leaving> = []
-    for c in coming {
+    for c in coming_to(d.t, zone, stops, routes, at) {
         let l = scheduled(d.t, zone, c)
         if radio.about(d.t, c.call.trip, c.day) is .Some(news) {
             if news.update.trip.state is .Canceled | .Deleted { continue }
@@ -95,8 +86,7 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
         }
         return print_json(page)?
     }
-    let modes_here = [ptv.lookup.mode_of(d.t.net.stops[x].id) for x in stops]
-    let shown = feed_modes(modes_here)
+    let shown = feed_modes(here_modes)
     print(departure_board(zone, if shown.len() == 1 { "$title (${mode_name(shown[0])})" } else { title }, all, at))?
 }
 
@@ -107,6 +97,20 @@ struct Coming {
     day: ptv.clock.Day
     start: i64
     mode: u64
+}
+
+/// What the timetable has leaving these stops around now, on these routes or on any when none are named.
+fn coming_to(t: ptv.pack.Timetable, zone: time.TimeZone, stops: [u64], routes: [u64], at: i64) -> Vec<Coming> {
+    let out: Vec<Coming> = []
+    let today = ptv.clock.day_of(zone, at)
+    for day in [today.plus(-1), today, today.plus(1)] {
+        let start = ptv.clock.service_start(zone, day)
+        for c in ptv.lookup.departures(t, stops, day, routes) {
+            let planned = start + c.departs.to_i64()
+            if planned >= at - WINDOW && planned <= at + WINDOW { out.push(Coming { call: c, day, start, mode: ptv.lookup.route_of(t, c.trip).mode }) }
+        }
+    }
+    out
 }
 
 /// Each mode once.

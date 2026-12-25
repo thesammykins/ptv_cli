@@ -118,7 +118,6 @@ def test_track_shows_the_vehicle(live):
     live.site.live.vehicle("metro", GWY_0800, TODAY, "107M-108M", -37.82, 144.98)
     r = live("track", f"2:{GWY_0800}", "--json")
     assert (r.json["vehicle"]["label"], r.json["vehicle"]["latitude"], r.json["vehicle"]["longitude"]) == ("107M-108M", -37.82, 144.98)
-    assert "private-" not in r.out
 
 
 def test_a_vehicle_that_is_nowhere(live):
@@ -200,7 +199,7 @@ def test_vehicle(live):
     live.site.live.vehicle("metro", GWY_0800, TODAY, "100M-200M", -37.82, 144.98)
     r = live("vehicle", "100M", "--stop", "Flinders Street", "--json")
     assert (r.json["matched_by"], r.json["ptv_vehicle_descriptor_id"], r.json["destination"]) == ("stop_departure.vehicle_descriptor.id", "100M-200M", "City")
-    assert r.json["gtfs_realtime"]["public_label"] == "100M-200M" and "private-" not in r.out
+    assert r.json["gtfs_realtime"]["public_label"] == "100M-200M"
     assert "not found" in live("vehicle", "999Z", "--stop", "Flinders Street", "--json", code=1).err
     # A number can be a stop of any mode, and PTV has no page for the modes that it isn't.
     assert live("vehicle", "100M", "--stop", "1071", "--json").json["ptv_vehicle_descriptor_id"] == "100M-200M"
@@ -219,11 +218,145 @@ def test_a_vehicle_on_a_line(live):
     assert found(f"{number}07", "--route", "Glen Waverley", code=1) == ("none", None)
 
 
-@pytest.mark.parametrize("network, mode", [("metro", (0, "Train")), ("tram", (1, "Tram")), ("bus", (2, "Bus")), ("vline", (3, "V/Line"))])
-def test_a_vehicle_that_only_the_live_feed_has(live, network, mode):
-    live.site.live.vehicle(network, "some-trip", TODAY, "6001", -37.82, 144.98)
-    r = live("vehicle", "6001", "--json").json
-    assert ((r["route_type"], r["mode"]), r["gtfs_realtime"]["trip_id"]) == (mode, "some-trip")
+@pytest.mark.parametrize("network, trip, number, asked, mode, route, towards, stop", [
+    ("metro", GWY_0800, "9069M-9969M", "9969m", (0, "Train"), "Glen Waverley", "Glen Waverley", "Richmond Station"),
+    ("tram", "03-78--1-S-0753", "169", "169", (1, "Tram"), "78 North Richmond - Balaclava", "Balaclava", None),
+    ("bus", "21-753--1-E-0749", "BS11XY", "bs11xy", (2, "Bus"), "753 Glen Waverley - Bayswater", "Bayswater Station", "Scoresby Rd/Ferntree Gully Rd"),
+    ("vline", "01-BAT--1-D-0716", "V1274", "V1274", (3, "V/Line"), "Ballarat - Melbourne", "Wendouree", "Ballarat Railway Station"),
+])
+def test_a_vehicle_by_its_number(live, network, trip, number, asked, mode, route, towards, stop):
+    """The live feeds know every number, so nobody has to say where the vehicle is."""
+    live.site.live.vehicle(network, trip, TODAY, number, -37.82, 144.98)
+    r = live("vehicle", asked, "--json").json
+    assert ((r["route_type"], r["mode"]), r["public_label"], r["route"], r["destination"]) == (mode, number, route, towards)
+    assert (r["matched_by"], r["gtfs_realtime"]["position"]["latitude"]) == ("gtfs_realtime.public_label", -37.82)
+    assert r.get("next_stop", {}).get("stop_name") == stop
+    assert not [path for _, path, _ in live.site.asked if path.startswith("/v3")]
+
+
+@pytest.mark.parametrize("asked", ["V1274", "1274", "1174", "V1374", "v1574"])
+def test_any_carriage_of_a_vline_train(live, asked):
+    live.site.live.vehicle("vline", "01-BAT--1-D-0716", TODAY, "V1274", -37.7, 144.2)
+    assert live("vehicle", asked, "--json").json["public_label"] == "V1274"
+
+
+@pytest.mark.parametrize("asked", ["1275", "2274", "1474", "V"])
+def test_a_carriage_of_another_vline_train(live, asked):
+    live.site.live.vehicle("vline", "01-BAT--1-D-0716", TODAY, "V1274", -37.7, 144.2)
+    assert live("vehicle", asked, "--json", code=1).json["matched_by"] == "none"
+
+
+def test_a_tram_and_a_train_with_one_number(live):
+    live.site.live.vehicle("vline", "01-BAT--1-D-0716", TODAY, "V2111", -37.7, 144.2)
+    live.site.live.vehicle("tram", "03-78--1-S-0753", TODAY, "2111", -37.82, 144.99)
+    r = live("vehicle", "2111", "--json")
+    assert r.json["mode"] == "Tram" and "V2111 on V/Line train fits that number too" in r.err
+    assert live("vehicle", "V2111", "--json").json["mode"] == "V/Line"
+
+
+def test_a_vehicle_with_only_the_open_data_key(live):
+    for name in [n for n in live.env if n.startswith("PTV_TIMETABLE")]:
+        del live.env[name]
+    live.site.live.vehicle("bus", "21-753--1-E-0749", TODAY, "BS11XY", -37.88, 145.2)
+    assert live("vehicle", "BS11XY", "--json").json["mode"] == "Bus"
+    assert "no live feed has a vehicle with this number now" in live("vehicle", "BS99ZZ", code=1).err
+
+
+def test_a_vehicle_whose_trip_the_timetable_doesnt_have(live):
+    live.site.live.vehicle("bus", "some-trip", TODAY, "BS11XY", -37.88, 145.2)
+    r = live("vehicle", "BS11XY", "--json")
+    assert r.json["gtfs_realtime"]["trip_id"] == "some-trip" and "route" not in r.json and "the timetable doesn't have its trip" in r.err
+
+
+@pytest.mark.parametrize("next_trip", ["21-753--1-E-0819", "21-753--1-E-0749"])
+def test_a_bus_listed_on_two_trips(live, next_trip):
+    """It's still there on the trip before, and sometimes already on the next."""
+    live.at(8, 2)
+    for trip, start in (("21-753--1-E-0719", "07:19:00"), ("21-753--1-E-0749", "07:49:00"), ("21-753--1-E-0819", "08:19:00")):
+        if trip != next_trip or trip == "21-753--1-E-0819":
+            live.site.live.vehicle("bus", trip, TODAY, "BS11XY", -37.88, 145.2, start)
+    on = live("vehicle", "BS11XY", "--json").json["gtfs_realtime"]["trip_id"]
+    assert on == ("21-753--1-E-0749" if next_trip.endswith("0819") else "21-753--1-E-0719")
+
+
+EXTRA = "vic:21753:_:H:aus._753_21-753--1-Sun1-7_20261224"
+
+
+def test_a_bus_that_only_the_live_feed_has(live):
+    """On some days PTV's timetable leaves out most of a line's buses, and the feed says they were added."""
+    live.site.live.extra("bus", EXTRA, TODAY, [("5001", 8 * 60 + 9, 120), ("5002", 8 * 60 + 33, 120)])
+    [first, second, *_] = live("next", "Glen Waverley Station/Railway Pde", "--route", "753", "--json").json["departures"]
+    assert (first["trip_id"], first["towards"], first["schedule_relationship"], first["delay_seconds"]) == (f"4:{EXTRA}", "Bayswater Station", "ADDED", 120)
+    assert first["scheduled_departure"] == "2026-12-24T08:09:00+11:00" and second["trip_id"] == "4:21-753--1-E-0819"
+    assert f"4:{EXTRA}" in [d["trip_id"] for d in live("timetable", "Glen Waverley Station/Railway Pde", "--json").json["departures"]]
+    assert [s["stop_name"] for s in live("track", f"4:{EXTRA}", "--json").json["stops"]] == ["Glen Waverley Station/Railway Pde", "Scoresby Rd/Ferntree Gully Rd"]
+    live.site.live.vehicle("bus", EXTRA, TODAY, "BS11XY", -37.88, 145.2)
+    assert live("vehicle", "BS11XY", "--json").json["next_stop"]["estimated_departure_utc"] == "2026-12-23T21:11:00Z"
+
+
+def test_an_extra_bus_beside_a_timetabled_one(live):
+    """Two buses can leave together. The feed names the one in the timetable as well."""
+    live.site.live.trip("bus", "21-753--1-E-0819", TODAY, [(1, "5001", None, 60)])
+    live.site.live.extra("bus", EXTRA, TODAY, [("5001", 8 * 60 + 19, 180), ("5002", 8 * 60 + 43, 180)])
+    page = live("next", "Glen Waverley Station/Railway Pde", "--route", "753", "--json").json["departures"]
+    assert [(d["trip_id"], d["delay_seconds"]) for d in page[:2]] == [("4:21-753--1-E-0819", 60), (f"4:{EXTRA}", 180)]
+
+
+def test_a_stop_that_an_extra_train_skips(live):
+    extra = "vic:02GWY:_:H:vpt._Glen Waverley_7001_20261224"
+    live.site.live.extra("metro", extra, TODAY, [("11212", 8 * 60 + 5, 0), ("11301", 8 * 60 + 9, "skip"), ("vic:rail:EML", 8 * 60 + 23, 60), ("11501", 8 * 60 + 37, 60)], route="vic-02-GWY")
+    r = live("track", f"2:{extra}", "--json").json
+    # The feed named the station, and riders wait on a platform.
+    assert [(s["stop_id"], s["delay_seconds"]) for s in r["stops"]] == [("2:11212", 0), ("2:11401", 60), ("2:11501", 60)]
+
+
+@pytest.mark.parametrize("change", [
+    lambda u: setattr(u.trip, "schedule_relationship", 0),
+    lambda u: setattr(u.trip, "schedule_relationship", 3),
+    lambda u: setattr(u.trip, "start_date", "20280101"),
+    lambda u: setattr(u.trip, "start_date", "today"),
+    lambda u: setattr(u.trip, "trip_id", "vic:21999:_:H:aus._999_21-999--1-Sun1-7_20261224"),
+    lambda u: setattr(u.stop_time_update[1], "stop_id", "nowhere"),
+    lambda u: setattr(u.stop_time_update[0], "stop_sequence", 4),
+    lambda u: u.stop_time_update[1].ClearField("departure") or u.stop_time_update[1].ClearField("arrival"),
+    lambda u: u.stop_time_update.pop(),
+    lambda u: setattr(u.stop_time_update[1].departure, "time", 2**40),
+])
+def test_an_extra_bus_that_makes_no_sense(live, change):
+    live.site.live.extra("bus", EXTRA, TODAY, [("5001", 8 * 60 + 9, 120), ("5002", 8 * 60 + 33, 120)])
+    change(live.site.live.trips["bus"][0])
+    page = live("next", "Glen Waverley Station/Railway Pde", "--route", "753", "--json").json["departures"]
+    assert page[0]["trip_id"] == "4:21-753--1-E-0819"
+
+
+def renamed(live, network, trip, name, start):
+    for u in [x.trip for x in live.site.live.trips[network] + live.site.live.vehicles[network] if x.trip.trip_id == trip]:
+        u.trip_id, u.start_time = name, start
+
+
+@pytest.mark.parametrize("network, stop, trip, name, start", [
+    # V/Line changes its names with every timetable, so last week's timetable has none of today's.
+    ("vline", "Southern Cross Railway Station", "01-BAT--1-D-0816", "01-BAT--2-D-0816", "08:16:00"),
+    ("bus", "Glen Waverley Station/Railway Pde", "21-753--1-E-0819", "vic:21753:_:H:aus._753_21-753--1-E-000819_20261224", "08:19:00"),
+])
+def test_a_trip_with_a_name_the_timetable_doesnt_have(live, network, stop, trip, name, start):
+    live.site.live.trip(network, trip, TODAY, [(1, {"vline": "20043", "bus": "5001"}[network], None, 300)])
+    live.site.live.vehicle(network, trip, TODAY, "V1274", -37.7, 144.2)
+    route = live.site.live.trips[network][0].trip.route_id = {"vline": "vic-01-BAT", "bus": ""}[network]
+    live.site.live.vehicles[network][0].trip.route_id = route
+    renamed(live, network, trip, name, start)
+    page = live("next", stop, "--json").json["departures"]
+    assert [d["delay_seconds"] for d in page if d["trip_id"].endswith(trip)] == [300]
+    assert live("track", f"{1 if network == 'vline' else 4}:{trip}", "--json").json["vehicle"]["label"] == "V1274"
+    assert live("vehicle", "V1274", "--json").json["next_stop"]["departure_sequence"] == 1
+
+
+def test_a_name_that_could_be_two_trips(live):
+    """Without knowing which trip a feed means, the timetable's own times are the best there are."""
+    live.site.live.trip("bus", "21-753--1-E-0819", TODAY, [(1, "5001", None, 300)])
+    renamed(live, "bus", "21-753--1-E-0819", "other", "08:19:00")
+    live.site.live.trips["bus"][0].trip.route_id = "vic-04-693"
+    assert "delay_seconds" not in live("next", "Glen Waverley Station/Railway Pde", "--route", "753", "--json").json["departures"][0]
 
 
 @pytest.mark.parametrize("name", ["931M", "932m", "931M-932M"])

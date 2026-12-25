@@ -1,0 +1,200 @@
+namespace ptv.realtime
+
+/// Makes the timetable and the live feeds agree on which services there are, and returns how many
+/// went into the timetable.
+///
+/// Operators rename their trips from one timetable to the next, and they run services that PTV's
+/// timetable leaves out. A service that both have, under two names, gets the timetable's name. One
+/// that only a feed has goes into the timetable for the day it runs. Nothing changes the second time.
+pub fn Heard.join(mut h: Heard, mut t: ptv.pack.Timetable, zone: time.TimeZone) -> u64 {
+    let added: u64 = 0
+    for (network, now) in mut h.feeds { added += now.join(mut t, zone, network.clone()) }
+    added
+}
+
+/// Does what `Heard.join` does for one network. Vehicles go by the names that the trips here end up with.
+pub fn Snapshot.join(mut s: Snapshot, mut t: ptv.pack.Timetable, zone: time.TimeZone, network: str) -> u64 {
+    let modes = [m for m in ptv.feed.MODES if feed_for(m, .TripUpdates) is .Some(f) && f.network == network]
+    // The entries about each name: trips first, then vehicles.
+    let named: Map<str, Vec<u64>> = Map.new()
+    for i in 0..s.trips.len() + s.vehicles.len() {
+        let x = if i < s.trips.len() { s.trips[i].trip } else { s.vehicles[i - s.trips.len()].trip }
+        if !x.id.is_empty() { named.push_entry(x.id.clone(), i) }
+    }
+    let strange = [true for _ in 0..s.trips.len() + s.vehicles.len()]
+    // The services that a feed already mentions, by trip and day.
+    let known: Set<(u64, str)> = Set.new()
+    for p in 0..t.pattern_route.len() {
+        if !modes.contains(t.net.routes[t.pattern_route[p].to_u64()].mode) { continue }
+        for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+            let .Some(all) = named.lookup_bytes(ptv.lookup.source_id(t, x)) else { continue }
+            for i in all {
+                strange[i] = false
+                if i < s.trips.len() { known.insert((x, s.trips[i].trip.date.clone())) }
+            }
+        }
+    }
+
+    let added: u64 = 0
+    let stops: Map<str, u64> = Map.new()
+    // What a service that this feed renamed is called in the timetable, by its name and day.
+    let renamed: Map<(str, str), str> = Map.new()
+    for i in 0..s.trips.len() {
+        let x = s.trips[i].trip.clone()
+        if !strange[i] || x.id.is_empty() { continue }
+        let lines = lines_of(t.net, modes, x)
+        if same_service(t, lines, x, s.trips[i].calls, known) is .Some(trip) {
+            let name = std.text.from_utf8_lossy(ptv.lookup.source_id(t, trip))
+            known.insert((trip, x.date.clone()))
+            s.trips[i].trip.id = name.clone()
+            renamed.insert((x.id.clone(), x.date.clone()), name)
+            continue
+        }
+        if stops.is_empty() { for n in 0..t.net.stops.len() { if modes.contains(ptv.lookup.mode_of(t.net.stops[n].id)) { stops.insert(t.net.stops[n].id.clone(), n) } } }
+        if s.trips[i].add_to(mut t, zone, lines, stops) { added += 1 }
+    }
+    for i in 0..s.vehicles.len() {
+        let x = s.vehicles[i].trip.clone()
+        if !strange[s.trips.len() + i] || x.id.is_empty() { continue }
+        if renamed.get_view((x.id.clone(), x.date.clone())) is .Some(name) { s.vehicles[i].trip.id = name.to_owned(); continue }
+        if same_service(t, lines_of(t.net, modes, x), x, [], Set.new()) is .Some(trip) { s.vehicles[i].trip.id = std.text.from_utf8_lossy(ptv.lookup.source_id(t, trip)) }
+    }
+    added
+}
+
+/// The routes that a trip could be on. Bus feeds give the line's number, or only put it in the
+/// trip's name, as in `vic:19736:_:R:aus._736_21-736--1-Sun1-16356_20261226`.
+fn lines_of(t: ptv.pack.Network, modes: [u64], x: Trip) -> Vec<u64> {
+    let parts = x.id.split("_")
+    let number = if parts.find_index({ p => p.ends_with(":aus.") }) is .Some(i) && i + 1 < parts.len() { parts[i + 1].clone() } else { "" }
+    [r for r in 0..t.routes.len() if ptv.lookup.wanted(modes, t.routes[r].mode) && !ptv.lookup.is_replacement(t.routes[r]) && (is_called(t.routes[r], x.route) || is_called(t.routes[r], number))]
+}
+
+fn is_called(r: ptv.pack.Route, name: str) -> bool { !name.is_empty() && (r.short_name == name || ptv.pack.own_id(r.id) == name) }
+
+/// The timetable's service on one of these lines that starts when this one does and stops where it
+/// does. `.None` when that could be several.
+fn same_service(t: ptv.pack.Timetable, lines: [u64], x: Trip, calls: [CallUpdate], known: Set<(u64, str)>) -> Option<u64> {
+    let .Some(start) = ptv.feed.seconds(x.start_time) else { return .None }
+    let .Some(day) = ptv.clock.Day.parse(x.date) else { return .None }
+    let .Some(n) = ptv.lookup.covered(t.net, day) else { return .None }
+    let found: Option<u64> = .None
+    for p in 0..t.pattern_route.len() {
+        if !lines.any({ r => r == t.pattern_route[p].to_u64() }) { continue }
+        for trip in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+            if !t.runs(t.trip_service[trip].to_u64(), n) || ptv.lookup.call(t, p, trip, 0).departs != start || known.contains((trip, x.date.clone())) { continue }
+            if !makes(t, trip, calls) { continue }
+            if found is .Some(_) { return .None }
+            found = .Some(trip)
+        }
+    }
+    found
+}
+
+/// Whether a trip makes every one of these calls.
+fn makes(t: ptv.pack.Timetable, trip: u64, calls: [CallUpdate]) -> bool {
+    let own = ptv.lookup.calls(t, trip)
+    for u in calls { if !own.any({ c => u.is_for(t, c) }) { return false } }
+    true
+}
+
+/// Puts a service that only the feed has into the timetable, when the feed says where it goes and when.
+fn TripUpdate.add_to(mut u: TripUpdate, mut t: ptv.pack.Timetable, zone: time.TimeZone, lines: [u64], stops: Map<str, u64>) -> bool {
+    if u.trip.state is .Scheduled | .Canceled | .Deleted { return false }
+    let .Some(day) = ptv.clock.Day.parse(u.trip.date) else { return false }
+    let .Some(n) = ptv.lookup.covered(t.net, day) else { return false }
+    // Someone who looks at a service that has set out still needs to see where it came from.
+    if u.calls.is_empty() || (u.calls[0].sequence ?? 1) != 1 { return false }
+    // It won't stop at the stops that it skips, so they don't belong in its timetable.
+    let calls = [c.clone() for c in u.calls if !(c.state is .Skipped)]
+    if calls.len() < 2 { return false }
+
+    let best: Option<(u64, u64, Vec<u64>)> = .None
+    for r in lines {
+        let used = stops_on(t, r)
+        let here: Vec<u64> = []
+        let shared: u64 = 0
+        for c in calls {
+            let .Some(named) = stops.lookup("${t.net.routes[r].mode}:${c.stop}") else { break }
+            let stop = named
+            // The feed can name a station, and riders board at the platform that the line uses there.
+            if !used.contains(named) { for x in used { if ptv.lookup.listed(t.net, x) == named { stop = x; break } } }
+            if used.contains(stop) { shared += 1 }
+            here.push(stop)
+        }
+        if here.len() < calls.len() || shared == 0 || (best is .Some(b) && b.0 >= shared) { continue }
+        best = .Some((shared, r, here))
+    }
+    let .Some((_, route, here)) = best else { return false }
+
+    let start = ptv.clock.service_start(zone, day)
+    let times: Vec<i64> = []
+    for i in 0..calls.len() {
+        let (arrives, departs) = (calls[i].arrives.planned(), calls[i].departs.planned())
+        if arrives is .None && departs is .None { return false }
+        // Feeds round to the minute, so a service can seem to leave before it gets there.
+        let earliest = if i == 0 { std.i64.MIN } else { times[times.len() - 1] }
+        let gets_in = std.num.max(earliest, (if i == 0 { departs } else { arrives }) ?? arrives ?? departs ?? 0)
+        times.push(gets_in)
+        times.push(std.num.max(gets_in, departs ?? gets_in))
+    }
+    let first = times[0] - start
+    if first < 0 || times[times.len() - 1] - start > ptv.feed.LAST_SECOND.to_i64() { return false }
+
+    let sign = sign_to(mut t, route, here[here.len() - 1], if u.trip.id.contains(":R:") { 1 } else { 0 })
+    let service = service_on(mut t, n)
+    t.pattern_route.push(route.to_u32())
+    for i in 0..here.len() {
+        // Nobody gets off at the first stop or on at the last.
+        let (pickup, drop_off): (u32, u32) = (if i + 1 == here.len() { 1 } else { 0 }, if i == 0 { 1 } else { 0 })
+        t.calls.push(here[i].to_u32() << 4 | pickup << 2 | drop_off)
+    }
+    t.calls_from.push(t.calls.len().to_u32())
+    for at in times { t.times.push((at - times[0]).to_u32()) }
+    t.times_from.push(t.times.len().to_u32())
+    t.trip_start.push(first.to_u32())
+    t.trip_profile.push((t.times_from.len() - 2).to_u32())
+    t.trip_service.push(service.to_u32())
+    t.trip_sign.push(sign.to_u32())
+    let id: [u8] = u.trip.id
+    for c in id { t.trip_ids.push(c) }
+    t.trip_id_from.push(t.trip_ids.len().to_u32())
+    t.trips_from.push(t.trip_start.len().to_u32())
+
+    u.calls = [CallUpdate { stop: ptv.pack.own_id(t.net.stops[here[i]].id), sequence: .Some(i + 1), ..calls[i].clone() } for i in 0..calls.len()]
+    true
+}
+
+fn Event.planned(e: Event) -> Option<i64> { if e.at is .Some(at) { .Some(at - (e.delay ?? 0)) } else { .None } }
+
+/// Every stop that a route's timetabled trips use.
+fn stops_on(t: ptv.pack.Timetable, route: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in 0..t.pattern_route.len() {
+        if t.pattern_route[p].to_u64() != route { continue }
+        for c in t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()] { if !out.contains((c >> 4).to_u64()) { out.push((c >> 4).to_u64()) } }
+    }
+    out
+}
+
+/// The sign on the line's timetabled services that end at the same stop, or one that names it.
+fn sign_to(mut t: ptv.pack.Timetable, route: u64, last: u64, direction: u64) -> u64 {
+    let end = ptv.lookup.listed(t.net, last)
+    for p in 0..t.pattern_route.len() {
+        if t.pattern_route[p].to_u64() != route || t.trips_from[p] == t.trips_from[p + 1] { continue }
+        if ptv.lookup.listed(t.net, (t.calls[t.calls_from[p + 1].to_u64() - 1] >> 4).to_u64()) == end { return t.trip_sign[t.trips_from[p].to_u64()].to_u64() }
+    }
+    t.signs.push(ptv.pack.Sign { headsign: t.net.stops[end].name.clone(), direction })
+    t.signs.len() - 1
+}
+
+/// A service that runs on one day of the timetable and no other.
+fn service_on(mut t: ptv.pack.Timetable, day: u64) -> u64 {
+    let name = "live:$day"
+    if t.service_ids.find_index({ s => s == name }) is .Some(i) { return i }
+    let row = t.service_days.len()
+    for _ in 0..t.day_words() { t.service_days.push(0) }
+    t.service_days[row + day / 64] |= 1 << (day % 64)
+    t.service_ids.push(name)
+    t.service_ids.len() - 1
+}

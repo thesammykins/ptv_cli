@@ -92,7 +92,14 @@ pub fn Bulletin.about(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, j
         }
         legs.push(move x)
     }
-    Choice { j: j.clone(), legs }
+    let mine = j.clone()
+    // When the first service runs early, the rider has to set out sooner to be there for it.
+    if j.legs.find_index({ l => l is .Ride(_) }) is .Some(first) && first > 0 {
+        let early = std.num.min(0, legs[first].on ?? 0)
+        for i in 0..first { if j.legs[i] is .Walk(w) { mine.legs[i] = .Walk(ptv.plan.Walk { depart: w.depart + early, arrive: w.arrive + early, ..w }) } }
+        mine.depart += early
+    }
+    Choice { j: mine, legs }
 }
 
 /// The notices about a trip, each once.

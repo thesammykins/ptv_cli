@@ -174,23 +174,41 @@ fn vehicle(o: Options, a: VehicleArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
     if a.scan_routes > MOST_SCANNED { fail Failed { why: "--scan-routes must be between 0 and $MOST_SCANNED" } }
     let zone = melbourne()?
     let s = Settings.load(o)?
-    let api = s.api()?
-    let line: Option<ptv.api.Route> = if a.route is .Some(name) { .Some(one_api_line(api.ask<ptv.api.Routes>("/v3/routes", [])?.routes, "", name)?) } else { .None }
+    let key = s.open_data()
+    let hinted = a.stop is .Some(_) || a.route is .Some(_) || a.scan_routes > 0
+    let warnings: Vec<str> = []
     let found: Option<VehiclePage> = .None
-    if a.stop is .Some(stop) { found = at_stop(o, api, query, stop.trim(), line)? }
-    if found is .None && a.stop is .None && line is .Some(r) { found = on_routes(api, query, [r.clone()])? }
-    if found is .None && a.scan_routes > 0 { found = on_routes(api, query, limited(api.ask<ptv.api.Routes>("/v3/routes", mode_query(API_MODES))?.routes, a.scan_routes))? }
-    // A run at the stop would have matched already, and one anywhere else isn't what was seen.
-    if found is .None && (a.stop is .None || a.scan_routes > 0) { found = on_run(api, query, line)? }
-    let page = found ?? VehiclePage { query: query.clone(), warnings: if a.stop is .Some(_) && a.scan_routes == 0 {
-        ["PTV doesn't list this vehicle at that stop now or earlier; --scan-routes looks further"]
-    } else if line is .Some(_) {
-        ["PTV doesn't name this vehicle on that route; --stop looks at the departures from one stop"]
-    } else {
-        ["PTV can't look a vehicle up by its number; say where it was seen with --stop or --route"]
-    } }
-    page.find_next_stop(api)
-    page.add_live(s)
+    // The live feeds go by the number on the vehicle, so they need no hint about where it is.
+    if !hinted && key is .Some(k) { found = on_the_road(o, zone, k, query, LIVE_MODES, mut warnings) }
+    let modes = LIVE_MODES.to_vec()
+    if found is .None {
+        let api: Option<Api> = if hinted || key is .None { .Some(s.api()?) } else { s.api_if_set()? }
+        if api is .Some(x) {
+            let line: Option<ptv.api.Route> = if a.route is .Some(name) { .Some(one_api_line(x.ask<ptv.api.Routes>("/v3/routes", [])?.routes, "", name)?) } else { .None }
+            if line is .Some(r) { modes = live_modes(r.route_type) }
+            if a.stop is .Some(stop) { found = at_stop(o, x, query, stop.trim(), line)? }
+            if found is .None && a.stop is .None && line is .Some(r) { found = on_routes(x, query, [r.clone()])? }
+            if found is .None && a.scan_routes > 0 { found = on_routes(x, query, limited(x.ask<ptv.api.Routes>("/v3/routes", mode_query(API_MODES))?.routes, a.scan_routes))? }
+            // A run at the stop would have matched already, and one anywhere else isn't what was seen.
+            if found is .None && (a.stop is .None || a.scan_routes > 0) { found = on_run(x, query, line)? }
+            if found is .Some(p) {
+                let page = p.clone()
+                page.find_next_stop(x)
+                page.add_live(zone, key)
+                found = .Some(page)
+            }
+        }
+    }
+    if found is .None && hinted {
+        let missed = if a.stop is .Some(_) && a.scan_routes == 0 { "PTV doesn't list this vehicle at that stop now or earlier; --scan-routes looks further" } else if a.route is .Some(_) { "PTV doesn't name this vehicle on that route; --stop looks at the departures from one stop" } else { "PTV doesn't name this vehicle on those routes" }
+        warnings.push(missed)
+        if key is .Some(k) { found = on_the_road(o, zone, k, query, modes, mut warnings) }
+    }
+    if found is .None {
+        if key is .None { warnings.push("live vehicle positions need an Open Data key; run 'ptv auth opendata login'") } else if !hinted { warnings.push("no live feed has a vehicle with this number now; if it's running, say where it was seen with --stop or --route") }
+    }
+    let page = found ?? VehiclePage { query: query.clone() }
+    for w in warnings { page.warnings.push(w.clone()) }
     for w in page.warnings { note(w) }
     if o.json { print_json(page)? } else { print(page.text(zone))? }
     // Scripts read the result above, and the exit code says that there was no vehicle in it.
@@ -376,43 +394,133 @@ fn VehiclePage.find_next_stop(mut p: VehiclePage, api: Api) needs { std.sys.Cloc
     if p.position is .None { p.position_source = "next stop estimate" }
 }
 
-/// Adds the vehicle's place in a live feed, found by the label that riders can see.
-fn VehiclePage.add_live(mut p: VehiclePage, s: Settings) needs { std.sys.Env, std.sys.Clock, std.sys.Process } {
-    let lost = p.matched_by == "none"
-    let label = if lost { p.query.clone() } else { p.public_label.clone() }
-    if label.is_empty() { p.warnings.push("PTV doesn't say which vehicle is on this run, so its live position is unknown"); return () }
-    let modes: Vec<u64> = match p.route_type { .Some(0) => [2], .Some(1) => [3], .Some(2) => [4], .Some(3) => [1], .Some(_) => return (), .None => [2, 3, 4, 1] }
-    let .Some(key) = s.open_data() else {
-        if lost { p.warnings.push("live vehicle positions need an Open Data key; run 'ptv auth opendata login'") }
-        return ()
-    }
+/// Trains, trams, buses and V/Line, which each have a feed of vehicles.
+const LIVE_MODES: [u64; 4] = [2, 3, 4, 1]
+
+/// The timetable's modes for one of the API's.
+fn live_modes(route_type: i64) -> Vec<u64> { match route_type { 0 => [2], 1 => [3], 2 | 4 => [4], _ => [1] } }
+
+/// A vehicle as a live feed has it.
+struct Spotted {
+    feed: ptv.realtime.Feed
+    live: Live
+    /// Its place in `live`.
+    at: u64
+    /// How well its number fits what was asked for, best first.
+    fit: u64
+}
+
+/// Looks in the live feeds for every vehicle with this number, one for each feed, best fit first.
+fn spot(zone: time.TimeZone, key: str, modes: [u64], number: str, mut warnings: Vec<str>) -> Vec<Spotted> needs { std.sys.Clock, std.sys.Process } {
     let feeds = ptv.realtime.feeds_for(modes, .VehiclePositions)
     let asks = [live_question(key, f) for f in feeds]
     let answers = fetch_all(asks)
+    let out: Vec<Spotted> = []
     for i in 0..feeds.len() {
-        let l = try { hear(feeds[i], answered(answers[i])?, now())? } catch { Failed { why } => { p.warnings.push("live vehicle positions are missing: $why"); continue } }
-        // Several vehicles can wear one label, so take the one heard from last.
-        let latest: Option<u64> = .None
+        let l = try { hear(feeds[i], answered(answers[i])?, now())? } catch { Failed { why } => { warnings.push("live vehicle positions are missing: $why"); continue } }
+        // A vehicle stays in the feed on trips that it has finished, and is there early on its next one.
+        let best: Option<((u64, i64, i64), u64)> = .None
         for j in 0..l.now.vehicles.len() {
-            if !is_named(l.now.vehicles[j].label, label) { continue }
-            if latest is .Some(k) && (l.now.vehicles[k].at ?? 0) >= (l.now.vehicles[j].at ?? 0) { continue }
-            latest = .Some(j)
+            let v = l.now.vehicles[j]
+            let .Some(fit) = how_named(feeds[i].network, v.number, number) else { continue }
+            let since = l.fetched - starts(zone, v.trip)
+            let rank = (fit, 0 - (v.at ?? 0), if since < 0 { DAY - since } else { since })
+            if best is .Some(b) && b.0 <= rank { continue }
+            best = .Some((rank, j))
         }
-        let .Some(j) = latest else { continue }
-        let v = l.now.vehicles[j]
-        p.gtfs_realtime = .Some(vehicle_live(feeds[i], l, v))
-        if p.public_label.is_empty() { p.public_label = tidy(v.label) }
-        if lost {
-            let mode: i64 = match feeds[i].network { "metro" => 0, "tram" => 1, "bus" => 2, _ => 3 }
-            p.matched_by = "gtfs_realtime.public_label"
-            p.route_type = .Some(mode)
-            p.mode = api_mode_name(mode)
-            p.service_state = both_seen(l, v).name()
-            p.status = v.status.clone()
-            p.warnings = []
-        }
+        if best is .Some(b) { out.push(Spotted { feed: feeds[i].clone(), live: move l, at: b.1, fit: b.0.0 }) }
+    }
+    out.sort_by { a, b => a.fit.cmp(b.fit) }
+    out
+}
+
+/// When a trip in a live feed sets out.
+fn starts(zone: time.TimeZone, x: ptv.realtime.Trip) -> i64 {
+    let .Some(day) = ptv.clock.Day.parse(x.date) else { return 0 }
+    ptv.clock.service_start(zone, day) + (ptv.feed.seconds(x.start_time) ?? 0).to_i64()
+}
+
+/// 0 for a vehicle's whole number, 1 for a carriage of it, and 2 for a V/Line number without its
+/// letter or another carriage of the same train. `.None` when it's some other vehicle.
+fn how_named(network: str, name: str, query: str) -> Option<u64> {
+    if std.text.eq_fold(name.trim(), query) { return .Some(0) }
+    if is_named(name, query) { return .Some(1) }
+    if network == "vline" && !name.is_empty() && is_same_train(std.text.upper(name), std.text.upper(query)) { .Some(2) } else { .None }
+}
+
+/// Whether two V/Line numbers are on one train. The feed names one carriage of three, and V1274 runs
+/// with 1174 and 1374. Carriages 15xx and 13xx are both the middle one.
+fn is_same_train(name: str, query: str) -> bool {
+    let number = name[1..].clone()
+    let asked = if query.starts_with(name[..1]) { query[1..].clone() } else { query.clone() }
+    if number == asked { return true }
+    name.starts_with("V") && is_vlocity(number) && is_vlocity(asked) && number[..1] == asked[..1] && number[2..] == asked[2..]
+}
+
+fn is_vlocity(number: str) -> bool { number.len() == 4 && ptv.clock.digits(number) is .Some(n) && (n / 1_000 == 1 || n / 1_000 == 2) && [1i64, 2, 3, 5].any({ kind => kind == n / 100 % 10 }) }
+
+/// The vehicle with this number in the live feeds, with its line, sign and next stop from the timetable.
+fn on_the_road(o: Options, zone: time.TimeZone, key: str, query: str, modes: [u64], mut warnings: Vec<str>) -> Option<VehiclePage> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let all = spot(zone, key, modes, query, mut warnings)
+    if all.is_empty() { return .None }
+    let f = all[0].feed.clone()
+    let l = all[0].live
+    let v = l.now.vehicles[all[0].at].clone()
+    let mode: i64 = match f.network { "metro" => 0, "tram" => 1, "bus" => 2, _ => 3 }
+    let p = VehiclePage {
+        query: query.clone(), matched_by: "gtfs_realtime.public_label", route_type: .Some(mode), mode: api_mode_name(mode), service_state: both_seen(l, v).name()
+        status: v.status.clone(), public_label: tidy(v.number), gtfs_realtime: .Some(vehicle_live(f, l, v))
+    }
+    for x in all.view_of()[1..] { warnings.push("${tidy(x.live.now.vehicles[x.at].number)} on ${x.feed.title.replace(" vehicle positions", "")} fits that number too") }
+    p.add_trip(o, zone, key, f, v, l.fetched)
+    .Some(p)
+}
+
+/// Adds the line, the sign and the next stop of the trip that a vehicle is on.
+fn VehiclePage.add_trip(mut p: VehiclePage, o: Options, zone: time.TimeZone, key: str, f: ptv.realtime.Feed, v: ptv.realtime.Vehicle, at: i64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let d = try { open(o)? } catch { Failed { why } => { p.warnings.push("its line and next stop are unknown: $why"); return () } }
+    let times = [x.clone() for x in ptv.realtime.FEEDS if x.network == f.network && x.kind is .TripUpdates]
+    let radio = Radio.of(times, fetch_all([live_question(key, times[0])]))
+    for w in radio.warnings { p.warnings.push(w.clone()) }
+    let now = if radio.heard.feeds.is_empty() { ptv.realtime.nothing() } else { radio.heard.feeds[0].1.clone() }
+    now.vehicles = [v.clone()]
+    let _ = now.join(mut d.t, zone, f.network)
+    let found: Option<u64> = .None
+    for m in ptv.feed.MODES { if found is .None && ptv.realtime.feed_for(m, .TripUpdates) is .Some(x) && x.network == f.network { found = ptv.lookup.trip_called(d.t, "$m:${now.vehicles[0].trip.id}") } }
+    let (.Some(trip), .Some(day)) = (found, ptv.clock.Day.parse(v.trip.date)) else {
+        p.warnings.push("the timetable doesn't have its trip, so its line and next stop are unknown")
         return ()
     }
+    let r = ptv.lookup.route_of(d.t, trip)
+    // V/Line gives several lines one short name, and Metro's long name says the short one again.
+    p.route = match r.mode { 1 | 5 => r.long_name.clone(), 2 => ptv.lookup.line_name(r), _ => "${r.short_name} ${r.long_name}".trim() }
+    let start = ptv.clock.service_start(zone, day)
+    let calls = ptv.lookup.calls(d.t, trip)
+    let expected: Vec<ptv.realtime.Expected> = if now.trip(d.t, trip, v.trip.date) is .Some(u) { u.expected(d.t, trip, start) } else { [] }
+    let next = calls.len() - 1
+    for c in calls {
+        let due = start + c.departs.to_i64()
+        let live = if expected.is_empty() { Option.None<i64> } else { expected[c.index].at }
+        if !expected.is_empty() && expected[c.index].state is .Skipped { continue }
+        if (live ?? due) < at { continue }
+        let s = d.t.net.stops[ptv.lookup.listed(d.t.net, c.stop)]
+        let number = ptv_number(s).to_i64()
+        p.next_stop = .Some(VehicleStop {
+            stop_id: number, ptv_stop_id: number, stop_name: s.name.clone(), stop_latitude: if s.at is .Some(g) { .Some(g.lat) } else { .None }, stop_longitude: if s.at is .Some(g) { .Some(g.lon) } else { .None }
+            scheduled_departure_utc: utc(due), estimated_departure_utc: if live is .Some(n) { utc(n) } else { "" }, departure_sequence: .Some((c.index + 1).to_i64())
+        })
+        next = c.index
+        break
+    }
+    p.destination = ptv.lookup.sign_from(d.t, trip, next)
+}
+
+/// Adds where a vehicle that the API knows is, from the live feeds.
+fn VehiclePage.add_live(mut p: VehiclePage, zone: time.TimeZone, key: Option<str>) needs { std.sys.Clock, std.sys.Process } {
+    let .Some(k) = key else { return () }
+    if p.public_label.is_empty() { p.warnings.push("PTV doesn't say which vehicle is on this run, so its live position is unknown"); return () }
+    let found = spot(zone, k, live_modes(p.route_type ?? 0), p.public_label, mut p.warnings)
+    if !found.is_empty() { p.gtfs_realtime = .Some(vehicle_live(found[0].feed, found[0].live, found[0].live.now.vehicles[found[0].at])) }
 }
 
 /// How far to trust a vehicle's place, which can be older than the feed it is in.
@@ -422,7 +530,7 @@ fn vehicle_live(f: ptv.realtime.Feed, l: Live, v: ptv.realtime.Vehicle) -> Vehic
     let observed = if v.at is .Some(at) { utc(at) } else { "" }
     VehicleLive {
         source: f.title.clone(), entity_id: v.entity.clone(), feed_entity_id: v.entity.clone(), trip_id: v.trip.id.clone(), static_gtfs_trip_id: v.trip.id.clone(), gtfs_trip_id: v.trip.id.clone()
-        route_id: v.trip.route.clone(), gtfs_route_id: v.trip.route.clone(), start_date: v.trip.date.clone(), start_time: v.trip.start_time.clone(), public_label: tidy(v.label), license_plate: tidy(v.plate)
+        route_id: v.trip.route.clone(), gtfs_route_id: v.trip.route.clone(), start_date: v.trip.date.clone(), start_time: v.trip.start_time.clone(), public_label: tidy(v.number), license_plate: tidy(v.plate)
         stop_id: v.stop.clone(), gtfs_stop_id: v.stop.clone(), current_status: v.status.clone(), occupancy_status: v.occupancy.clone()
         observation_state: both_seen(l, v).name(), observed_at: observed.clone(), age_seconds: if v.at is .Some(at) { .Some(l.fetched - at) } else { .None }
         feed_state: seen(l.now.at, l.fetched).name(), feed_observed_at: if l.now.at is .Some(at) { utc(at) } else { "" }, feed_age_seconds: l.age().age_seconds

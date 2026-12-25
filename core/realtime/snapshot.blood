@@ -64,8 +64,9 @@ pub fn CallState.name(s: CallState) -> str { match s { .Scheduled => "SCHEDULED"
 pub struct Vehicle {
     pub entity: str
     pub trip: Trip
-    /// What is painted on it. The feed's own ID for the vehicle is internal, so it isn't read.
-    pub label: str
+    /// What is painted on it: a bus's plate, a tram's number, or a train's carriages, such as `9001M-9901M`.
+    /// It's the feed's ID for the vehicle. The feed's label is empty, or the class of a tram.
+    pub number: str
     pub plate: str
     pub stop: str
     /// `INCOMING_AT`, `STOPPED_AT` or `IN_TRANSIT_TO`, or empty.
@@ -103,9 +104,12 @@ pub struct Affected {
     pub trip: str
 }
 
+/// What a feed says when it says nothing.
+pub fn nothing() -> Snapshot { Snapshot { version: "", full: true, at: .None, entities: 0, deleted: 0, trips: [], vehicles: [], alerts: [] } }
+
 /// Reads a GTFS Realtime feed.
 pub fn read(bytes: [u8]) -> Snapshot fails { Broken } {
-    let s = Snapshot { version: "", full: true, at: .None, entities: 0, deleted: 0, trips: [], vehicles: [], alerts: [] }
+    let s = nothing()
     let r = std.bytes.Reader.new(bytes)
     let headed = false
     while next_field(mut r)? is .Some(f) {
@@ -222,7 +226,7 @@ fn event(r: std.bytes.Reader) -> Event fails { Broken } {
 fn vehicle(r: std.bytes.Reader, entity: str) -> Vehicle fails { Broken } {
     let rest = r
     let v = Vehicle {
-        entity: entity.clone(), trip: no_trip(), label: "", plate: "", stop: "", status: "", occupancy: "", at: .None
+        entity: entity.clone(), trip: no_trip(), number: "", plate: "", stop: "", status: "", occupancy: "", at: .None
         latitude: .None, longitude: .None, bearing: .None, speed: .None
     }
     while next_field(mut rest)? is .Some(f) {
@@ -234,7 +238,8 @@ fn vehicle(r: std.bytes.Reader, entity: str) -> Vehicle fails { Broken } {
                     match p.number {
                         1 => v.latitude = p.value.float()?
                         2 => v.longitude = p.value.float()?
-                        3 => v.bearing = p.value.float()?
+                        // Metro counts anticlockwise from north as below zero.
+                        3 => v.bearing = if p.value.float()? is .Some(b) { .Some(b - (b / 360.0).floor() * 360.0) } else { .None }
                         5 => v.speed = p.value.float()?
                         _ => {}
                     }
@@ -247,7 +252,11 @@ fn vehicle(r: std.bytes.Reader, entity: str) -> Vehicle fails { Broken } {
                 let painted = f.value.inside()?
                 while next_field(mut painted)? is .Some(p) {
                     match p.number {
-                        2 => v.label = p.value.text()?
+                        1 => {
+                            v.number = p.value.text()?
+                            // Metro writes `train` and a number of its own when it doesn't know the carriages.
+                            if v.number.starts_with("train") { v.number = "" }
+                        }
                         3 => v.plate = p.value.text()?
                         _ => {}
                     }

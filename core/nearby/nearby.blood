@@ -73,15 +73,17 @@ struct Found {
 /// right after it. Each way lists `most` departures that still run, or for those buses every one at
 /// `most` different times, because several leave together for different stations. `hear` gives the
 /// latest from a live feed, and is asked once for each network close by.
-pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, metres: f64, now: i64, ahead: i64, most: u64, notices: [ptv.trips.Notified], hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Line> {
+pub fn lines(mut t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, metres: f64, now: i64, ahead: i64, most: u64, notices: [ptv.trips.Notified], hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Line> {
     let close = ptv.lookup.near(t.net, at, [], metres)
     let ranks: Map<u64, u64> = Map.new()
     for i in 0..close.len() { ranks.insert(close[i].0, i) }
+    let heard = ptv.realtime.Heard { feeds: [] }
+    let modes = [ptv.lookup.mode_of(t.net.stops[c.0].id) for c in close]
+    heard.listen(mut t, zone, modes, hear)
 
     let found: Vec<Found> = []
     let all: Vec<Line> = []
     let numbers: Map<str, u64> = Map.new()
-    let modes: Vec<u64> = []
     let days = [(d, ptv.lookup.covered(t.net, d), ptv.clock.service_start(zone, d)) for d in [ptv.clock.day_of(zone, now).plus(-1), ptv.clock.day_of(zone, now), ptv.clock.day_of(zone, now).plus(1)]]
     for p in 0..t.pattern_route.len() {
         let calls = t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()]
@@ -107,14 +109,11 @@ pub fn lines(t: ptv.pack.Timetable, zone: time.TimeZone, at: ptv.pack.Point, met
                 let name = "${r.mode}/${ptv.lookup.is_replacement(r)}/${ptv.lookup.line_name(r)}"
                 let line = numbers.lookup(name) ?? all.len()
                 if line == all.len() { numbers.insert(move name, line); all.push(Line { route, ways: [], notices: [] }) }
-                if !modes.contains(r.mode) { modes.push(r.mode) }
                 found.push(Found { line, direction: t.signs[t.trip_sign[x].to_u64()].direction, rank, due: Due { call: c, day, leaves, late: .None, gone: .None }, bus: .None })
             }
         }
     }
 
-    let heard = ptv.realtime.Heard { feeds: [] }
-    heard.listen(modes, hear)
     for i in 0..found.len() {
         let due = found[i].due.clone()
         found[i].bus = bus_instead(t, zone, notices, due)

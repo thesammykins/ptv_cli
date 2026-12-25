@@ -70,7 +70,7 @@ information, and neither replaces the other.
 | `lines`, `stops`, `trip` | The timetable | | |
 | `disruptions` | | Trains and trams | Every mode |
 | `gtfs realtime` | The list of feeds | What is in each feed | |
-| `vehicle` | | Adds the live position | Needed |
+| `vehicle` | | Finds it by its number | Needed for `--stop` and `--route` |
 | `train`, `tram`, `bus`, `vline`, `fare` | | | Needed |
 
 **Timetable API.** Ask PTV for a developer ID and key: see the
@@ -116,7 +116,7 @@ ptv lines        List lines, or show one (lines show 109)
 ptv stops        Find stops near a place (stops near) or on a line (stops on)
 ptv station      Show facilities and platforms
 ptv disruptions  Show current and planned disruptions
-ptv vehicle      Find a train or tram by its number
+ptv vehicle      Find a train, tram or bus by its number
 ptv train        Lines, stops, departures and disruptions for trains
 ptv tram         The same for trams
 ptv bus          The same for buses
@@ -176,19 +176,26 @@ when nothing else works, or when a walk of up to 30 minutes saves more than 30.
 ### Finding a vehicle
 
 ```sh
+ptv vehicle 9069M      # any carriage of a Metro train
+ptv vehicle 6059       # a tram
+ptv vehicle BS11XY     # a bus, by its plate
+ptv vehicle V1274      # any carriage of a V/Line train
+```
+
+With an Open Data key, `ptv` looks through the live positions of everything that is
+running, and says what line it's on, where it's going and its next stop. When a tram
+and a V/Line train share a number, put the V in front to get the train.
+
+With Timetable API credentials you can also say where you saw it, which finds
+vehicles that were there earlier:
+
+```sh
 ptv vehicle 243M --route Frankston --stop Mordialloc
-ptv vehicle 6059 --stop "Melbourne Central Station"
 ptv vehicle 243M --scan-routes 20    # slower: looks through 20 lines
 ```
 
-PTV can't be asked for a vehicle directly, so `--stop` and `--route` tell `ptv`
-where to look. A train can be named by any of its carriages. You can also give
-PTV's `run_ref`.
-
-Buses and V/Line trains can't be found by number, because PTV's API doesn't name
-them and the live feeds leave their public number blank. A vehicle that is out of
-service won't appear either. `last_spotted` means the vehicle was in earlier
-departures from that stop and isn't in the coming ones.
+`last_spotted` means the vehicle was in earlier departures from that stop and isn't
+in the coming ones. These credentials let you give PTV's `run_ref` too.
 
 ## The timetable
 

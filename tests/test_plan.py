@@ -160,6 +160,23 @@ def test_live_delays(live, news):
     assert "3 min late" in live("plan", GWY, RMD).out
 
 
+def test_a_first_train_that_is_early(live, news):
+    """It's no use walking to the station for a train that has gone."""
+    walk = ("-37.8815,145.1660", RMD)  # 7 minutes from the platform
+    first = lambda r: [(leg["depart"][11:16], leg["arrive"][11:16]) for leg in r.json["options"][0]["legs"][:2]]
+    [setting_out, train] = first(news(*walk, "--depart", "08:20"))
+    minutes = (dt.datetime.strptime(train[0], "%H:%M") - dt.datetime.strptime(setting_out[0], "%H:%M")).seconds // 60
+    assert train == ("08:30", "08:57") and minutes < 10
+    live.site.live.trip("metro", "02-GWY--1-U-0830", TODAY, [(1, "11501", None, -120)])
+    r = news(*walk, "--depart", "08:20")
+    [sooner, train] = first(r)
+    assert train == ("08:30", "08:57") and r.json["depart"][11:16] == sooner[0]
+    assert dt.datetime.strptime(setting_out[0], "%H:%M") - dt.datetime.strptime(sooner[0], "%H:%M") == dt.timedelta(minutes=2)
+    # Leaving any later than that misses it.
+    r = news(*walk, "--depart", setting_out[0])
+    assert first(r)[1] == ("08:50", "09:17") and "The 08:30 train is leaving early, so you'd miss it." in r.err
+
+
 def test_a_cancelled_train(live, news):
     live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, state=3)
     r = news(GWY, RMD)
@@ -477,6 +494,20 @@ def test_without_the_live_services_there_is_still_a_trip(live, news, broken):
         live.site.api.fail = 500
     r = news(GWY, RMD)
     assert told(r.json) == ["08:10 Glen Waverley 08:37"] and r.json["warnings"]
+
+
+def test_a_bus_that_only_the_live_feed_has(live, news):
+    """Without it, the quick way there leaves 1 minute to change."""
+    assert trips(news(*BUSES)) == [["08:15 688 09:25"], ["08:19 753 08:43", "08:44 693 09:13"]]
+    live.site.live.extra("bus", "vic:21753:_:H:aus._753_21-753--1-Sun1-7_20261224", TODAY, [("5001", 8 * 60 + 9, 0), ("5002", 8 * 60 + 33, 0)])
+    # The direct bus is still worth showing, because it has no changes and gets in 12 minutes later.
+    assert trips(news(*BUSES)) == [["08:09 753 08:33", "08:44 693 09:13"], ["08:15 688 09:25"]]
+
+
+def test_a_network_that_the_trip_doesnt_use(live, news):
+    """The buses outside the station matter only if one is worth taking."""
+    live.site.live.down = {"bus"}
+    assert not [w for w in news("-37.8793,145.1626", RMD).json.get("warnings", []) if "bus" in w]
 
 
 def test_no_notice_is_no_news(ptv, plan):

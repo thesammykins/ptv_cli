@@ -19,9 +19,9 @@ const WORTH_A_CHANGE: i64 = 5 * MINUTE
 
 /// Checks a trip that the rider has set out on, and finds other ways to get to `to` when it no longer
 /// works. `hear` is as for `choose`.
-pub fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, to: [ptv.plan.Access], now: i64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Option<Rescue> fails { ptv.plan.NotCovered } {
+pub fn rescue(mut t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, to: [ptv.plan.Access], now: i64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Option<Rescue> fails { ptv.plan.NotCovered } {
     let modes: Vec<u64> = [ptv.lookup.route_of(t, r.trip).mode for r in rides(j)]
-    news.heard.listen(modes, hear)
+    news.heard.listen(mut t, zone, modes, hear)
     let c = news.about(t, zone, j)
     // The ride they're on or the next one, the ride before that and when it got in, and the walk between them.
     let next: Option<(u64, ptv.plan.Ride)> = .None
@@ -54,7 +54,7 @@ pub fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, t
         ahead.legs[0] = .Ride(ptv.plan.Ride { on: here, depart: start + calls[here].departs.to_i64(), stay: true, ..r })
     }
     let lost = news.about(t, zone, ahead)
-    let .Some(why) = lost.trouble(.None, 0) else { return .None }
+    let .Some(why) = lost.trouble(.None, .None, 0) else { return .None }
 
     let q = ptv.plan.Query { from: [], to: to.to_vec(), when: .LeaveAt(now), on_request: false }
     if aboard { q.aboard = .Some(ptv.plan.OnBoard { ride: r, anywhere: true }) } else {
@@ -62,14 +62,14 @@ pub fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, t
         let left = if before is .Some(_) { ready - now } else { std.num.min(walk, leaves - now) }
         q.from = [ptv.plan.Access { stop: calls[r.on].stop, seconds: std.num.max(left, 0).to_u32() }]
     }
-    let out = ways(t, zone, q, now, mut news, hear)?
+    let out = ways(mut t, zone, q, now, mut news, hear)?
     let leg = lost.leg_of(why)
     let asked: Vec<ptv.realtime.Feed> = []
-    let bused = if lost.is_bused(why, leg) { by_bus(t, zone, q, lost, leg, out, mut news, mut asked, hear)? } else { Option.None<Bused> }
+    let bused = if lost.is_bused(why, leg) { by_bus(mut t, zone, q, lost, leg, out, mut news, mut asked, hear)? } else { Option.None<Bused> }
     // They may want to get off where they meant to, whatever comes after.
     if aboard && !(why.service().0.trip == r.trip) {
         q.aboard = .Some(ptv.plan.OnBoard { ride: r, anywhere: false })
-        let meant = ways(t, zone, q, now, mut news, hear)?
+        let meant = ways(mut t, zone, q, now, mut news, hear)?
         // Another stop has to be better than that one.
         if !meant.is_empty() { let all: Vec<Choice> = [meant[0].clone()]; all.append_move(out); out = all }
     }
@@ -80,12 +80,13 @@ pub fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, t
     .Some(Rescue { why, last: is_last(t, why.service().0), ways: kept, bused })
 }
 
-fn ways(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, now: i64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Choice> fails { ptv.plan.NotCovered } {
+fn ways(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, now: i64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Choice> fails { ptv.plan.NotCovered } {
     // The timetable alone has the rider somewhere else.
     let told = q.clone()
     news.heard.tell(t, zone, mut told)
     news.stop(t, zone, now, mut told)
-    choose(t, zone, told, ptv.plan.plan(t, zone, told)?, mut news, hear)?.choices
+    let found = ptv.plan.plan(t, zone, told)?
+    choose(mut t, zone, told, move found, mut news, hear)?.choices
 }
 
 fn rides(j: ptv.plan.Journey) -> Vec<ptv.plan.Ride> {

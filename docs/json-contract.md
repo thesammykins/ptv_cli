@@ -43,7 +43,7 @@ Matching strings do not make identifiers interchangeable.
 | `gtfs_stop_id`, `gtfs_trip_id`, `gtfs_route_id`, `gtfs_block_id` | static GTFS source identifier, with the feed folder in front, as in `2:vic:rail:FSS` |
 | `v3_static_snapshot` | reviewed, generated PTV Timetable API v3 enrichment data bundled with the binary |
 | `feed_entity_id` | GTFS Realtime `FeedEntity.id` |
-| `public_label` | public vehicle label used for user identity and GTFS-R matching |
+| `public_label` | the number on the vehicle: a bus's plate, a tram's number, a V/Line carriage such as `V1274`, or a Metro train's carriages such as `9069M-9969M` |
 | `ptv_vehicle_descriptor_id` | public descriptor value exposed by PTV v3 |
 
 Unqualified `stop_id`, `route_id`, `direction_id`, `run_ref`, `trip_id`,
@@ -53,9 +53,18 @@ field. In `plan`, the legacy `index` is generation-local and must not be stored
 as a durable identifier. `route_gtfs_id` is the value named that way by the PTV
 API; it is not proof of a join to a local static generation.
 
-GTFS-R private vehicle IDs are neither matched nor emitted. A PTV `run_ref`, a
+The live feeds put the number on a vehicle in `VehicleDescriptor.id`, and `public_label`
+comes from there. Metro's `train` and a number, which it sends when it doesn't know the
+carriages, are neither matched nor emitted. A PTV `run_ref`, a
 static `trip_id`, and a GTFS-R `feed_entity_id` are never joined by string
 equality.
+
+A service that only a live feed has gets a `trip_id` made the same way, from the feed
+folder and the name the live feed gives it, as in
+`4:vic:19736:_:R:aus._736_21-736--1-Sun1-16356_20261226`. `next`, `timetable`,
+`track` and `plan` list it with timetabled ones, and its `schedule_relationship` is
+`ADDED`. `trip`, which reads only the timetable, doesn't have it. A service that a
+live feed calls by another name keeps the timetable's `trip_id`.
 
 ## Command documents
 
@@ -109,9 +118,10 @@ use the explicit identifier inside each mapped value as identity.
   Order goes by live times, so a late trip can come after one that is due later. `from` and
   `to` say which place was used: `name`, `suburb`, `lat`, `lon`, and `place_id`, which is
   PTV's stop number and is absent for an address.
-- `plan` leg times are the timetable's. `estimated_depart`, `estimated_arrive` and
-  `delay_seconds` appear when a live feed has the trip, or when you stay on board from one
-  that is late. `replaced:true` means PTV says that buses or coaches run instead of the
+- `plan` leg times are the timetable's. The exception is the walk to a first service that is
+  running early: it and the trip's `depart` are that much sooner. `estimated_depart`,
+  `estimated_arrive` and `delay_seconds` appear when a live feed has the trip, or when you stay
+  on board from one that is late. `replaced:true` means PTV says that buses or coaches run instead of the
   train and the timetable doesn't have them yet, so the leg's times are the train's.
 - `plan.replacement_bus` appears when buses suddenly replace trains and nothing in `options` gets
   there as soon as those trains would have. PTV gives the buses no times. The rider takes them from
@@ -135,4 +145,4 @@ use the explicit identifier inside each mapped value as identity.
 The documents in `tests/__snapshots__` hold the JSON of every command, and
 `tests/test_documents.py` compares them word for word. Every test also checks
 that warnings can't corrupt JSON on stdout, that text and times follow the rules
-above, and that keys and private GTFS-R vehicle IDs are absent.
+above, and that keys are absent.

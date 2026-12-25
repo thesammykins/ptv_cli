@@ -58,13 +58,21 @@ fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Tty, s
     let _ = covered_day(d.t.net, day)?
     let (title, stops) = stops_at(o, d.t.net, name, modes)?
     let routes = if a.route is .Some(r) { some_routes(d.t.net, r, modes)? } else { [] }
+    let radio = Radio.off([])
+    // Live feeds only know trips that are running or about to.
+    let away = day.n - ptv.clock.day_of(zone, now()).n
+    if away >= -1 && away <= 1 && Settings.load(o)?.open_data() is .Some(key) {
+        let here_modes = [ptv.lookup.mode_of(d.t.net.stops[x].id) for x in stops]
+        let feeds = ptv.realtime.feeds_for(here_modes, .TripUpdates)
+        let asks = [live_question(key, f) for f in feeds]
+        radio = Radio.of(feeds, fetch_all(asks))
+        let _ = radio.heard.join(mut d.t, zone)
+    }
     let calls = limited(ptv.lookup.departures(d.t, stops, day, routes), o.limit)
     let start = ptv.clock.service_start(zone, day)
     let rows = [departure(d.t, zone, day, start, c) for c in calls]
-    let page = Timetable { departures: rows, service_date: day.compact(), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: [] }
-    // Live feeds only know trips that are running or about to.
-    let away = day.n - ptv.clock.day_of(zone, now()).n
-    if away >= -1 && away <= 1 { page.add_live(o, d.t, zone, calls, day, start)? }
+    let page = Timetable { departures: rows, service_date: day.compact(), data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: radio.warnings.clone() }
+    page.add_live(radio, d.t, zone, calls, day, start)
     for w in page.warnings { note(w) }
     if o.json { return print_json(page)? }
     let table = Table.of(["TIME", "ROUTE", "TOWARDS", "TRIP_ID"])
@@ -72,14 +80,7 @@ fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Tty, s
     print("Scheduled departures — ${clean(title)} (${dashed(day)})\n\n${table.show()}")?
 }
 
-fn Timetable.add_live(mut p: Timetable, o: Options, t: ptv.pack.Timetable, zone: time.TimeZone, calls: [ptv.lookup.Call], day: ptv.clock.Day, start: i64)
-needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
-    let .Some(key) = Settings.load(o)?.open_data() else { return () }
-    let modes = [r.feed_mode for r in p.departures]
-    let feeds = ptv.realtime.feeds_for(modes, .TripUpdates)
-    let asks = [live_question(key, f) for f in feeds]
-    let radio = Radio.of(feeds, fetch_all(asks))
-    p.warnings = radio.warnings.clone()
+fn Timetable.add_live(mut p: Timetable, radio: Radio, t: ptv.pack.Timetable, zone: time.TimeZone, calls: [ptv.lookup.Call], day: ptv.clock.Day, start: i64) {
     for i in 0..calls.len() {
         let .Some(news) = radio.about(t, calls[i].trip, day) else { continue }
         p.data_source = "gtfs_static+opendata_realtime"
