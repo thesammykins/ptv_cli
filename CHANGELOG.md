@@ -11,6 +11,8 @@
   `train next` and `vehicle --stop`.
 - Every other command that uses the timetable opens it about 0.013 seconds
   sooner.
+- `gtfs update` needs 174 MB of memory at its peak instead of 1.5 GB, in the
+  same time. It now reads PTV's timetable from disk a piece at a time.
 
 ## 1.0.0
 

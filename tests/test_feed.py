@@ -1,8 +1,10 @@
 """Fetching the timetable, knowing how old it is, and refusing a broken one."""
 
+import io
 import os
 import random
 import time
+import zipfile
 
 import pytest
 
@@ -56,6 +58,65 @@ def test_a_broken_feed_leaves_the_old_timetable(ptv, feed, why):
     r = ptv("gtfs", "update", code=1)
     assert why in r.err and "old timetable stays" in r.err, r.err
     assert (ptv.data / "victoria.pack").read_bytes() == before and not (ptv.data / "gtfs.zip.part").exists()
+
+
+class Pipe(io.RawIOBase):
+    """A file that can't go back, so each size has to come after its data."""
+
+    def __init__(self):
+        self.written = bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        self.written += data
+        return len(data)
+
+
+def zipped_again(feed, zip64=False, comment=b"", **how):
+    """The same files, zipped the way another program might."""
+    out = Pipe()
+    with zipfile.ZipFile(io.BytesIO(feed)) as before, zipfile.ZipFile(out, "w", **how) as after:
+        for name in before.namelist():
+            data = before.read(name)
+            with after.open(name, "w", force_zip64=zip64) as f:
+                f.write(zipped_again(data, zip64, comment, **how) if name.endswith(".zip") else data)
+        after.comment = comment
+    return bytes(out.written)
+
+
+@pytest.mark.parametrize("how", [{"compression": zipfile.ZIP_STORED}, {"compression": zipfile.ZIP_DEFLATED, "zip64": True, "comment": b"PK\5\6 isn't the end"}])
+def test_other_ways_to_zip(bare, how):
+    counts = bare("gtfs", "update", "--json").json["counts"]
+    bare.site.feed = zipped_again(bare.site.feed, **how)
+    assert bare("gtfs", "update", "--json").json["counts"] == counts
+
+
+def test_a_long_table(bare):
+    """PTV's longest table is 860 MB, so it is read in pieces, and rows and line breaks fall across them."""
+    counts, r = bare("gtfs", "update", "--json").json["counts"], random.Random(8)
+
+    def longer(text):
+        head, *rows = text.removesuffix("\r\n").split("\r\n")
+        return "\r\n".join([head + ",note"] + [f'{row},"{"".join(r.choices(["\r\n", '""', ",", "é", "note"], k=r.randrange(6000)))}"' for row in rows]) + "\r\n"
+
+    long = longer(world.folder(world.METRO)["stop_times.txt"])
+    assert len(long) > 4_000_000
+    bare.site.feed = damage("stop_times.txt", lambda t: long)
+    assert bare("gtfs", "update", "--json").json["counts"] == counts
+    bare.site.feed = damage("stop_times.txt", lambda t: long + "nowhere\r\n")
+    assert f"2/stop_times.txt line {long.count(chr(10)) + 1} " in bare("gtfs", "update", code=1).err
+
+
+def test_damage_is_not_blamed_on_a_row(ptv):
+    """A table's rows are read before its CRC-32 is known, but that says more than the row the damage hit."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(zipped_again(ptv.site.feed, compression=zipfile.ZIP_STORED))) as before, zipfile.ZipFile(out, "w") as after:
+        for name in before.namelist():
+            after.writestr(name, before.read(name).replace(b"08:05:00", b"8h05:000", 1))
+    ptv.site.feed = out.getvalue()
+    assert "/stop_times.txt is not a readable zip entry" in ptv("gtfs", "update", code=1).err
 
 
 def test_the_server_fails(ptv):

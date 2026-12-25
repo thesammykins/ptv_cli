@@ -1,0 +1,179 @@
+namespace ptv.feed
+
+/// One file in a zip, as the zip's directory lists it.
+struct Zipped {
+    path: str
+    /// Where its own header starts, and once `enter` has read that, where its bytes do.
+    at: u64
+    packed: u64
+    size: u64
+    crc: u32
+    deflated: bool
+    /// Whether its own header may leave the sizes and CRC-32 for the directory to give.
+    deferred: bool
+}
+
+/// How much of a zip's end to read to find its directory: a comment can be 64 KB, and a hundred names fit in the rest.
+const DIRECTORY: u64 = 131_072
+
+/// The files in a zip `whole` bytes long, from the last bytes of it. `.None` when it can't be read.
+fn directory(end: [u8], whole: u64, most_files: u64, most_bytes: u64) -> Option<Vec<Zipped>> {
+    let from = whole - end.len()
+    if end.len() < 22 { return .None }
+    let p = end.len() - 22
+    while std.bytes.load_u32_le(end, p) != 0x0605_4b50 || p + 22 + std.bytes.load_u16_le(end, p + 20).to_u64() != end.len() {
+        if p == 0 { return .None }
+        p -= 1
+    }
+    let files = std.bytes.load_u16_le(end, p + 10).to_u64()
+    let start = std.bytes.load_u32_le(end, p + 16).to_u64()
+    if files == 65_535 || start == BIG {
+        // ZIP64 puts the real numbers in a record of its own, which the 20 bytes before this one point at.
+        if p < 20 || std.bytes.load_u32_le(end, p - 20) != 0x0706_4b50 { return .None }
+        let z = std.bytes.load_u64_le(end, p - 12)
+        if z < from || z - from > p - 20 || p - 20 - (z - from) < 56 || std.bytes.load_u32_le(end, z - from) != 0x0606_4b50 { return .None }
+        files = std.bytes.load_u64_le(end, z - from + 32)
+        start = std.bytes.load_u64_le(end, z - from + 48)
+    }
+    if files > most_files || start < from || start - from > p { return .None }
+    let found: Vec<Zipped> = []
+    let total: u64 = 0
+    let at = start - from
+    for _ in 0..files {
+        if p - at < 46 || std.bytes.load_u32_le(end, at) != 0x0201_4b50 { return .None }
+        let name = at + 46
+        let extra = name + std.bytes.load_u16_le(end, at + 28).to_u64()
+        let comment = extra + std.bytes.load_u16_le(end, at + 30).to_u64()
+        let next = comment + std.bytes.load_u16_le(end, at + 32).to_u64()
+        if next > p { return .None }
+        let method = std.bytes.load_u16_le(end, at + 10)
+        // Any flag but the compression level, deferred sizes and UTF-8 names needs something this can't do, such as a password.
+        if std.bytes.load_u16_le(end, at + 8) & 0xf7f1 != 0 || (method != 0 && method != 8) { return .None }
+        let path = std.bytes.to_str(end[name..extra]) catch { std.Malformed { .. } => return .None }
+        for z in found { if z.path == path { return .None } }
+        let sizes = [std.bytes.load_u32_le(end, at + 24).to_u64(), std.bytes.load_u32_le(end, at + 20).to_u64(), std.bytes.load_u32_le(end, at + 42).to_u64()]
+        if !widen(end[extra..comment], mut sizes) { return .None }
+        let (size, packed, header) = (sizes[0], sizes[1], sizes[2])
+        if size > most_bytes || header > whole || packed > whole - header { return .None }
+        total += size
+        found.push(Zipped { path, at: header, packed, size, crc: std.bytes.load_u32_le(end, at + 16), deflated: method == 8, deferred: std.bytes.load_u16_le(end, at + 8) & 8 != 0 })
+        at = next
+    }
+    if total > 4 * most_bytes { return .None }
+    .Some(found)
+}
+
+/// How long a file's own header is, up to the end of its name.
+fn Zipped.start(z: Zipped) -> u64 { 30 + z.path.len() }
+
+/// Moves `at` past a file's own header, given the first `start` bytes of it. Returns false when that
+/// disagrees with the directory. An optional table with a damaged name would otherwise just seem missing.
+fn Zipped.enter(mut z: Zipped, header: [u8]) -> bool {
+    let same = std.bytes.load_u32_le(header, 0) == 0x0403_4b50
+        && std.bytes.load_u16_le(header, 8) == (if z.deflated { 8 } else { 0 })
+        && std.bytes.load_u16_le(header, 26).to_u64() == z.path.len()
+        && header[30..].eq(std.bytes.of_str(z.path))
+    if !same { return false }
+    if !z.deferred {
+        let sizes = [std.bytes.load_u32_le(header, 18).to_u64(), std.bytes.load_u32_le(header, 22).to_u64()]
+        if std.bytes.load_u32_le(header, 14) != z.crc || (sizes[0] != BIG && sizes[0] != z.packed) || (sizes[1] != BIG && sizes[1] != z.size) { return false }
+    }
+    z.at += z.start() + std.bytes.load_u16_le(header, 28).to_u64()
+    true
+}
+
+const BIG: u64 = 4_294_967_295
+
+/// Replaces each size too big for 32 bits with the one in the ZIP64 field.
+fn widen(extra: [u8], mut sizes: [u64; 3]) -> bool {
+    if sizes[0] != BIG && sizes[1] != BIG && sizes[2] != BIG { return true }
+    let at: u64 = 0
+    while at + 4 <= extra.len() {
+        let end = at + 4 + std.bytes.load_u16_le(extra, at + 2).to_u64()
+        if end > extra.len() { return false }
+        if std.bytes.load_u16_le(extra, at) == 1 {
+            at += 4
+            for i in 0u64..3 {
+                if sizes[i] != BIG { continue }
+                if at + 8 > end { return false }
+                sizes[i] = std.bytes.load_u64_le(extra, at)
+                at += 8
+            }
+            return true
+        }
+        at = end
+    }
+    false
+}
+
+/// Unpacks one file from a zip a piece at a time, and checks its size and CRC-32 at the end. Blood has a
+/// streaming decoder for gzip only, so this gives it the zip's bytes with gzip's header and trailer around them.
+struct Unpacking {
+    gzip: std.compress.gzip.Decoder
+    deflated: bool
+    crc: u32
+    size: u64
+    packed: u64
+    /// How many of the `packed` bytes have been pushed, and whether the trailer has.
+    at: u64
+    closed: bool
+}
+
+/// The most compressed bytes to push at once. A stored block in gzip can't be longer.
+const PIECE: u64 = 65_535
+/// The most unpacked bytes to take at once.
+const STEP: u64 = 1_048_576
+
+fn Unpacking.new(z: Zipped) -> Unpacking {
+    let gzip = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: z.size })
+    Unpacking { gzip, deflated: z.deflated, crc: z.crc, size: z.size, packed: z.packed, at: 0, closed: false }
+}
+
+/// Adds more of the file to `out`, about a megabyte at most. `piece` is its compressed bytes from `at` on,
+/// or the first `PIECE` of them. Returns false at the end, when the size and CRC-32 were right.
+fn Unpacking.next(mut u: Unpacking, piece: [u8], mut out: Vec<u8>) -> bool fails { std.compress.gzip.Error } {
+    let nothing: [u8; 0] = []
+    if u.push(nothing, mut out)? > 0 { return true }
+    if u.at == 0 && !u.closed {
+        let header: [u8; 10] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
+        let _ = u.push(header, mut out)?
+    }
+    if u.at < u.packed {
+        let n = std.num.min(PIECE, piece.len())
+        if !u.deflated { u.stored(n, false, mut out)? }
+        let _ = u.push(piece[..n], mut out)?
+        u.at += n
+        return true
+    }
+    if !u.closed {
+        if !u.deflated { u.stored(0, true, mut out)? }
+        let trailer: Vec<u8> = []
+        trailer.push_u32_le(u.crc)
+        trailer.push_u32_le((u.size & BIG).to_u32())
+        let _ = u.push(trailer, mut out)?
+        u.closed = true
+        return true
+    }
+    if u.gzip.finish_bounded(STEP, mut out)? > 0 { return true }
+    // A second gzip file inside the first would pass its own check.
+    if u.gzip.members() != 1 || u.gzip.bytes_out() != u.size { fail std.compress.gzip.Error.Corrupt }
+    false
+}
+
+/// The same, when all of the compressed bytes are at hand.
+fn Unpacking.next_of(mut u: Unpacking, packed: [u8], mut out: Vec<u8>) -> bool fails { std.compress.gzip.Error } {
+    u.next(packed[u.at..], mut out)?
+}
+
+/// Gives the decoder some bytes and returns how many it unpacked.
+fn Unpacking.push(mut u: Unpacking, bytes: [u8], mut out: Vec<u8>) -> u64 fails { std.compress.gzip.Error } {
+    let (_, made) = u.gzip.push_bounded(bytes, STEP, mut out)?
+    made
+}
+
+/// Starts a block of `length` bytes that aren't compressed.
+fn Unpacking.stored(mut u: Unpacking, length: u64, last: bool, mut out: Vec<u8>) fails { std.compress.gzip.Error } {
+    let (low, high) = ((length & 255).to_u8(), (length >> 8).to_u8())
+    let block: [u8; 5] = [if last { 1 } else { 0 }, low, high, low ^ 255, high ^ 255]
+    let _ = u.push(block, mut out)?
+}

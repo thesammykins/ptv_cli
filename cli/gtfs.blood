@@ -196,11 +196,13 @@ fn build_timetable(o: Options, dir: str, url: str, how: UpdateArgs) needs { std.
     if !quiet { print("Downloading GTFS feed from ${origin(url)} (about 300 MB)\n")? }
     let f = download(url, part, 1_200)?
     if f.status != 200 { fail Failed { why: "${site(url)} answered with error ${f.status}" } }
-    let raw = std.sys.Fs.read(part) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't read the download" } }
-    if f.bytes is .Some(n) && n != raw.len() { fail Failed { why: "the download stopped early, at ${raw.len()} of $n bytes" } }
+    let file = std.sys.Fs.open(part, .Read) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't read the download" } }
+    defer { std.sys.Fs.close_quiet(move file) }
+    let size = std.sys.Fs.size(file) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't read the download" } }
+    if f.bytes is .Some(n) && n != size { fail Failed { why: "the download stopped early, at $size of $n bytes" } }
     if !quiet { print("Building the timetable\n")? }
-    let feed = ptv.pack.Feed { url: url.clone(), etag: f.etag.clone(), last_modified: f.last_modified.clone(), declared: f.bytes, bytes: raw.len(), built_at: now() }
-    let built = ptv.pack.build(raw, move feed) catch {
+    let feed = ptv.pack.Feed { url: url.clone(), etag: f.etag.clone(), last_modified: f.last_modified.clone(), declared: f.bytes, bytes: size, built_at: now() }
+    let built = ptv.pack.build(file, move feed) catch {
         ptv.feed.Refused { mode, table, line, why } => fail Failed { why: "the published feed is broken, so the old timetable stays: ${if mode > 0 { "$mode/" } else { "" }}$table${if line > 0 { " line $line" } else { "" }} $why" }
     }
     let t = built.timetable

@@ -1,69 +1,92 @@
 namespace ptv.feed
 
 /// The numbered folders Transport Victoria publishes. The number is part of every ID the planner uses.
-const MODES: [u64; 8] = [1, 2, 3, 4, 5, 6, 10, 11]
+pub const MODES: [u64; 8] = [1, 2, 3, 4, 5, 6, 10, 11]
 
 const MIB: u64 = 1_048_576
+
+/// The published zip of zips, read from disk a folder at a time.
+pub struct Published {
+    priv inside: Vec<Zipped>
+}
 
 /// One mode's GTFS tables, still compressed.
 pub struct Folder {
     pub mode: u64
-    priv archive: zip.Archive
+    priv zip: Vec<u8>
+    priv inside: Vec<Zipped>
 }
 
-/// Splits the published zip of zips into one folder per mode, in mode order.
-pub fn folders(raw: [u8]) -> Vec<Folder> fails { Refused } {
-    let limits = zip.Options {
-        max_entries: 100
-        max_archive_bytes: 512 * MIB
-        max_entry_bytes: 256 * MIB
-        max_inflated_bytes: 1_024 * MIB
-        max_inflate_bytes: 256 * MIB
+pub fn Published.open(file: std.os.Fd) -> Published needs { std.sys.Fs } fails { Refused } {
+    let whole = std.sys.Fs.size(file) catch { _ => fail unreadable(0, "gtfs.zip") }
+    if whole > 512 * MIB { fail unreadable(0, "gtfs.zip") }
+    let length = std.num.min(whole, DIRECTORY)
+    let end = std.sys.Fs.read_exact_at(file, whole - length, length) catch { _ => fail unreadable(0, "gtfs.zip") }
+    let .Some(inside) = directory(end, whole, 100, 256 * MIB) else { fail unreadable(0, "gtfs.zip") }
+    for i in 0..inside.len() {
+        let header = std.sys.Fs.read_exact_at(file, inside[i].at, inside[i].start()) catch { _ => fail unreadable(0, "gtfs.zip") }
+        if !inside[i].enter(header) { fail unreadable(0, "gtfs.zip") }
     }
-    let outer = zip.Archive.from_bytes_with(raw, limits) catch { _ => fail unreadable(0, "gtfs.zip") }
-    let found: Vec<Folder> = []
-    for mode in MODES {
-        let name = "$mode/google_transit.zip"
-        let matches: Vec<u64> = []
-        for i in 0..outer.entries().len() {
-            let path = outer.entries()[i].path
-            if path == name || path.ends_with("/$name") { matches.push(i) }
-        }
-        if matches.is_empty() { continue }
-        if matches.len() > 1 {
-            fail Refused { mode, table: name.clone(), line: 0, why: "appears more than once" }
-        }
-        let inner = outer.bytes_at(matches[0], limits) catch { _ => fail unreadable(mode, name) }
-        let archive = zip.Archive.from_bytes_with(inner, table_limits()) catch { _ => fail unreadable(mode, name) }
-        found.push(Folder { mode, archive })
+    Published { inside }
+}
+
+/// Unpacks one mode's folder, or `.None` when it isn't published.
+pub fn Published.folder(p: Published, file: std.os.Fd, mode: u64) -> Option<Folder> needs { std.sys.Fs } fails { Refused } {
+    let name = "$mode/google_transit.zip"
+    let matches = [i for i in 0..p.inside.len() if p.inside[i].path == name || p.inside[i].path.ends_with("/$name")]
+    if matches.is_empty() { return .None }
+    if matches.len() > 1 { fail Refused { mode, table: name.clone(), line: 0, why: "appears more than once" } }
+    let zip = unpacked(file, p.inside[matches[0]]) catch { _ => fail unreadable(mode, name) }
+    let from = zip.len() - std.num.min(zip.len(), DIRECTORY)
+    let .Some(inside) = directory(zip.view_of()[from..], zip.len(), 64, 2_048 * MIB) else { fail unreadable(mode, name) }
+    for i in 0..inside.len() {
+        let (at, start) = (inside[i].at, inside[i].start())
+        if start > zip.len() - at || !inside[i].enter(zip.view_of()[at..at + start]) { fail unreadable(mode, name) }
+        if inside[i].at > zip.len() || inside[i].packed > zip.len() - inside[i].at { fail unreadable(mode, name) }
     }
-    if found.is_empty() {
-        fail Refused { mode: 0, table: "gtfs.zip", line: 0, why: "has no Transport Victoria folders" }
+    .Some(Folder { mode, zip, inside })
+}
+
+fn unpacked(file: std.os.Fd, z: Zipped) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
+    let out = Vec.with_capacity<u8>(z.size + PIECE)
+    let u = Unpacking.new(z)
+    loop {
+        let piece = std.sys.Fs.read_exact_at(file, z.at + u.at, std.num.min(PIECE, z.packed - u.at))?
+        if !u.next(piece, mut out)? { return out }
     }
-    found
 }
 
 /// Opens a table, or `.None` when the publisher left the file out.
-pub fn Folder.table(f: Folder, name: str) -> Option<Table> fails { Refused } {
-    let .Some(i) = f.archive.find(name) else { return .None }
-    let data = f.archive.bytes_at(i, table_limits()) catch { _ => fail unreadable(f.mode, name) }
-    .Some(Table.open(f.mode, name, move data)?)
+pub fn Folder.table(f: Folder, name: str) -> Option<Table> from { f } fails { Refused } {
+    for i in 0..f.inside.len() {
+        if f.inside[i].path == name { return .Some(Table.open(f.mode, name, f.packed(i), f.inside[i])?) }
+    }
+    .None
 }
 
-pub fn Folder.required(f: Folder, name: str) -> Table fails { Refused } {
+fn Folder.packed(f: Folder, i: u64) -> [u8] from { f } { f.zip.view_of()[f.inside[i].at..f.inside[i].at + f.inside[i].packed] }
+
+pub fn Folder.required(f: Folder, name: str) -> Table from { f } fails { Refused } {
     let .Some(table) = f.table(name)? else {
         fail Refused { mode: f.mode, table: name.clone(), line: 0, why: "is missing" }
     }
     table
 }
 
-fn table_limits() -> zip.Options {
-    zip.Options {
-        max_entries: 64
-        max_archive_bytes: 256 * MIB
-        max_entry_bytes: 2_048 * MIB
-        max_inflated_bytes: 8_192 * MIB
-        max_inflate_bytes: 2_048 * MIB
+/// Fails when a table's size or CRC-32 is wrong. Its rows are read before those are known, so a damaged
+/// download would otherwise be blamed on whatever row the damage hit first.
+pub fn Folder.recheck(f: Folder, table: str) fails { Refused } {
+    for i in 0..f.inside.len() {
+        let path = f.inside[i].path
+        // Both calendars are opened before either is read.
+        if path != table && !(path.starts_with("calendar") && table.starts_with("calendar")) { continue }
+        let u = Unpacking.new(f.inside[i])
+        let out: Vec<u8> = []
+        loop {
+            let more = u.next_of(f.packed(i), mut out) catch { _ => fail unreadable(f.mode, path) }
+            if !more { break }
+            out.clear()
+        }
     }
 }
 

@@ -13,24 +13,33 @@ pub struct Refused {
 pub struct Table {
     priv mode: u64
     priv name: str
-    priv data: Vec<u8>
+    /// The compressed bytes, and what was unpacked from them last.
+    priv packed: [u8]
+    priv unpacking: Unpacking
+    priv ended: bool
+    priv chunk: Vec<u8>
     priv columns: Map<str, u64>
-    priv cursor: csv.Cursor
+    priv rows: csv.StreamReader
     priv record: csv.OwnedRecord
     priv line: u64
 }
 
-pub fn Table.open(mode: u64, name: str, move data: Vec<u8>) -> Table fails { Refused } {
-    let start = csv.bom_len(data)
+fn Table.open(mode: u64, name: str, packed: [u8], z: Zipped) -> Table from { packed } fails { Refused } {
     let t = Table {
         mode
         name: name.clone()
+        packed
+        unpacking: Unpacking.new(z)
+        ended: false
+        chunk: Vec.with_capacity<u8>(STEP + PIECE)
         columns: Map.new()
-        cursor: csv.Cursor.new(start, 1)
+        rows: csv.StreamReader.with_capacity(csv.Options.rfc4180(), 2 * STEP)
         record: csv.OwnedRecord.new()
         line: 0
-        data
     }
+    t.unpack(3)?
+    t.rows.feed(t.chunk.view_of()[csv.bom_len(t.chunk)..])
+    if t.ended { t.rows.finish() }
     if !t.next()? { fail t.refused("has no header row") }
     for i in 0..t.record.len() {
         let column = std.bytes.to_str(t.record.field(i).trim_ascii()) catch { _ => fail t.refused("has a header that is not UTF-8") }
@@ -44,15 +53,36 @@ pub fn Table.open(mode: u64, name: str, move data: Vec<u8>) -> Table fails { Ref
 /// Moves to the next record that has any content. Returns false at the end of the table.
 pub fn Table.next(mut t: Table) -> bool fails { Refused } {
     loop {
-        let line = t.cursor.line
-        let row = t.cursor.next_record(t.data, csv.Options.rfc4180(), mut t.record) catch {
+        let line = t.rows.line()
+        let step = t.rows.next_record(mut t.record) catch {
             _ => fail t.refused("is not valid CSV after this line")
         }
-        let .Some(found) = row else { return false }
+        if step is .Eof { return false }
+        let .Row { row: found } = step else {
+            t.refill()?
+            continue
+        }
         t.line = line
         let blank = found.fields == 0 || (found.fields == 1 && t.record.field(0).trim_ascii().is_empty())
         if !blank { return true }
     }
+}
+
+/// Unpacks the next of the table's text, until `chunk` holds at least `least` bytes or the table ends.
+fn Table.unpack(mut t: Table, least: u64) fails { Refused } {
+    while !t.ended && t.chunk.len() < least {
+        let more = t.unpacking.next_of(t.packed, mut t.chunk) catch { _ => fail unreadable(t.mode, t.name) }
+        t.ended = !more
+    }
+}
+
+fn Table.refill(mut t: Table) fails { Refused } {
+    t.chunk.clear()
+    t.unpack(1)?
+    let chunk = std.mem.take(mut t.chunk)
+    t.rows.feed(chunk)
+    t.chunk = move chunk
+    if t.ended { t.rows.finish() }
 }
 
 pub fn Table.column(t: Table, name: str) -> Option<u64> { t.columns.lookup_str(name) }

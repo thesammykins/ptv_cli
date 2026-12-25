@@ -82,9 +82,20 @@ struct Mode {
 const NOWHERE: u64 = 18_446_744_073_709_551_615
 
 /// Builds the pack from the published zip of zips.
-pub fn build(raw: [u8], move feed: Feed) -> Built fails { ptv.feed.Refused } {
+pub fn build(file: std.os.Fd, move feed: Feed) -> Built needs { std.sys.Fs } fails { ptv.feed.Refused } {
+    let published = ptv.feed.Published.open(file)?
     let modes: Vec<Mode> = []
-    for f in ptv.feed.folders(raw)? { modes.push(read_mode(f)?) }
+    for n in ptv.feed.MODES {
+        let folder = published.folder(file, n)?
+        let .Some(f) = move folder else { continue }
+        modes.push(read_mode(f) catch { ptv.feed.Refused { mode, table, line, why } => {
+            // A folder that can't be opened comes before anything wrong inside one.
+            for later in ptv.feed.MODES { if later > n { let _ = published.folder(file, later)? } }
+            f.recheck(table)?
+            fail ptv.feed.Refused { mode, table, line, why }
+        } })
+    }
+    if modes.is_empty() { fail ptv.feed.Refused { mode: 0, table: "gtfs.zip", line: 0, why: "has no Transport Victoria folders" } }
     let (first, last) = covered(modes)?
     let days = (last.n - first.n + 1).to_u64()
     let t = Timetable.empty(move feed, first, days)
