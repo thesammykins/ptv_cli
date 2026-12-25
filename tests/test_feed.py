@@ -60,30 +60,28 @@ def test_a_broken_feed_leaves_the_old_timetable(ptv, feed, why):
     assert (ptv.data / "victoria.pack").read_bytes() == before and not (ptv.data / "gtfs.zip.part").exists()
 
 
-class Pipe(io.RawIOBase):
+class Pipe(io.BytesIO):
     """A file that can't go back, so each size has to come after its data."""
 
-    def __init__(self):
-        self.written = bytearray()
+    def seekable(self):
+        return False
 
-    def writable(self):
-        return True
+    def seek(self, *_):
+        raise io.UnsupportedOperation
 
-    def write(self, data):
-        self.written += data
-        return len(data)
+    tell = seek
 
 
 def zipped_again(feed, zip64=False, comment=b"", **how):
     """The same files, zipped the way another program might."""
-    out = Pipe()
+    out = io.BytesIO() if zip64 else Pipe()
     with zipfile.ZipFile(io.BytesIO(feed)) as before, zipfile.ZipFile(out, "w", **how) as after:
         for name in before.namelist():
             data = before.read(name)
             with after.open(name, "w", force_zip64=zip64) as f:
                 f.write(zipped_again(data, zip64, comment, **how) if name.endswith(".zip") else data)
         after.comment = comment
-    return bytes(out.written)
+    return out.getvalue()
 
 
 @pytest.mark.parametrize("how", [{"compression": zipfile.ZIP_STORED}, {"compression": zipfile.ZIP_DEFLATED, "zip64": True, "comment": b"PK\5\6 isn't the end"}])
@@ -97,11 +95,13 @@ def test_a_long_table(bare):
     """PTV's longest table is 860 MB, so it is read in pieces, and rows and line breaks fall across them."""
     counts, r = bare("gtfs", "update", "--json").json["counts"], random.Random(8)
 
-    def longer(text):
-        head, *rows = text.removesuffix("\r\n").split("\r\n")
-        return "\r\n".join([head + ",note"] + [f'{row},"{"".join(r.choices(["\r\n", '""', ",", "é", "note"], k=r.randrange(6000)))}"' for row in rows]) + "\r\n"
+    def note(row):
+        # The first half barely compresses, and the second half shrinks to almost nothing.
+        parts, k = ["\r\n", '""', ",", "é", "note"], r.randrange(9000)
+        return "".join(r.choices(parts, k=k)) if row < len(rows) / 2 else r.choice(parts) * k
 
-    long = longer(world.folder(world.METRO)["stop_times.txt"])
+    head, *rows = world.folder(world.METRO)["stop_times.txt"].removesuffix("\r\n").split("\r\n")
+    long = "\r\n".join([head + ",note"] + [f'{row},"{note(i)}"' for i, row in enumerate(rows)]) + "\r\n"
     assert len(long) > 4_000_000
     bare.site.feed = damage("stop_times.txt", lambda t: long)
     assert bare("gtfs", "update", "--json").json["counts"] == counts
