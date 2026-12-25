@@ -35,19 +35,32 @@ struct Coverage {
 
 fn pack_path(dir: str) -> str { std.path.join(dir, "victoria.pack") }
 
-/// Opens the timetable. Once a day it asks whether a newer feed is out, and fetches it in the
-/// background while this command answers from the old one. After a failure it waits a day.
+/// Opens the timetable.
 fn open(o: Options) -> Data needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let s = Settings.load(o)?
+    let t = read_pack(s.data_dir()?)?
+    let fresh = freshness(o, s, t.net)?
+    Data { t, fresh }
+}
+
+/// Opens the timetable for a command that needs no trips, which takes a third of the time.
+fn open_network(o: Options) -> (ptv.pack.Network, Freshness) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+    let s = Settings.load(o)?
+    let net = read_network(s.data_dir()?)?
+    let fresh = freshness(o, s, net)?
+    (net, fresh)
+}
+
+/// Once a day this asks whether a newer feed is out, and fetches it in the background while the
+/// command answers from the old one. After a failure it waits a day.
+fn freshness(o: Options, s: Settings, net: ptv.pack.Network) -> Freshness needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let dir = s.data_dir()?
-    let t = read_pack(dir)?
-    let r = check_feed(dir, s.feed_url()?, t.net, if o.no_update_check { .Here } else { .WhenDue(3) })?
+    let r = check_feed(dir, s.feed_url()?, net, if o.no_update_check { .Here } else { .WhenDue(3) })?
     if r.update_available && !o.no_update_check {
         note(if r.update_error.is_empty() { update_behind(o, dir) } else { "a newer timetable is out, but the update failed: ${r.update_error}; run 'ptv gtfs update' to try again" })
     }
-    let age = std.num.max(0.0, (now() - t.net.feed.built_at).to_f64() / 3600.0)
-    let fresh = Freshness { gtfs_static: StaticAge { state: r.state.clone(), age_hours: age, coverage: coverage(t.net) }, opendata_realtime: .None }
-    Data { t, fresh }
+    let age = std.num.max(0.0, (now() - net.feed.built_at).to_f64() / 3600.0)
+    Freshness { gtfs_static: StaticAge { state: r.state.clone(), age_hours: age, coverage: coverage(net) }, opendata_realtime: .None }
 }
 
 /// Starts an update that outlives this command, and says how that went.
@@ -76,6 +89,38 @@ fn read_pack(dir: str) -> ptv.pack.Timetable needs { std.sys.Fs } fails { Failed
         ptv.pack.Unusable.NotAPack | ptv.pack.Unusable.Damaged => fail Failed { why: "the saved timetable is damaged; run 'ptv gtfs update'" }
     }
 }
+
+/// How much of the pack to keep while the rest goes past the checksum. The network takes 3.1 MB.
+const FRONT: u64 = 4_194_304
+
+/// Reads the network without holding the rest of the pack. When anything is wrong with the file,
+/// `read_pack` looks at all of it and says what.
+fn read_network(dir: str) -> ptv.pack.Network needs { std.sys.Fs } fails { Failed } {
+    let front = sound_front(pack_path(dir)) ?? std.bytes.Bytes.new()
+    if ptv.pack.network(front.view_of()) is .Some(net) { return net }
+    read_pack(dir)?.net
+}
+
+/// The first bytes of a pack whose checksum is right, or nothing when it's wrong.
+fn sound_front(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let front = std.bytes.Bytes.with_capacity(FRONT)
+    while front.len() < FRONT { if std.sys.Fs.read_some_max(fd, mut front, FRONT - front.len())? == 0 { break } }
+    if front.len() < 4 { return std.bytes.Bytes.new() }
+    // The last four bytes are the checksum, and nobody knows which those are until the file ends.
+    let held = std.bytes.Bytes.with_capacity(READ_AT_ONCE + 4)
+    let sum = std.hash.crc32c(front.view_range(0, front.len() - 4))
+    held.push_bytes(front.view_range(front.len() - 4, front.len()))
+    while std.sys.Fs.read_some_max(fd, mut held, READ_AT_ONCE)? > 0 {
+        let checked = held.len() - 4
+        sum = std.hash.crc32c_from(sum, held.view_range(0, checked))
+        held.consume(checked)
+    }
+    if sum == std.bytes.load_u32_le(held.view_of(), 0) { front } else { std.bytes.Bytes.new() }
+}
+
+const READ_AT_ONCE: u64 = 262_144
 
 fn coverage(t: ptv.pack.Network) -> Coverage {
     let first = ptv.clock.Day { n: t.first_day }

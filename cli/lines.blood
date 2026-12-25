@@ -94,9 +94,9 @@ fn words(typed: Vec<str>, what: str) -> str fails { Failed } {
 }
 
 fn list_lines(o: Options, modes: [u64]) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
-    let d = open(o)?
-    let rows = [line_row(d.t.net.routes[r]) for r in limited(ptv.lookup.routes(d.t.net, modes), o.limit)]
-    if o.json { return print_json(LineList { routes: rows, route: .None, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
+    let (net, fresh) = open_network(o)?
+    let rows = [line_row(net.routes[r]) for r in limited(ptv.lookup.routes(net, modes), o.limit)]
+    if o.json { return print_json(LineList { routes: rows, route: .None, status: Status {}, data_source: "gtfs_static", freshness: fresh })? }
     let table = Table.of(["ID", "NUMBER", "NAME", "MODE"])
     for r in rows { table.row([r.gtfs_route_id.clone(), r.route_number.clone(), r.route_name.clone(), r.mode.clone()]) }
     print("${table.show()}\n${rows.len()} routes\n")?

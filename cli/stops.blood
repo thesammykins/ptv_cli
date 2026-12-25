@@ -65,11 +65,11 @@ fn read_metres(text: Option<str>) -> f64 fails { Failed } {
 }
 
 fn stops_near(o: Options, modes: [u64], metres: f64, place: str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
-    let d = open(o)?
-    let (at, thanks) = whereabouts(o, d.t.net, place)?
-    let suburbs = ptv.lookup.suburbs(d.t.net)
-    let rows = [stop_row(d.t.net, suburbs, f.0, .Some(f.1)) for f in limited(ptv.lookup.near(d.t.net, at, modes, metres), o.limit)]
-    if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), attribution: thanks })? }
+    let (net, fresh) = open_network(o)?
+    let (at, thanks) = whereabouts(o, net, place)?
+    let suburbs = ptv.lookup.suburbs(net)
+    let rows = [stop_row(net, suburbs, f.0, .Some(f.1)) for f in limited(ptv.lookup.near(net, at, modes, metres), o.limit)]
+    if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: fresh, attribution: thanks })? }
     let table = Table.of(["ID", "STOP", "SUBURB", "MODE", "DIST(m)"])
     for r in rows { table.row([r.gtfs_stop_id.clone(), r.stop_name.clone(), r.stop_suburb.clone(), r.mode.clone(), "${(r.stop_distance ?? 0.0).round().to_u64()}"]) }
     print("${table.show()}${if thanks.is_empty() { "" } else { "\nAddress search: ${clean(thanks)}\n" }}")?

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Faster
+
+- Looking up stops and lines takes a third of the time and a fifth of the
+  memory, because these commands no longer load every trip: `search richmond`
+  went from 0.094 to 0.035 seconds and from 69 to 15 MB. The same goes for
+  `lines`, `stops near`, `disruptions`, `gtfs check`, and stop names in
+  `train next` and `vehicle --stop`.
+- Every other command that uses the timetable opens it about 0.013 seconds
+  sooner.
+
 ## 1.0.0
 
 `ptv` is rewritten in [Blood](https://github.com/anomalyco/blood), and the Go

@@ -84,7 +84,9 @@ def test_a_damaged_timetable_is_never_used(ptv):
         else:
             bad[r.randrange(9, len(bad))] ^= 1 << r.randrange(8)
         pack.write_bytes(bad)
-        assert "run 'ptv gtfs update'" in ptv("lines", code=1).err
+        # One reads only the front of the file, and the other all of it.
+        for command in (["lines"], ["gtfs", "status"]):
+            assert "run 'ptv gtfs update'" in ptv(*command, code=1).err
     pack.write_bytes(good[:8] + bytes([good[8] - 1]) + good[9:])
     assert "another version of ptv" in ptv("lines", code=1).err
     assert ptv("gtfs", "update") and ptv("lines")

@@ -25,20 +25,20 @@ struct SearchPage {
 fn search(o: Options, a: SearchArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let modes = read_modes(a.mode)?
     let term = words(a.term, "TERM")?
-    let d = open(o)?
-    let suburbs = ptv.lookup.suburbs(d.t.net)
+    let (net, fresh) = open_network(o)?
+    let suburbs = ptv.lookup.suburbs(net)
     let part = std.text.lower(term)
     let sold = find_outlets(Settings.load(o)?, term, api_modes(modes))?
     let saved = sold.status is .None && !sold.outlets.is_empty()
     let page = SearchPage {
-        stops: [stop_row(d.t.net, suburbs, s, .None) for s in ptv.lookup.search(d.t.net, term, modes)]
-        routes: [line_row(d.t.net.routes[r]) for r in ptv.lookup.routes(d.t.net, modes) if {
-            let r = d.t.net.routes[r]
+        stops: [stop_row(net, suburbs, s, .None) for s in ptv.lookup.search(net, term, modes)]
+        routes: [line_row(net.routes[r]) for r in ptv.lookup.routes(net, modes) if {
+            let r = net.routes[r]
             [r.short_name.clone(), r.long_name.clone(), r.id.clone()].any({ x => std.text.lower(x).contains(part) })
         }]
         data_source: if sold.outlets.is_empty() { "gtfs_static" } else if saved { "gtfs_static+v3_static_outlets" } else { "gtfs_static+v3_outlets" }
         source_notice: if saved { .Some(Notice {}) } else { .None }
-        outlets: sold.outlets.clone(), status: Status {}, freshness: d.fresh.clone(), warnings: sold.warnings.clone()
+        outlets: sold.outlets.clone(), status: Status {}, freshness: fresh.clone(), warnings: sold.warnings.clone()
     }
     if o.limit > 0 {
         page.stops.truncate(o.limit)

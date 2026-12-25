@@ -18,6 +18,7 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `specs/`
 ## How it behaves
 
 - Raise `FORMAT` in `core/pack/file.blood` whenever the pack's types change.
+- `ptv.pack.Network` (stops, places, suburbs and routes) is the first eighth of the pack. A command that needs no trips opens it with `open_network` (`cli/data.blood`), which checks the whole file and unpacks only that. `unpack` in `core/pack/file.blood` lists the rest in the order `Timetable` declares them.
 - A place is a station with everything in it, or the stops on every side of a corner. `core/pack/places.blood` groups them by parent station, shared stop ID and PTV stop number, then by name within 250 m. Its ID is PTV's stop number.
 - When a name fits several places, `cli/choose.blood` asks which one in a terminal. In a script, or with `--json`, it lists them and exits 1. No command picks one by itself.
 - The first command each day that opens the timetable asks PTV for a newer one, and starts `ptv gtfs update --background-worker` when there is one (`cli/data.blood`). A failed update is written to `feed-check.json`, and the next automatic one waits a day.

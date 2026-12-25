@@ -183,11 +183,11 @@ fn mode_next(o: Options, m: Mode, name: str, route: Option<str>, platform: Optio
 
 /// PTV's numbers for the stops of one mode at the place a rider names.
 fn numbered_stops(o: Options, m: Mode, name: str) -> (str, Vec<i64>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
-    let d = open(o)?
-    let (title, stops) = stops_at(o, d.t.net, name, m.feeds())?
+    let (net, _) = open_network(o)?
+    let (title, stops) = stops_at(o, net, name, m.feeds())?
     let numbers: Vec<i64> = []
     for s in stops {
-        let n = ptv_number(d.t.net.stops[s]).to_i64()
+        let n = ptv_number(net.stops[s]).to_i64()
         if n > 0 && !numbers.contains(n) { numbers.push(n) }
     }
     if numbers.is_empty() { fail Failed { why: "PTV has no live departures for \"$name\"" } }

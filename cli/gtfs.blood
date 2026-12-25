@@ -127,7 +127,7 @@ fn gtfs_check(o: Options, force: bool) needs { std.sys.Stdio, std.sys.Fs, std.sy
     let s = Settings.load(o)?
     let dir = s.data_dir()?
     if told_missing(o, dir)? { return () }
-    let r = check_feed(dir, s.feed_url()?, read_pack(dir)?.net, if force { .Now(30) } else { .WhenDue(30) })?
+    let r = check_feed(dir, s.feed_url()?, read_network(dir)?, if force { .Now(30) } else { .WhenDue(30) })?
     if o.json { print_json(r)? }
     if !r.check_error.is_empty() { fail Failed { why: "update check failed: ${r.check_error}" } }
     if o.json { return () }
