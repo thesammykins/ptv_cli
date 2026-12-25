@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
+
+Most of what 1.0.0 made slower is quick again, and the answers are the same.
+Your timetable carries over, so there is nothing to run after upgrading.
+`trip` and `gtfs status` still take about 0.07 seconds, where 0.7.0 took 0.03
+and less than 0.01.
 
 ### Faster
 
