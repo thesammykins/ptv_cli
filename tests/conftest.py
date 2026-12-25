@@ -35,6 +35,8 @@ def pytest_addoption(parser):
 
 
 def pytest_collection_modifyitems(config, items):
+    # The slow tests go first, so that no core is left with several of them at the end.
+    items.sort(key=lambda item: not (hypothesis.is_hypothesis_test(item.function) or "group" in item.fixturenames))
     if not config.getoption("--real"):
         for item in items:
             if "real" in item.keywords:

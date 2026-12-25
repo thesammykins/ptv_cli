@@ -116,7 +116,7 @@ jobs:
         working-directory: tests
         env:
           PTV: ../build/tested/ptv
-        run: uv run --locked pytest -n auto --dist worksteal --hypothesis-profile long --feeds 1000
+        run: uv run --locked pytest -n auto --maxschedchunk 1 --hypothesis-profile long --feeds 1000 --durations 12
 
       - name: Test the download on today's timetable
         working-directory: tests
