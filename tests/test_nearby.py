@@ -223,6 +223,30 @@ def test_getting_off_sooner(rescue, minute, first):
     assert ("10:12", ["02-GWY--1-D-0800/0/3", "02-GWY--1-U-0850/0/2", "02-BEG--1-D-0915/1/2"]) in ways
 
 
+def test_the_same_train_from_the_stop_they_meant(rescue):
+    """The 08:45 from Flinders Street calls at Richmond too, where the rider meant to change."""
+    now = at(8, 0)
+    live = world.Live(int(now.timestamp()))
+    live.trip("metro", "02-GWY--1-U-0750", now, [(1, "11501", None, 300)])
+    why, ways = rescue(now, "2:11601", ("ride/2:02-GWY--1-U-0750/20261224/0/2", "ride/2:02-BEG--1-D-0815/20261224/1/2"), live)
+    assert why == ("missed", "false") and ways == [("09:42", ["02-GWY--1-U-0750/0/2", "02-BEG--1-D-0845/1/2"])]
+
+
+@pytest.mark.parametrize("late, first", [
+    (60, ("10:20", ["21-753--1-E-0919/0/1", "21-693--2-E-0950/0/1"])),
+    (120, ("10:25", ["21-688--1-E-0915/0/1"])),
+])
+def test_another_change_has_to_save_5_minutes(rescue, late, first):
+    """The buses are the only way in time. A train gets there at 10:12, so that one is cancelled."""
+    now = at(8, 40)
+    live = world.Live(int(now.timestamp()))
+    live.trip("bus", "21-753--1-E-0849", now, state=3)
+    live.trip("metro", "02-BEG--1-D-0915", now, state=3)
+    live.trip("bus", "21-693--2-E-0950", now, [(1, "5002", None, late)])
+    _, ways = rescue(now, "4:5003", ("ride/4:21-753--1-E-0849/20261224/0/1", "ride/4:21-693--1-E-0914/20261224/0/1"), live)
+    assert ways[0] == first and {arrives for arrives, _ in ways} >= {"10:20" if late == 60 else "10:21", "10:25"}
+
+
 def test_the_last_one(rescue):
     now = at(0, 30, day=25)
     live = world.Live(int(now.timestamp()))

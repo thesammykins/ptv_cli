@@ -14,6 +14,9 @@ pub struct Rescue {
 /// How many other ways to give.
 const MOST_WAYS: u64 = 4
 
+/// How much time another change has to save someone who is already on their way.
+const WORTH_A_CHANGE: i64 = 5 * MINUTE
+
 /// Checks a trip that the rider has set out on, and finds other ways to get to `to` when it no longer
 /// works. `hear` is as for `choose`.
 pub fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, to: [ptv.plan.Access], now: i64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Option<Rescue> fails { ptv.plan.NotCovered } {
@@ -66,9 +69,13 @@ pub fn rescue(t: ptv.pack.Timetable, zone: time.TimeZone, j: ptv.plan.Journey, t
     // They may want to get off where they meant to, whatever comes after.
     if aboard && !(why.service().0.trip == r.trip) {
         q.aboard = .Some(ptv.plan.OnBoard { ride: r, anywhere: false })
-        for x in ways(t, zone, q, now, mut news, hear)? { out.push(x.clone()); break }
+        let meant = ways(t, zone, q, now, mut news, hear)?
+        // Another stop has to be better than that one.
+        if !meant.is_empty() { let all: Vec<Choice> = [meant[0].clone()]; all.append_move(out); out = all }
     }
-    let kept: Vec<Choice> = []
+    let best: u64 = 0
+    for i in 1..out.len() { if out[i].effort() < out[best].effort() { best = i } }
+    let kept: Vec<Choice> = if out.is_empty() { [] } else { [out[best].clone()] }
     for x in out { if kept.len() < MOST_WAYS && !kept.any({ y => y.is_same(x) }) { kept.push(x.clone()) } }
     .Some(Rescue { why, last: is_last(t, why.service().0), ways: kept, bused })
 }
@@ -87,11 +94,14 @@ fn rides(j: ptv.plan.Journey) -> Vec<ptv.plan.Ride> {
     out
 }
 
-/// Whether two trips take the same rides between the same stops.
+/// When a trip gets there, with each change, and the risk of missing one, counted as the time that it has to save.
+fn Choice.effort(c: Choice) -> i64 { c.arrives() + c.j.changes.to_i64() * WORTH_A_CHANGE + (if c.is_tight() { WORTH_THE_RISK } else { 0 }) }
+
+/// Whether two trips take the same services, wherever the rider changes between them.
 fn Choice.is_same(c: Choice, other: Choice) -> bool {
     let (a, b) = (rides(c.j), rides(other.j))
     if a.len() != b.len() { return false }
-    for i in 0..a.len() { if a[i].trip != b[i].trip || a[i].day.n != b[i].day.n || a[i].on != b[i].on || a[i].off != b[i].off { return false } }
+    for i in 0..a.len() { if a[i].trip != b[i].trip || a[i].day.n != b[i].day.n { return false } }
     true
 }
 
