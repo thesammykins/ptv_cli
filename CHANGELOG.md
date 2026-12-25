@@ -16,6 +16,9 @@
 - `train belgrave`, and any other line in `train`, `tram`, `bus` and `vline`,
   takes one round trip to PTV instead of three. From a server in the United
   States that is 0.54 seconds instead of 1.53. Closer to PTV both are shorter.
+- The slowest `plan` searches take a third of the time. Of 3,995 random trips,
+  1.0.0 needed more than 0.8 seconds for 53 and up to 2.1 for one. None needs
+  more than 0.8 now, and the trips `plan` offers are the same.
 
 ## 1.0.0
 

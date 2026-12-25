@@ -160,6 +160,8 @@ fn View.search(v: View, q: Query, move quick: Search) -> Vec<Journey> {
             costs.push((rides, last.at))
         }
         if s.boarding.is_empty() { break }
+        // Nobody gets there sooner than this, and no later round can save enough walking to be worth its rides.
+        if !costs.is_empty() && last.at == soonest[soonest.len() - 1] && last.walked < WALK_FOR_A_RIDE * (rides + 1 - costs[costs.len() - 1].0) { break }
         rides += 1
     }
     [found[i].clone() for i in 0..found.len() if worth_showing(costs, i)]
@@ -252,20 +254,28 @@ fn Search.walk(mut s: Search, v: View) {
 fn Search.strolls_from(mut s: Search, v: View, stop: u32) -> (u64, u64) {
     let known = s.strolls_at[stop.to_u64()]
     if known.1 > 0 { return known }
+    // The list holds the stops already walked from, then those still to be, nearest first.
     let from = s.strolls.len()
-    let waiting: std.BinaryHeap<std.Reverse<(i32, u32)>> = std.BinaryHeap.new()
+    let next = from
     s.least[stop.to_u64()] = 0
-    waiting.push(std.Reverse { value: (0, stop) })
-    while waiting.pop() is .Some(next) {
-        let (seconds, here) = next.value
-        if s.least[here.to_u64()] < seconds { continue }
-        s.strolls.push((here, seconds))
+    s.strolls.push((stop, 0))
+    while next < s.strolls.len() {
+        let (here, seconds) = s.strolls[next]
+        next += 1
         for w in v.walks_from[here.to_u64()].to_u64()..v.walks_from[here.to_u64() + 1].to_u64() {
             let (to, more) = v.walks[w]
             let there = seconds + more.to_i32()
-            if there > s.limit || there >= s.least[to.to_u64()] { continue }
+            let before = s.least[to.to_u64()]
+            if there > s.limit || there >= before { continue }
             s.least[to.to_u64()] = there
-            waiting.push(std.Reverse { value: (there, to) })
+            if before == NEVER { s.strolls.push((to, there)) }
+            let i = s.strolls.len() - 1
+            while s.strolls[i].0 != to { i -= 1 }
+            while i > next && (s.strolls[i - 1].1 > there || (s.strolls[i - 1].1 == there && s.strolls[i - 1].0 > to)) {
+                s.strolls[i] = s.strolls[i - 1]
+                i -= 1
+            }
+            s.strolls[i] = (to, there)
         }
     }
     for i in from..s.strolls.len() { s.least[s.strolls[i].0.to_u64()] = NEVER }
