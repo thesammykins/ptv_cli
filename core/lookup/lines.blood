@@ -1,14 +1,14 @@
 namespace ptv.lookup
 
 /// Every route in these modes, by mode, number and ID.
-pub fn routes(t: ptv.pack.Timetable, modes: [u64]) -> Vec<u64> {
+pub fn routes(t: ptv.pack.Network, modes: [u64]) -> Vec<u64> {
     let found = [(t.routes[r].mode, t.routes[r].short_name.clone(), t.routes[r].id.clone(), r) for r in 0..t.routes.len() if wanted(modes, t.routes[r].mode)]
     found.sort()
     [f.3 for f in found]
 }
 
 /// The routes with this ID, number or name. An ID can leave off its mode.
-pub fn routes_called(t: ptv.pack.Timetable, text: str, modes: [u64]) -> Vec<u64> {
+pub fn routes_called(t: ptv.pack.Network, text: str, modes: [u64]) -> Vec<u64> {
     let asked = std.text.lower(text.trim())
     if asked.is_empty() { return [] }
     [r for r in routes(t, modes) if {
@@ -40,7 +40,7 @@ pub fn directions(t: ptv.pack.Timetable, route: u64) -> Vec<Direction> {
                 used = true
                 signs.insert(t.trip_sign[x], (signs.lookup(t.trip_sign[x]) ?? 0) + 1)
             }
-            if used { runs.push([listed(t, (c >> 4).to_u64()) for c in t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()]]) }
+            if used { runs.push([listed(t.net, (c >> 4).to_u64()) for c in t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()]]) }
         }
         if runs.is_empty() { continue }
         let most: (u64, str) = (0, "")

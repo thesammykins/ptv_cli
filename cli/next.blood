@@ -21,13 +21,13 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     let zone = melbourne()?
     let d = open(o)?
     let s = Settings.load(o)?
-    let (title, stops) = stops_at(o, d.t, name, modes)?
-    let routes = if a.route is .Some(r) { some_routes(d.t, r, modes)? } else { [] }
+    let (title, stops) = stops_at(o, d.t.net, name, modes)?
+    let routes = if a.route is .Some(r) { some_routes(d.t.net, r, modes)? } else { [] }
     let here = ptv.lookup.routes_at(d.t, stops)
     if a.route is .Some(r) && !routes.any({ x => here.contains(x) }) { fail Failed { why: "route \"$r\" doesn't stop at $title; run 'ptv stops on $r' to list its stops" } }
     let at = now()
     let today = ptv.clock.day_of(zone, at)
-    let _ = covered_day(d.t, today)?
+    let _ = covered_day(d.t.net, today)?
     let coming: Vec<Coming> = []
     for day in [today.plus(-1), today, today.plus(1)] {
         let start = ptv.clock.service_start(zone, day)
@@ -85,17 +85,17 @@ fn next(o: Options, a: NextArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     page.warnings = radio.warnings.clone()
     for w in page.warnings { note(w) }
     if o.json {
-        let suburbs = ptv.lookup.suburbs(d.t)
+        let suburbs = ptv.lookup.suburbs(d.t.net)
         for l in all {
-            let stop = ptv.lookup.stop_called(d.t, l.row.gtfs_stop_id) ?? continue
-            let listed = ptv.lookup.listed(d.t, stop)
-            page.stops.insert(d.t.stops[listed].id.clone(), timetable_stop(d.t, suburbs, listed))
-            let route = d.t.routes.find_index({ r => r.id == l.row.gtfs_route_id }) ?? continue
-            page.routes.insert(l.row.gtfs_route_id.clone(), timetable_line(d.t.routes[route]))
+            let stop = ptv.lookup.stop_called(d.t.net, l.row.gtfs_stop_id) ?? continue
+            let listed = ptv.lookup.listed(d.t.net, stop)
+            page.stops.insert(d.t.net.stops[listed].id.clone(), timetable_stop(d.t.net, suburbs, listed))
+            let route = d.t.net.routes.find_index({ r => r.id == l.row.gtfs_route_id }) ?? continue
+            page.routes.insert(l.row.gtfs_route_id.clone(), timetable_line(d.t.net.routes[route]))
         }
         return print_json(page)?
     }
-    let modes_here = [ptv.lookup.mode_of(d.t.stops[x].id) for x in stops]
+    let modes_here = [ptv.lookup.mode_of(d.t.net.stops[x].id) for x in stops]
     let shown = feed_modes(modes_here)
     print(departure_board(zone, if shown.len() == 1 { "$title (${mode_name(shown[0])})" } else { title }, all, at))?
 }
@@ -109,7 +109,7 @@ struct Coming {
     mode: u64
 }
 
-fn route_of(t: ptv.pack.Timetable, trip: u64) -> view ptv.pack.Route { t.routes[t.pattern_route[ptv.plan.pattern_of(t, trip)].to_u64()] }
+fn route_of(t: ptv.pack.Timetable, trip: u64) -> view ptv.pack.Route { t.net.routes[t.pattern_route[ptv.plan.pattern_of(t, trip)].to_u64()] }
 
 /// Each mode once.
 fn feed_modes(all: [u64]) -> Vec<u64> {
@@ -121,7 +121,7 @@ fn feed_modes(all: [u64]) -> Vec<u64> {
 /// A departure as the timetable has it.
 fn scheduled(t: ptv.pack.Timetable, zone: time.TimeZone, c: Coming) -> Leaving {
     let r = route_of(t, c.call.trip)
-    let stop = t.stops[c.call.stop]
+    let stop = t.net.stops[c.call.stop]
     let l = Leaving { planned: .None, expected: .None, row: NextRow {
         ptv_stop_id: ptv_number(stop).to_i64(), platform_number: if stop.platform.is_empty() { .None } else { .Some(stop.platform.clone()) }
         route_label: if r.short_name.is_empty() { r.long_name.clone() } else { r.short_name.clone() }, towards: t.signs[t.trip_sign[c.call.trip].to_u64()].headsign.clone()
@@ -143,7 +143,7 @@ fn Leaving.expect(mut l: Leaving, zone: time.TimeZone, x: ptv.realtime.Expected)
 fn boards_at(t: ptv.pack.Timetable, coming: [Coming]) -> Vec<(i64, i64)> {
     let out: Vec<(i64, i64)> = []
     for c in coming {
-        let board = (route_type(c.mode).to_i64(), ptv_number(t.stops[c.call.stop]).to_i64())
+        let board = (route_type(c.mode).to_i64(), ptv_number(t.net.stops[c.call.stop]).to_i64())
         if board.1 > 0 && !out.contains(board) { out.push(board) }
     }
     out
@@ -163,8 +163,8 @@ fn add_board(mut all: Vec<Leaving>, mut page: NextPage, zone: time.TimeZone, t: 
             let l = all[i]
             if l.row.ptv_stop_id != x.stop_id || !l.row.ptv_run_ref.is_empty() || l.planned is .None { continue }
             if (l.planned ?? 0) - planned > 60 || planned - (l.planned ?? 0) > 60 { continue }
-            let route = t.routes.find_index({ r => r.id == l.row.gtfs_route_id }) ?? continue
-            if route_type(t.routes[route].mode).to_i64() == mode && same_line(line, t.routes[route]) { fits.push(i) }
+            let route = t.net.routes.find_index({ r => r.id == l.row.gtfs_route_id }) ?? continue
+            if route_type(t.net.routes[route].mode).to_i64() == mode && same_line(line, t.net.routes[route]) { fits.push(i) }
         }
         let same = [i for i in fits if std.text.eq_fold(all[i].row.towards, bound)]
         let .Some(i) = only(if same.is_empty() { fits } else { same }) else { continue }
@@ -183,7 +183,7 @@ fn add_board(mut all: Vec<Leaving>, mut page: NextPage, zone: time.TimeZone, t: 
 
 fn only(all: [u64]) -> Option<u64> { if all.len() == 1 { .Some(all[0]) } else { .None } }
 
-fn timetable_stop(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64) -> ApiStop {
+fn timetable_stop(t: ptv.pack.Network, suburbs: [Option<u64>], s: u64) -> ApiStop {
     let r = stop_row(t, suburbs, s, .None)
     ApiStop {
         stop_id: r.stop_id.to_i64(), ptv_stop_id: r.stop_id.to_i64(), stop_name: r.stop_name.clone(), stop_suburb: r.stop_suburb.clone(), route_type: r.route_type.to_i64()

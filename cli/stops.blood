@@ -66,9 +66,9 @@ fn read_metres(text: Option<str>) -> f64 fails { Failed } {
 
 fn stops_near(o: Options, modes: [u64], metres: f64, place: str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let d = open(o)?
-    let (at, thanks) = whereabouts(o, d.t, place)?
-    let suburbs = ptv.lookup.suburbs(d.t)
-    let rows = [stop_row(d.t, suburbs, f.0, .Some(f.1)) for f in limited(ptv.lookup.near(d.t, at, modes, metres), o.limit)]
+    let (at, thanks) = whereabouts(o, d.t.net, place)?
+    let suburbs = ptv.lookup.suburbs(d.t.net)
+    let rows = [stop_row(d.t.net, suburbs, f.0, .Some(f.1)) for f in limited(ptv.lookup.near(d.t.net, at, modes, metres), o.limit)]
     if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), attribution: thanks })? }
     let table = Table.of(["ID", "STOP", "SUBURB", "MODE", "DIST(m)"])
     for r in rows { table.row([r.gtfs_stop_id.clone(), r.stop_name.clone(), r.stop_suburb.clone(), r.mode.clone(), "${(r.stop_distance ?? 0.0).round().to_u64()}"]) }
@@ -77,18 +77,18 @@ fn stops_near(o: Options, modes: [u64], metres: f64, place: str) needs { std.sys
 
 fn stops_on(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let d = open(o)?
-    let route = one_route(d.t, name, modes)?
-    let suburbs = ptv.lookup.suburbs(d.t)
+    let route = one_route(d.t.net, name, modes)?
+    let suburbs = ptv.lookup.suburbs(d.t.net)
     let all: Vec<u64> = []
     for w in ptv.lookup.directions(d.t, route) { for s in w.stops { if !all.contains(s) { all.push(s) } } }
-    let rows = [stop_row(d.t, suburbs, s, .None) for s in limited(all, o.limit)]
+    let rows = [stop_row(d.t.net, suburbs, s, .None) for s in limited(all, o.limit)]
     if o.json { return print_json(StopList { stops: rows, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
     let table = Table.of(["ID", "STOP", "SUBURB"])
     for r in rows { table.row([r.gtfs_stop_id.clone(), r.stop_name.clone(), r.stop_suburb.clone()]) }
-    print("Stops on ${clean(d.t.routes[route].long_name)} (${mode_name(d.t.routes[route].mode)})\n${table.show()}")?
+    print("Stops on ${clean(d.t.net.routes[route].long_name)} (${mode_name(d.t.net.routes[route].mode)})\n${table.show()}")?
 }
 
-fn stop_row(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64, metres: Option<f64>) -> StopRow {
+fn stop_row(t: ptv.pack.Network, suburbs: [Option<u64>], s: u64, metres: Option<f64>) -> StopRow {
     let stop = t.stops[s]
     let mode = ptv.lookup.mode_of(stop.id)
     let number = ptv_number(stop)
@@ -101,7 +101,7 @@ fn stop_row(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64, metres: Optio
 }
 
 /// The point a rider means by coordinates, a stop's name or an address, and who to thank for it.
-fn whereabouts(o: Options, t: ptv.pack.Timetable, text: str) -> (ptv.pack.Point, str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn whereabouts(o: Options, t: ptv.pack.Network, text: str) -> (ptv.pack.Point, str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     if read_point(text) is .Some(p) { return (p, "") }
     let places = choose(o, t, text, [], false)?
     if !places.is_empty() { return (t.places[places[0]].at, "") }
@@ -120,7 +120,7 @@ fn read_point(text: str) -> Option<ptv.pack.Point> {
 
 /// The stops at one place, with what to call it. A stop's own ID means that stop alone, or its
 /// whole station. So does its PTV number, unless that is also the number of the place.
-fn stops_at(o: Options, t: ptv.pack.Timetable, name: str, modes: [u64]) -> (str, Vec<u64>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
+fn stops_at(o: Options, t: ptv.pack.Network, name: str, modes: [u64]) -> (str, Vec<u64>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
     if name.contains(":") {
         for s in 0..t.stops.len() {
             if t.stops[s].id != name { continue }

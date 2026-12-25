@@ -187,15 +187,15 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     let d = open(o)?
     let s = Settings.load(o)?
     // Both names are looked up here before either is sent away as an address.
-    let (known_from, known_to) = (known_end(o, d.t, a.from, radius)?, known_end(o, d.t, a.to, radius)?)
-    let from = if known_from is .Some(e) { e.clone() } else { address_end(s, d.t, a.from, radius, !a.no_geocode)? }
-    let to = if known_to is .Some(e) { e.clone() } else { address_end(s, d.t, a.to, radius, !a.no_geocode)? }
+    let (known_from, known_to) = (known_end(o, d.t.net, a.from, radius)?, known_end(o, d.t.net, a.to, radius)?)
+    let from = if known_from is .Some(e) { e.clone() } else { address_end(s, d.t.net, a.from, radius, !a.no_geocode)? }
+    let to = if known_to is .Some(e) { e.clone() } else { address_end(s, d.t.net, a.to, radius, !a.no_geocode)? }
     let thanks: Vec<str> = []
     for e in [from.attribution.clone(), to.attribution.clone()] { if !e.is_empty() && !thanks.contains(e) { thanks.push(e.clone()) } }
     let q = ptv.plan.Query { from: from.doors.clone(), to: to.doors.clone(), when, on_request: a.allow_conditional }
     let (asked, by) = match when { .LeaveAt(n) => (n, false), .ArriveBy(n) => (n, true) }
     let page = PlanPage {
-        from: from.shown(d.t, .None), to: to.shown(d.t, .None), legs: [], depart: stamp(zone, asked), arrive: stamp(zone, asked), transfers: 0, options: [], disruptions: []
+        from: from.shown(d.t.net, .None), to: to.shown(d.t.net, .None), legs: [], depart: stamp(zone, asked), arrive: stamp(zone, asked), transfers: 0, options: [], disruptions: []
         attribution: thanks.clone(), warnings: [], data_source: "gtfs_static", freshness: d.fresh.clone()
     }
     let same = if from.places.is_empty() || to.places.is_empty() { tidy(a.from) == tidy(a.to) } else { from.places == to.places }
@@ -308,8 +308,8 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
         page.freshness.opendata_realtime = news.radio.age.clone()
     }
     if api is .Some(_) && !news.notices.is_empty() { page.data_source.push("+ptv_api_v3") }
-    page.from = from.shown(d.t, choices[open].start(d.t))
-    page.to = to.shown(d.t, choices[open].finish(d.t))
+    page.from = from.shown(d.t.net, choices[open].start(d.t))
+    page.to = to.shown(d.t.net, choices[open].finish(d.t))
     if o.json {
         for w in page.warnings { note(w) }
         for g in gone { note(g); page.warnings.push(g.clone()) }
@@ -324,7 +324,7 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     }
     for w in page.warnings { note(w) }
     let ink = Ink.of(1)
-    let out = Sheet { ink, zone, asked, by, stops: a.stops, from: page.from.clone(), to: page.to.clone(), from_name: from.spoken(d.t, choices[open].start(d.t)), to_name: to.spoken(d.t, choices[open].finish(d.t)) }
+    let out = Sheet { ink, zone, asked, by, stops: a.stops, from: page.from.clone(), to: page.to.clone(), from_name: from.spoken(d.t.net, choices[open].start(d.t)), to_name: to.spoken(d.t.net, choices[open].finish(d.t)) }
     print(out.show(d.t, choices, open, news, lost, a.notices, from))?
     if !thanks.is_empty() { print("\n${ink.dim("Address search: ${clean(std.text.join(thanks, "; "))}")}\n")? }
 }
@@ -359,7 +359,7 @@ fn journeys(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query) -> Ve
 }
 
 /// Where a rider means by coordinates, or by a stop's name or number. `.None` when no stop has that name.
-fn known_end(o: Options, t: ptv.pack.Timetable, text: str, radius: f64) -> Option<End> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
+fn known_end(o: Options, t: ptv.pack.Network, text: str, radius: f64) -> Option<End> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
     if tidy(text).is_empty() { fail Failed { why: "say where the trip starts and ends" } }
     if read_point(text) is .Some(p) { return .Some(End.near(t, p, tidy(text), radius, "")?) }
     let places = choose(o, t, text, [], true)?
@@ -369,14 +369,14 @@ fn known_end(o: Options, t: ptv.pack.Timetable, text: str, radius: f64) -> Optio
     .Some(End { at: t.places[places[0]].at, places, name: "", doors, attribution: "" })
 }
 
-fn address_end(s: Settings, t: ptv.pack.Timetable, text: str, radius: f64, addresses: bool) -> End needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn address_end(s: Settings, t: ptv.pack.Network, text: str, radius: f64, addresses: bool) -> End needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     if !addresses { fail Failed { why: "there's no stop called \"$text\"" } }
     let .Some(a) = find_address(s, text)? else { fail Failed { why: "there's no stop or address called \"$text\" in Victoria" } }
     End.near(t, ptv.pack.Point { lat: a.lat, lon: a.lon }, a.name, radius, a.attribution)?
 }
 
 /// A point on the map, and every stop within reach of it on foot.
-fn End.near(t: ptv.pack.Timetable, at: ptv.pack.Point, name: str, radius: f64, attribution: str) -> End fails { Failed } {
+fn End.near(t: ptv.pack.Network, at: ptv.pack.Point, name: str, radius: f64, attribution: str) -> End fails { Failed } {
     let doors: Vec<ptv.plan.Access> = []
     for i in 0..t.stops.len() {
         if !t.stops[i].street { continue }
@@ -392,20 +392,20 @@ fn End.near(t: ptv.pack.Timetable, at: ptv.pack.Point, name: str, radius: f64, a
 const WALKING_SPEED: f64 = 1.4
 
 /// The place that a trip really uses, given the first or last stop on it.
-fn End.used(e: End, t: ptv.pack.Timetable, stop: Option<u64>) -> Option<u64> {
+fn End.used(e: End, t: ptv.pack.Network, stop: Option<u64>) -> Option<u64> {
     if e.places.is_empty() { return .None }
     if stop is .Some(s) { for p in e.places { if t.places[p].stops.contains(s) { return .Some(p) } } }
     .Some(e.places[0])
 }
 
-fn End.shown(e: End, t: ptv.pack.Timetable, stop: Option<u64>) -> PlanEnd {
+fn End.shown(e: End, t: ptv.pack.Network, stop: Option<u64>) -> PlanEnd {
     let .Some(p) = e.used(t, stop) else { return PlanEnd { name: e.name.clone(), place_id: "", suburb: "", lat: e.at.lat, lon: e.at.lon } }
     let x = t.places[p]
     PlanEnd { name: x.name.clone(), place_id: x.id.clone(), suburb: if x.suburb is .Some(i) { t.suburbs[i].clone() } else { "" }, lat: x.at.lat, lon: x.at.lon }
 }
 
 /// What to call it in a sentence. A railway station needs no suburb, and a corner does.
-fn End.spoken(e: End, t: ptv.pack.Timetable, stop: Option<u64>) -> str {
+fn End.spoken(e: End, t: ptv.pack.Network, stop: Option<u64>) -> str {
     let .Some(p) = e.used(t, stop) else { return clean(e.name) }
     clean(if t.places[p].railway { t.places[p].name.clone() } else { ptv.place.title(t, p) })
 }

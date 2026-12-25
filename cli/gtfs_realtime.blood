@@ -144,7 +144,7 @@ fn validate_realtime(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env,
         if u.trip.id.is_empty() || u.trip.date.is_empty() { continue }
         r.joinable_updates += 1
         let id = "2:${u.trip.id}"
-        let known = if ptv.lookup.trip_called(t, id) is .Some(x) && ptv.clock.Day.parse(u.trip.date) is .Some(day) && ptv.lookup.covered(t, day) is .Some(n) { t.runs(t.trip_service[x].to_u64(), n) } else { false }
+        let known = if ptv.lookup.trip_called(t, id) is .Some(x) && ptv.clock.Day.parse(u.trip.date) is .Some(day) && ptv.lookup.covered(t.net, day) is .Some(n) { t.runs(t.trip_service[x].to_u64(), n) } else { false }
         if known {
             r.matched_updates += 1
             if r.matched_trip_ids.len() < SAMPLES { r.matched_trip_ids.push(id) }

@@ -41,12 +41,12 @@ fn open(o: Options) -> Data needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.
     let s = Settings.load(o)?
     let dir = s.data_dir()?
     let t = read_pack(dir)?
-    let r = check_feed(dir, s.feed_url()?, t, if o.no_update_check { .Here } else { .WhenDue(3) })?
+    let r = check_feed(dir, s.feed_url()?, t.net, if o.no_update_check { .Here } else { .WhenDue(3) })?
     if r.update_available && !o.no_update_check {
         note(if r.update_error.is_empty() { update_behind(o, dir) } else { "a newer timetable is out, but the update failed: ${r.update_error}; run 'ptv gtfs update' to try again" })
     }
-    let age = std.num.max(0.0, (now() - t.feed.built_at).to_f64() / 3600.0)
-    let fresh = Freshness { gtfs_static: StaticAge { state: r.state.clone(), age_hours: age, coverage: coverage(t) }, opendata_realtime: .None }
+    let age = std.num.max(0.0, (now() - t.net.feed.built_at).to_f64() / 3600.0)
+    let fresh = Freshness { gtfs_static: StaticAge { state: r.state.clone(), age_hours: age, coverage: coverage(t.net) }, opendata_realtime: .None }
     Data { t, fresh }
 }
 
@@ -77,13 +77,13 @@ fn read_pack(dir: str) -> ptv.pack.Timetable needs { std.sys.Fs } fails { Failed
     }
 }
 
-fn coverage(t: ptv.pack.Timetable) -> Coverage {
+fn coverage(t: ptv.pack.Network) -> Coverage {
     let first = ptv.clock.Day { n: t.first_day }
     Coverage { start: compact(first), end: compact(first.plus(t.days.to_i64() - 1)) }
 }
 
 /// How far into the timetable a day is.
-fn covered_day(t: ptv.pack.Timetable, day: ptv.clock.Day) -> u64 fails { Failed } {
+fn covered_day(t: ptv.pack.Network, day: ptv.clock.Day) -> u64 fails { Failed } {
     if ptv.lookup.covered(t, day) is .Some(n) { return n }
     let first = ptv.clock.Day { n: t.first_day }
     fail Failed { why: "the timetable covers ${dashed(first)} to ${dashed(first.plus(t.days.to_i64() - 1))}, not ${dashed(day)}" }

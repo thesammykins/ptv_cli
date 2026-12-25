@@ -175,7 +175,7 @@ fn worth_showing(costs: [(i32, i32)], i: u64) -> bool {
 
 fn Search.new(v: View, q: Query, limit: i32, weighs_walking: bool) -> Search {
     let (from, to) = if v.reverse { (q.to.view_of(), q.from.view_of()) } else { (q.from.view_of(), q.to.view_of()) }
-    let stops = v.t.stops.len()
+    let stops = v.t.net.stops.len()
     let s = Search {
         limit, spare: q.spare.to_i32(), weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
         fresh: [], boarding: [], since: 0, strolls: [], strolls_at: [(0, 0) for _ in 0..stops], least: [NEVER for _ in 0..stops]
@@ -457,7 +457,7 @@ fn View.ride_leg(v: View, a: Aboard, stay: bool) -> Ride {
     let r = v.runs[a.run.to_u64()]
     let boards = v.real(v.depart(r, a.on.to_u64()))
     let alights = v.real(v.arrive(r, a.off.to_u64()))
-    let day = ptv.clock.Day { n: v.t.first_day + r.day.to_i64() }
+    let day = ptv.clock.Day { n: v.t.net.first_day + r.day.to_i64() }
     if v.reverse {
         let last = v.calls_in(r) - 1
         Ride { trip: r.trip.to_u64(), day, on: last - a.off.to_u64(), off: last - a.on.to_u64(), depart: alights, arrive: boards, stay }

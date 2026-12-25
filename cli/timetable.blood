@@ -55,9 +55,9 @@ fn timetable(o: Options, a: TimetableArgs) needs { std.sys.Stdio, std.sys.Tty, s
     let zone = melbourne()?
     let day = service_day(zone, a.date)?
     let d = open(o)?
-    let _ = covered_day(d.t, day)?
-    let (title, stops) = stops_at(o, d.t, name, modes)?
-    let routes = if a.route is .Some(r) { some_routes(d.t, r, modes)? } else { [] }
+    let _ = covered_day(d.t.net, day)?
+    let (title, stops) = stops_at(o, d.t.net, name, modes)?
+    let routes = if a.route is .Some(r) { some_routes(d.t.net, r, modes)? } else { [] }
     let calls = limited(ptv.lookup.departures(d.t, stops, day, routes), o.limit)
     let start = ptv.clock.service_start(zone, day)
     let rows = [departure(d.t, zone, day, start, c) for c in calls]
@@ -94,17 +94,17 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed
 }
 
 /// Every route with this name, because the stop already says which of them is meant.
-fn some_routes(t: ptv.pack.Timetable, name: str, modes: [u64]) -> Vec<u64> fails { Failed } {
+fn some_routes(t: ptv.pack.Network, name: str, modes: [u64]) -> Vec<u64> fails { Failed } {
     let found = ptv.lookup.routes_called(t, name, modes)
     if found.is_empty() { fail Failed { why: "there's no route called \"$name\"" } }
     found
 }
 
 fn departure(t: ptv.pack.Timetable, zone: time.TimeZone, day: ptv.clock.Day, start: i64, c: ptv.lookup.Call) -> Departure {
-    let r = t.routes[t.pattern_route[ptv.plan.pattern_of(t, c.trip)].to_u64()]
+    let r = t.net.routes[t.pattern_route[ptv.plan.pattern_of(t, c.trip)].to_u64()]
     let sign = t.signs[t.trip_sign[c.trip].to_u64()]
     Departure {
-        trip_id: ptv.lookup.trip_id(t, c.trip), route_id: r.id.clone(), stop_id: t.stops[c.stop].id.clone(), stop_sequence: c.index + 1
+        trip_id: ptv.lookup.trip_id(t, c.trip), route_id: r.id.clone(), stop_id: t.net.stops[c.stop].id.clone(), stop_sequence: c.index + 1
         departure_sec: c.departs, arrival_sec: c.arrives, headsign: sign.headsign.clone(), route_short_name: r.short_name.clone(), route_long_name: r.long_name.clone()
         feed_mode: r.mode, direction_id: sign.direction, service_date: compact(day), block_id: ptv.lookup.block_of(t, c.trip), pickup_type: c.pickup, drop_off_type: c.drop_off
         departure_time: stamp(zone, start + c.departs.to_i64()), arrival_time: stamp(zone, start + c.arrives.to_i64())

@@ -26,7 +26,7 @@ enum Means {
 
 /// The places a rider means, or none when nothing has that name. When several fit equally well it
 /// asks which, and in a script it lists them and stops. `any` offers all of a suburb's places at once.
-fn choose(o: Options, t: ptv.pack.Timetable, name: str, modes: [u64], any: bool) -> Vec<u64> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
+fn choose(o: Options, t: ptv.pack.Network, name: str, modes: [u64], any: bool) -> Vec<u64> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
     match ptv.place.find(t, name, modes) {
         .One(p) => [p]
         .Nothing => []
@@ -39,7 +39,7 @@ fn choose(o: Options, t: ptv.pack.Timetable, name: str, modes: [u64], any: bool)
 }
 
 /// The suburbs with the most places come first.
-fn by_suburb(t: ptv.pack.Timetable, all: [u64]) -> Vec<Suburb> {
+fn by_suburb(t: ptv.pack.Network, all: [u64]) -> Vec<Suburb> {
     let out: Vec<Suburb> = []
     for p in all {
         let name = if t.places[p].suburb is .Some(s) { t.suburbs[s].clone() } else { "" }
@@ -50,7 +50,7 @@ fn by_suburb(t: ptv.pack.Timetable, all: [u64]) -> Vec<Suburb> {
 }
 
 /// What a script is told when a name fits several places.
-fn could_be(t: ptv.pack.Timetable, name: str, suburbs: [Suburb]) -> str {
+fn could_be(t: ptv.pack.Network, name: str, suburbs: [Suburb]) -> str {
     let count: u64 = 0
     for s in suburbs { count += s.places.len() }
     let rows = if suburbs.len() == 1 { place_rows(t, suburbs[0]) } else { suburb_rows(t, suburbs) }
@@ -61,7 +61,7 @@ fn could_be(t: ptv.pack.Timetable, name: str, suburbs: [Suburb]) -> str {
 
 fn limited_rows(rows: [Row]) -> [Row] { rows[..std.num.min(MOST_ROWS, rows.len())] }
 
-fn suburb_rows(t: ptv.pack.Timetable, suburbs: [Suburb]) -> Vec<Row> {
+fn suburb_rows(t: ptv.pack.Network, suburbs: [Suburb]) -> Vec<Row> {
     let out: Vec<Row> = []
     for i in 0..suburbs.len() {
         let s = suburbs[i]
@@ -76,7 +76,7 @@ fn suburb_rows(t: ptv.pack.Timetable, suburbs: [Suburb]) -> Vec<Row> {
 }
 
 /// In order along the street, from its north or west end.
-fn place_rows(t: ptv.pack.Timetable, s: Suburb) -> Vec<Row> {
+fn place_rows(t: ptv.pack.Network, s: Suburb) -> Vec<Row> {
     let lats = [t.places[p].at.lat for p in s.places]
     let lons = [t.places[p].at.lon for p in s.places]
     let north_south = spread(lats)
@@ -100,7 +100,7 @@ fn spread(all: [f64]) -> f64 {
 }
 
 /// Such as "train, tram, bus".
-fn vehicles_at(t: ptv.pack.Timetable, places: [u64]) -> str {
+fn vehicles_at(t: ptv.pack.Network, places: [u64]) -> str {
     let modes: Vec<u64> = []
     for p in places { for s in t.places[p].stops { modes.push(ptv.lookup.mode_of(t.stops[s].id)) } }
     let kinds = [k.clone() for k in ["train", "tram", "coach", "bus"] if modes.any({ m => vehicle_kind(m) == k })]
@@ -130,7 +130,7 @@ enum Key {
 
 /// Asks someone at a terminal which place they mean: the suburb first, then the stop. It draws on
 /// standard error, so the answer can still go to a file.
-fn pick(t: ptv.pack.Timetable, name: str, suburbs: [Suburb], any: bool) -> Vec<u64> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
+fn pick(t: ptv.pack.Network, name: str, suburbs: [Suburb], any: bool) -> Vec<u64> needs { std.sys.Stdio, std.sys.Tty, std.sys.Env } fails { Failed } {
     let keyboard = std.os.from_raw(0)
     defer { let _ = std.os.into_raw(move keyboard) }
     let usual = std.sys.Tty.raw_mode(keyboard) catch { std.sys.IoError { .. } => fail Failed { why: could_be(t, name, suburbs) } }
@@ -189,7 +189,7 @@ struct Picker {
 }
 
 /// The rows that hold every word typed.
-fn Picker.fitting(p: Picker, t: ptv.pack.Timetable, suburbs: [Suburb], any: bool) -> Vec<Row> {
+fn Picker.fitting(p: Picker, t: ptv.pack.Network, suburbs: [Suburb], any: bool) -> Vec<Row> {
     let typed = [w.clone() for w in std.text.lower(p.typed).split(" ") if !w.is_empty()]
     let rows = if p.suburb is .Some(i) { place_rows(t, suburbs[i]) } else { suburb_rows(t, suburbs) }
     let out: Vec<Row> = []

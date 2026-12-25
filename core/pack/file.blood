@@ -42,10 +42,10 @@ pub fn decode(file: [u8]) -> Timetable fails { Unusable } {
 /// Whether every number that points into another list points at something, so the planner
 /// can follow them all without checking.
 fn Timetable.consistent(t: Timetable) -> bool {
-    let stops = t.stops.len()
+    let stops = t.net.stops.len()
     let patterns = t.pattern_route.len()
     let trips = t.trip_start.len()
-    if t.days == 0 || t.service_days.len() % t.day_words() != 0 { return false }
+    if t.net.days == 0 || t.service_days.len() % t.day_words() != 0 { return false }
     let services = t.service_days.len() / t.day_words()
     let lists = spans(t.calls_from, patterns, t.calls.len())
         && spans(t.times_from, t.times_from.len() - 1, t.times.len())
@@ -54,16 +54,16 @@ fn Timetable.consistent(t: Timetable) -> bool {
         && spans(t.walks_from, stops, t.walk_to.len())
         && t.trip_profile.len() == trips && t.trip_service.len() == trips && t.trip_sign.len() == trips
         && t.walk_seconds.len() == t.walk_to.len()
-        && below(t.pattern_route, t.routes.len())
+        && below(t.pattern_route, t.net.routes.len())
         && below(t.trip_profile, t.times_from.len() - 1)
         && below(t.trip_service, services)
         && below(t.trip_sign, t.signs.len())
         && t.service_ids.len() == services
         && below(t.walk_to, stops)
     if !lists { return false }
-    for s in t.stops { if !within(s.parent, stops) { return false } }
-    for p in t.places {
-        if p.stops.is_empty() || !within(p.suburb, t.suburbs.len()) { return false }
+    for s in t.net.stops { if !within(s.parent, stops) { return false } }
+    for p in t.net.places {
+        if p.stops.is_empty() || !within(p.suburb, t.net.suburbs.len()) { return false }
         for s in p.stops { if s >= stops { return false } }
     }
     for i in 0..t.blocks.len() {
@@ -89,7 +89,7 @@ fn Timetable.consistent(t: Timetable) -> bool {
     }
     for r in t.rules {
         let known = r.from_stop < stops && r.to_stop < stops
-            && within(r.from_route, t.routes.len()) && within(r.to_route, t.routes.len())
+            && within(r.from_route, t.net.routes.len()) && within(r.to_route, t.net.routes.len())
             && within(r.from_trip, trips) && within(r.to_trip, trips)
         if !known { return false }
     }

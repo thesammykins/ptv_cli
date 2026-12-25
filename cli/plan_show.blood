@@ -54,7 +54,7 @@ fn Sheet.show(s: Sheet, t: ptv.pack.Timetable, choices: [Choice], open: u64, new
     for i in 0..choices.len() {
         if i == open { continue }
         // With several places to start from, each trip may use a different one.
-        let other = start.shown(t, choices[i].start(t))
+        let other = start.shown(t.net, choices[i].start(t))
         let names = [p.route.clone() for p in choices[i].parts(t) if p.ride]
         out.push(s.summary(choices[i], i + 1, "${if other.place_id == s.from.place_id { "" } else { "from ${clean(other.name)}: " }}${std.text.join(names, ", ")}"))
     }
@@ -143,32 +143,32 @@ fn Sheet.full(s: Sheet, t: ptv.pack.Timetable, c: Choice) -> str {
         if !p.ride {
             // Later walks belong to the ride before them.
             if i > 0 || minutes(p.depart, p.arrive) == 0 { continue }
-            let to = if next is .Some(n) { if s.is_start(t, n.from) { platform_or_stop(t, n.from) } else { stop_name(t, n.from, "") } } else { stop_name(t, p.to, s.to_name) }
+            let to = if next is .Some(n) { if s.is_start(t, n.from) { platform_or_stop(t.net, n.from) } else { stop_name(t.net, n.from, "") } } else { stop_name(t.net, p.to, s.to_name) }
             out.push(s.at(p.depart, "Walk ${minutes(p.depart, p.arrive)} min to $to"))
             continue
         }
-        let platform = platform_of(t, p.from)
+        let platform = platform_of(t.net, p.from)
         let towards = if p.towards.is_empty() || std.text.eq_fold(p.towards, p.route) { "" } else { s.ink.dim(" towards ${p.towards}") }
         out.push(s.at(p.depart, "${with_kind(p.route, p.kind)}${if platform.is_empty() { "" } else { " from $platform" }}$towards"))
         if p.swap is .Some(w) && !w.timetabled { out.push(s.ink.line(10, 0, s.ink.warn("${w.name()} ${if w.partly { "may replace" } else { "replace" }} this train"))) }
         let ride = how_long(minutes(p.depart, p.arrive))
         let about = s.ink.dim(if p.calls.is_empty() { "Next stop, $ride" } else { "${some(p.calls.len(), "stop")} on the way, $ride" })
         if p.on is .Some(late) { about.push(s.lateness(late)) }
-        for (stop, line) in p.becomes { about.push(s.ink.dim(". Stay on at ${stop_name(t, .Some(stop), "")}${if line == p.route { "" } else { " as it becomes the ${with_kind(line, p.kind)}" }}")) }
+        for (stop, line) in p.becomes { about.push(s.ink.dim(". Stay on at ${stop_name(t.net, .Some(stop), "")}${if line == p.route { "" } else { " as it becomes the ${with_kind(line, p.kind)}" }}")) }
         out.push(s.ink.line(10, 0, about))
-        if s.stops { for (stop, at) in p.calls { out.push(s.ink.line(10, 7, s.ink.dim("${hour_minute(s.zone, at)}  ${stop_name(t, .Some(stop), "")}"))) } }
-        let here = stop_name(t, p.to, s.to_name)
+        if s.stops { for (stop, at) in p.calls { out.push(s.ink.line(10, 7, s.ink.dim("${hour_minute(s.zone, at)}  ${stop_name(t.net, .Some(stop), "")}"))) } }
+        let here = stop_name(t.net, p.to, s.to_name)
         let walk = if next is .Some(n) && !n.ride { (n.arrive - n.depart + 30) / MINUTE } else { 0 }
         let after = if walk > 0 || (next is .Some(n) && !n.ride) { i + 2 } else { i + 1 }
         if after < all.len() {
             let ride = all[after]
             let spare = spares[change]
             change += 1
-            let to = if same_stop(t, p.to, ride.from) { platform_or_stop(t, ride.from) } else if platform_of(t, ride.from).starts_with("Bay") { platform_of(t, ride.from) } else { stop_name(t, ride.from, "") }
+            let to = if same_stop(t.net, p.to, ride.from) { platform_or_stop(t.net, ride.from) } else if platform_of(t.net, ride.from).starts_with("Bay") { platform_of(t.net, ride.from) } else { stop_name(t.net, ride.from, "") }
             let tight = if spare < ENOUGH_SPARE { ", ${s.ink.warn(to_spare(spare))}" } else { "" }
             out.push(s.at(p.arrive, "$here${if walk > 0 { ", walk $walk min to $to" } else { "" }}$tight"))
         } else if walk > 0 && next is .Some(n) {
-            out.push(s.at(p.arrive, "$here, walk $walk min to ${if same_stop(t, p.to, n.to) { "the street" } else { stop_name(t, n.to, s.to_name) }}"))
+            out.push(s.at(p.arrive, "$here, walk $walk min to ${if same_stop(t.net, p.to, n.to) { "the street" } else { stop_name(t.net, n.to, s.to_name) }}"))
         } else { out.push(s.at(p.arrive, here)) }
     }
     out
@@ -187,7 +187,7 @@ fn Sheet.lateness(s: Sheet, seconds: i64) -> str {
 fn Sheet.is_start(s: Sheet, t: ptv.pack.Timetable, stop: Option<u64>) -> bool {
     let .Some(x) = stop else { return false }
     if s.from.place_id.is_empty() { return false }
-    t.places.any({ p => p.id == s.from.place_id && p.stops.contains(x) })
+    t.net.places.any({ p => p.id == s.from.place_id && p.stops.contains(x) })
 }
 
 /// PTV's notices about this trip: changes to the service in full, and the rest counted.
@@ -220,7 +220,7 @@ fn Choice.parts(c: Choice, t: ptv.pack.Timetable) -> Vec<Part> {
     for i in 0..c.j.legs.len() {
         match c.j.legs[i] {
             .Walk(w) => {
-                if minutes(w.depart, w.arrive) == 0 && same_stop(t, w.from, w.to) { continue }
+                if minutes(w.depart, w.arrive) == 0 && same_stop(t.net, w.from, w.to) { continue }
                 out.push(Part { ride: false, from: w.from, to: w.to, depart: w.depart, arrive: w.arrive })
             }
             .Ride(r) => {
@@ -279,27 +279,27 @@ fn with_kind(route: str, kind: str) -> str { if std.text.lower(route).ends_with(
 
 /// A stop's name, as its station when it has one. Tram stations have their number in front, so
 /// a tram stop keeps its own name, which has the number the sign shows.
-fn stop_name(t: ptv.pack.Timetable, stop: Option<u64>, otherwise: str) -> str {
+fn stop_name(t: ptv.pack.Network, stop: Option<u64>, otherwise: str) -> str {
     let .Some(s) = stop else { return otherwise.clone() }
     let shown = if ptv.lookup.mode_of(t.stops[s].id) == 3 && t.stops[s].kind is .Platform { s } else { ptv.lookup.listed(t, s) }
     tidy(t.stops[shown].name.replace(" Railway Station", " Station"))
 }
 
 /// Such as `platform 2` or `Bay 7`, or empty where there's no sign.
-fn platform_of(t: ptv.pack.Timetable, stop: Option<u64>) -> str {
+fn platform_of(t: ptv.pack.Network, stop: Option<u64>) -> str {
     let .Some(s) = stop else { return "" }
     let sign = clean(t.stops[s].platform)
     if std.text.eq_fold(sign, "Replacement bus") { return "" }
     if sign.is_empty() || sign.starts_with("Bay") { sign } else { "platform $sign" }
 }
 
-fn platform_or_stop(t: ptv.pack.Timetable, stop: Option<u64>) -> str {
+fn platform_or_stop(t: ptv.pack.Network, stop: Option<u64>) -> str {
     let platform = platform_of(t, stop)
     if platform.is_empty() { stop_name(t, stop, "") } else { platform }
 }
 
 /// Whether two stops are the same one or in one station.
-fn same_stop(t: ptv.pack.Timetable, a: Option<u64>, b: Option<u64>) -> bool {
+fn same_stop(t: ptv.pack.Network, a: Option<u64>, b: Option<u64>) -> bool {
     match (a, b) {
         (.Some(x), .Some(y)) => ptv.lookup.listed(t, x) == ptv.lookup.listed(t, y)
         _ => false
@@ -322,7 +322,7 @@ fn Choice.option(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: Pl
 
 fn Choice.leg(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanPage, news: Bulletin, i: u64) -> PlanLeg {
     let r = match c.j.legs[i] {
-        .Walk(w) => return PlanLeg { walk: true, from: plan_stop(t, w.from, page.from), to: plan_stop(t, w.to, page.to), depart: stamp(zone, w.depart), arrive: stamp(zone, w.arrive) }
+        .Walk(w) => return PlanLeg { walk: true, from: plan_stop(t.net, w.from, page.from), to: plan_stop(t.net, w.to, page.to), depart: stamp(zone, w.depart), arrive: stamp(zone, w.arrive) }
         .Ride(r) => r
     }
     let x = c.legs[i]
@@ -333,11 +333,11 @@ fn Choice.leg(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanP
     let block = ptv.lookup.block_of(t, r.trip)
     let notices = [news.notices[n].id for n in x.notices]
     PlanLeg {
-        walk: false, from: plan_stop(t, .Some(on.stop), page.from), to: plan_stop(t, .Some(off.stop), page.to), depart: stamp(zone, r.depart), arrive: stamp(zone, r.arrive)
+        walk: false, from: plan_stop(t.net, .Some(on.stop), page.from), to: plan_stop(t.net, .Some(off.stop), page.to), depart: stamp(zone, r.depart), arrive: stamp(zone, r.arrive)
         route_short_name: tidy(route.short_name), route_long_name: tidy(route.long_name), mode: .Some(if is_replacement(route) { 2 } else { route_type(route.mode) })
         mode_name: if is_replacement(route) { "Replacement Bus" } else { mode_name(route.mode) }, gtfs_feed_mode: .Some(route.mode)
         headsign: tidy(t.signs[t.trip_sign[r.trip].to_u64()].headsign), trip_id: trip.clone(), gtfs_trip_id: trip, block_id: block.clone(), gtfs_block_id: block
-        platform: t.stops[on.stop].platform.clone(), stay_onboard: only_if(r.stay), conditional: only_if(on.pickup > 1 || off.drop_off > 1)
+        platform: t.net.stops[on.stop].platform.clone(), stay_onboard: only_if(r.stay), conditional: only_if(on.pickup > 1 || off.drop_off > 1)
         pickup_policy: if on.pickup == 0 { .None } else { .Some(on.pickup) }, drop_off_policy: if off.drop_off == 0 { .None } else { .Some(off.drop_off) }
         estimated_depart: if x.on is .Some(late) { .Some(stamp(zone, r.depart + late)) } else { .None }
         estimated_arrive: if x.off is .Some(late) { .Some(stamp(zone, r.arrive + late)) } else { .None }
@@ -348,7 +348,7 @@ fn Choice.leg(c: Choice, t: ptv.pack.Timetable, zone: time.TimeZone, page: PlanP
 /// JSON leaves out what isn't so.
 fn only_if(x: bool) -> Option<bool> { if x { .Some(true) } else { .None } }
 
-fn plan_stop(t: ptv.pack.Timetable, stop: Option<u64>, end: PlanEnd) -> PlanStop {
+fn plan_stop(t: ptv.pack.Network, stop: Option<u64>, end: PlanEnd) -> PlanStop {
     let .Some(s) = stop else { return PlanStop { index: -1, id: "", gtfs_stop_id: "", name: end.name.clone(), lat: end.lat, lon: end.lon, mode: -1, gtfs_feed_mode: -1 } }
     let x = t.stops[s]
     let at = x.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }

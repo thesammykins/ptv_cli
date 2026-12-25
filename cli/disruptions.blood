@@ -94,8 +94,8 @@ fn disruptions(o: Options, a: DisruptionArgs) needs { std.sys.Stdio, std.sys.Fs,
     let zone = melbourne()?
     let d = open(o)?
     let s = Settings.load(o)?
-    let lines = if a.route is .Some(name) { some_routes(d.t, name, modes)? } else { [] }
-    let wanted = [m for m in [2u64, 3, 4, 6, 1, 5] if (modes.is_empty() || modes.contains(m)) && (lines.is_empty() || lines.any({ r => d.t.routes[r].mode == m }))]
+    let lines = if a.route is .Some(name) { some_routes(d.t.net, name, modes)? } else { [] }
+    let wanted = [m for m in [2u64, 3, 4, 6, 1, 5] if (modes.is_empty() || modes.contains(m)) && (lines.is_empty() || lines.any({ r => d.t.net.routes[r].mode == m }))]
     let api = s.api_if_set()?
     let key = s.open_data()
     let feeds = [f.clone() for f in ptv.realtime.FEEDS if f.kind == .ServiceAlerts && wanted.any({ m => ptv.realtime.feed_for(m, .ServiceAlerts) is .Some(x) && x.id == f.id })]
@@ -117,7 +117,7 @@ fn disruptions(o: Options, a: DisruptionArgs) needs { std.sys.Stdio, std.sys.Fs,
             for (mode, items) in api_groups(all) {
                 let into = match api_group(mode) { .Some(m) => m.to_u64(), .None => 4u64 }
                 for x in items {
-                    if !lines.is_empty() && !x.routes.any({ r => lines.any({ l => same_line(r, d.t.routes[l]) }) }) { continue }
+                    if !lines.is_empty() && !x.routes.any({ r => lines.any({ l => same_line(r, d.t.net.routes[l]) }) }) { continue }
                     if groups[into].1.any({ y => y.disruption_id is .Some(n) && n == x.disruption_id }) { continue }
                     let row = disruption(zone, x)
                     row.id = "v3:${x.disruption_id}"
@@ -137,8 +137,8 @@ fn disruptions(o: Options, a: DisruptionArgs) needs { std.sys.Stdio, std.sys.Fs,
             fresh.opendata_realtime = .Some(worse(fresh.opendata_realtime, l.age()))
             let mode: u64 = if feeds[i].network == "tram" { 3 } else { 2 }
             for x in l.now.alerts {
-                if !lines.is_empty() && !x.affects.any({ e => lines.any({ r => d.t.routes[r].id == "$mode:${e.route}" }) }) { continue }
-                groups[mode - 2].1.push(alert(d.t, zone, mode, x))
+                if !lines.is_empty() && !x.affects.any({ e => lines.any({ r => d.t.net.routes[r].id == "$mode:${e.route}" }) }) { continue }
+                groups[mode - 2].1.push(alert(d.t.net, zone, mode, x))
             }
         }
     } else if !feeds.is_empty() {
@@ -223,7 +223,7 @@ fn disruption(zone: time.TimeZone, d: ptv.api.Disruption) -> Disruption {
     }
 }
 
-fn alert(t: ptv.pack.Timetable, zone: time.TimeZone, mode: u64, a: ptv.realtime.Alert) -> Disruption {
+fn alert(t: ptv.pack.Network, zone: time.TimeZone, mode: u64, a: ptv.realtime.Alert) -> Disruption {
     let x = Disruption {
         disruption_id: .None, ptv_disruption_id: .None, title: tidy(a.title), url: public_url(a.url), description: tidy(a.description), disruption_status: "Current", disruption_type: ""
         published_on: "", last_updated: "", from_date: "", to_date: "", routes: [], stops: [], id: a.entity.clone(), source: "opendata", cause: a.cause.clone(), effect: a.effect.clone()

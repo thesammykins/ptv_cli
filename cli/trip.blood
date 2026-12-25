@@ -59,9 +59,9 @@ fn trip(o: Options, a: TripArgs) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env,
 fn running(t: ptv.pack.Timetable, id: str, day: ptv.clock.Day) -> Trip fails { Failed } {
     let .Some(x) = ptv.lookup.trip_called(t, id) else { fail Failed { why: "there's no trip \"$id\"" } }
     let service = t.trip_service[x].to_u64()
-    if !t.runs(service, covered_day(t, day)?) { fail Failed { why: "trip \"$id\" doesn't run on ${dashed(day)}" } }
+    if !t.runs(service, covered_day(t.net, day)?) { fail Failed { why: "trip \"$id\" doesn't run on ${dashed(day)}" } }
     let sign = t.signs[t.trip_sign[x].to_u64()]
-    let route = t.routes[t.pattern_route[ptv.plan.pattern_of(t, x)].to_u64()]
+    let route = t.net.routes[t.pattern_route[ptv.plan.pattern_of(t, x)].to_u64()]
     Trip {
         trip_id: ptv.lookup.trip_id(t, x), route_id: route.id.clone(), headsign: sign.headsign.clone(), direction_id: sign.direction
         block_id: ptv.lookup.block_of(t, x), service_id: t.service_ids[service].clone(), feed_mode: route.mode
@@ -70,7 +70,7 @@ fn running(t: ptv.pack.Timetable, id: str, day: ptv.clock.Day) -> Trip fails { F
 }
 
 fn trip_stop(t: ptv.pack.Timetable, c: ptv.lookup.Call) -> TripStop {
-    let s = t.stops[c.stop]
+    let s = t.net.stops[c.stop]
     let at = s.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
     TripStop {
         stop_id: s.id.clone(), stop_name: s.name.clone(), stop_latitude: at.lat, stop_longitude: at.lon, stop_sequence: c.index + 1

@@ -98,7 +98,7 @@ fn named_service(title: str) -> Option<i64> {
 /// Whether a notice that names one service means this ride.
 fn Notified.names(n: Notified, t: ptv.pack.Timetable, zone: time.TimeZone, r: ptv.plan.Ride, sets_out: i64) -> bool {
     let calls = ptv.lookup.calls(t, r.trip)
-    let first = t.stops[ptv.lookup.listed(t, calls[0].stop)].name.replace(" Railway Station", "").replace(" Station", "")
+    let first = t.net.stops[ptv.lookup.listed(t.net, calls[0].stop)].name.replace(" Railway Station", "").replace(" Station", "")
     time_of_day(zone, r.depart - calls[r.on].departs.to_i64() + calls[0].departs.to_i64()) / MINUTE == sets_out / MINUTE && n.title.contains(first)
 }
 
@@ -139,13 +139,13 @@ fn Notified.is_about(n: Notified, r: ptv.pack.Route) -> bool {
 /// Whether the timetable already has the works in a notice. PTV adds the buses and coaches about
 /// three weeks ahead, and the trains that it still lists on those days do run.
 fn Notified.is_timetabled(n: Notified, t: ptv.pack.Timetable, zone: time.TimeZone, day: ptv.clock.Day) -> bool {
-    let .Some(today) = ptv.lookup.covered(t, day) else { return false }
+    let .Some(today) = ptv.lookup.covered(t.net, day) else { return false }
     let start = ptv.clock.service_start(zone, day)
     // V/Line runs some coaches beside its trains all year, so this looks for more than twice as
     // many as at the same hours on a usual day of the week.
-    let weeks: Vec<u64> = [0 for _ in 0..(t.days - today % 7 + 6) / 7]
+    let weeks: Vec<u64> = [0 for _ in 0..(t.net.days - today % 7 + 6) / 7]
     for p in 0..t.pattern_route.len() {
-        let route = t.routes[t.pattern_route[p].to_u64()]
+        let route = t.net.routes[t.pattern_route[p].to_u64()]
         if !(is_replacement(route) || vehicle_kind(route.mode) == "coach") || !n.is_about(route) { continue }
         for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
             let calls = ptv.lookup.calls(t, x)
@@ -305,9 +305,9 @@ fn Notified.is_here(n: Notified, t: ptv.pack.Timetable, c: Choice) -> bool {
         let .Ride(r) = leg else { continue }
         let calls = ptv.lookup.calls(t, r.trip)
         for i in [r.on, r.off] {
-            let stop = t.stops[calls[i].stop]
+            let stop = t.net.stops[calls[i].stop]
             if n.stops.contains(ptv_number(stop).to_i64()) { return true }
-            if !station.is_empty() && std.text.lower(t.stops[ptv.lookup.listed(t, calls[i].stop)].name).starts_with(station) { return true }
+            if !station.is_empty() && std.text.lower(t.net.stops[ptv.lookup.listed(t.net, calls[i].stop)].name).starts_with(station) { return true }
         }
     }
     false

@@ -129,15 +129,15 @@ fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
     let name = words(a.stop, "STOP")?
     let zone = melbourne()?
     let d = open(o)?
-    let (title, stops) = stops_at(o, d.t, name, modes)?
+    let (title, stops) = stops_at(o, d.t.net, name, modes)?
     let page = StationPage {
         stop: station_from_timetable(d.t, name, stops), disruptions: Map.new(), status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone(), warnings: []
     }
     if Settings.load(o)?.api_if_set()? is .Some(api) {
         // The API has a page for each mode at a station, and each names that mode's lines.
         let pages: Vec<(i64, i64)> = []
-        for s in ptv.lookup.shown(d.t, stops) {
-            let one = (route_type(ptv.lookup.mode_of(d.t.stops[s].id)).to_i64(), ptv_number(d.t.stops[s]).to_i64())
+        for s in ptv.lookup.shown(d.t.net, stops) {
+            let one = (route_type(ptv.lookup.mode_of(d.t.net.stops[s].id)).to_i64(), ptv_number(d.t.net.stops[s]).to_i64())
             if one.1 > 0 && !pages.contains(one) { pages.push(one) }
         }
         let query = [("stop_amenities", "true"), ("stop_accessibility", "true"), ("stop_staffing", "true"), ("stop_disruptions", "true")]
@@ -160,31 +160,31 @@ fn station(o: Options, a: StationArgs) needs { std.sys.Stdio, std.sys.Tty, std.s
 /// The station and everything that calls there. A corner has a number for each side, so the one
 /// that was asked for by its number comes first.
 fn station_from_timetable(t: ptv.pack.Timetable, asked: str, stops: [u64]) -> Station {
-    let rows = ptv.lookup.shown(t, stops)
-    let main = rows[rows.find_index({ s => "${ptv_number(t.stops[s])}" == asked.trim() }) ?? 0]
-    let s = t.stops[main]
+    let rows = ptv.lookup.shown(t.net, stops)
+    let main = rows[rows.find_index({ s => "${ptv_number(t.net.stops[s])}" == asked.trim() }) ?? 0]
+    let s = t.net.stops[main]
     let here: Set<u64> = Set.new()
     for x in stops { here.insert(x) }
     let at = s.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
     let mapped: Set<(u64, u64)> = Set.new()
     for w in t.walkways { mapped.insert((w.from, w.to)); if w.both_ways { mapped.insert((w.to, w.from)) } }
     let transfers: Vec<StationWalk> = []
-    for from in 0..t.stops.len() {
+    for from in 0..t.net.stops.len() {
         for i in t.walks_from[from].to_u64()..t.walks_from[from + 1].to_u64() {
             let to = t.walk_to[i].to_u64()
             if (!here.contains(from) && !here.contains(to)) || mapped.contains((from, to)) { continue }
-            transfers.push(StationWalk { from_stop_id: t.stops[from].id.clone(), to_stop_id: t.stops[to].id.clone(), min_transfer_time: t.walk_seconds[i] })
+            transfers.push(StationWalk { from_stop_id: t.net.stops[from].id.clone(), to_stop_id: t.net.stops[to].id.clone(), min_transfer_time: t.walk_seconds[i] })
         }
     }
     Station {
         stop_id: ptv_number(s).to_i64(), ptv_stop_id: ptv_number(s).to_i64(), stop_name: s.name.clone(), route_type: route_type(ptv.lookup.mode_of(s.id)).to_i64()
         station_type: "", station_description: "", stop_latitude: at.lat, stop_longitude: at.lon, stop_location: StationSpot { gps: StationPoint { latitude: at.lat, longitude: at.lon } }, stop_landmark: "", stop_amenities: .None, stop_accessibility: .None, stop_staffing: Map.new()
-        routes: [timetable_line(t.routes[r]) for r in ptv.lookup.routes_at(t, stops)], disruption_ids: [], ptv_disruption_ids: [], gtfs_stop_id: s.id.clone()
+        routes: [timetable_line(t.net.routes[r]) for r in ptv.lookup.routes_at(t, stops)], disruption_ids: [], ptv_disruption_ids: [], gtfs_stop_id: s.id.clone()
         location_type: if s.kind is .Station { .Some(1) } else { .None }
         wheelchair_boarding: match s.wheelchair { .Unknown => .None, .StepFree => .Some(1), .Not => .Some(2) }
         transfers
         pathways: [StationWalkway {
-            pathway_id: w.id.clone(), from_stop_id: t.stops[w.from].id.clone(), to_stop_id: t.stops[w.to].id.clone(), pathway_mode: w.kind, is_bidirectional: w.both_ways
+            pathway_id: w.id.clone(), from_stop_id: t.net.stops[w.from].id.clone(), to_stop_id: t.net.stops[w.to].id.clone(), pathway_mode: w.kind, is_bidirectional: w.both_ways
             length: w.metres, traversal_time: w.seconds, signposted_as: w.sign.clone(), reversed_signposted_as: w.sign_back.clone()
         } for w in t.walkways if here.contains(w.from) || here.contains(w.to)]
     }
@@ -227,8 +227,8 @@ fn StationPage.add(mut p: StationPage, zone: time.TimeZone, t: ptv.pack.Timetabl
     for r in s.routes {
         for i in 0..p.stop.routes.len() {
             if p.stop.routes[i].ptv_route_id != 0 { continue }
-            let known = t.routes.find_index({ x => x.id == p.stop.routes[i].route_gtfs_id }) ?? continue
-            if same_line(r, t.routes[known]) { p.stop.routes[i].route_id = r.route_id; p.stop.routes[i].ptv_route_id = r.route_id }
+            let known = t.net.routes.find_index({ x => x.id == p.stop.routes[i].route_gtfs_id }) ?? continue
+            if same_line(r, t.net.routes[known]) { p.stop.routes[i].route_id = r.route_id; p.stop.routes[i].ptv_route_id = r.route_id }
         }
     }
     for n in s.disruption_ids { if !p.stop.disruption_ids.contains(n) { p.stop.disruption_ids.push(n); p.stop.ptv_disruption_ids.push(n) } }

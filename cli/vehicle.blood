@@ -205,9 +205,9 @@ fn at_stop(o: Options, api: Api, query: str, stop: str, line: Option<ptv.api.Rou
     let boards: Vec<(i64, i64)> = []
     if digits(stop) is .Some(n) { for m in API_MODES { boards.push((m, n)) } } else {
         let d = open(o)?
-        let (_, stops) = stops_at(o, d.t, stop, [])?
+        let (_, stops) = stops_at(o, d.t.net, stop, [])?
         for s in stops {
-            let board = (route_type(ptv.lookup.mode_of(d.t.stops[s].id)).to_i64(), ptv_number(d.t.stops[s]).to_i64())
+            let board = (route_type(ptv.lookup.mode_of(d.t.net.stops[s].id)).to_i64(), ptv_number(d.t.net.stops[s]).to_i64())
             if board.1 > 0 && !boards.contains(board) { boards.push(board) }
         }
     }

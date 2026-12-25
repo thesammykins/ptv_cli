@@ -65,10 +65,10 @@ fn Event.late(e: Event, due: i64) -> Option<i64> {
 fn CallUpdate.is_for(x: CallUpdate, t: ptv.pack.Timetable, c: ptv.lookup.Call) -> bool {
     if x.sequence is .None && x.stop.is_empty() { return false }
     if x.sequence is .Some(n) && n != c.index + 1 { return false }
-    let here = t.stops[c.stop].id
+    let here = t.net.stops[c.stop].id
     if x.stop.is_empty() || ptv.pack.own_id(here) == x.stop { return true }
     // V/Line can name the station, or a platform there that the timetable doesn't expect. The place
     // in the trip then says which call it means.
-    let .Some(named) = ptv.lookup.stop_called(t, "${ptv.lookup.mode_of(here)}:${x.stop}") else { return false }
-    x.sequence is .Some(_) && ptv.lookup.listed(t, named) == ptv.lookup.listed(t, c.stop)
+    let .Some(named) = ptv.lookup.stop_called(t.net, "${ptv.lookup.mode_of(here)}:${x.stop}") else { return false }
+    x.sequence is .Some(_) && ptv.lookup.listed(t.net, named) == ptv.lookup.listed(t.net, c.stop)
 }

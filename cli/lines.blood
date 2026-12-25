@@ -95,7 +95,7 @@ fn words(typed: Vec<str>, what: str) -> str fails { Failed } {
 
 fn list_lines(o: Options, modes: [u64]) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let d = open(o)?
-    let rows = [line_row(d.t.routes[r]) for r in limited(ptv.lookup.routes(d.t, modes), o.limit)]
+    let rows = [line_row(d.t.net.routes[r]) for r in limited(ptv.lookup.routes(d.t.net, modes), o.limit)]
     if o.json { return print_json(LineList { routes: rows, route: .None, status: Status {}, data_source: "gtfs_static", freshness: d.fresh.clone() })? }
     let table = Table.of(["ID", "NUMBER", "NAME", "MODE"])
     for r in rows { table.row([r.gtfs_route_id.clone(), r.route_number.clone(), r.route_name.clone(), r.mode.clone()]) }
@@ -111,13 +111,13 @@ fn line_row(r: ptv.pack.Route) -> LineRow {
 
 fn show_line(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let d = open(o)?
-    let route = one_route(d.t, name, modes)?
+    let route = one_route(d.t.net, name, modes)?
     let ways = ptv.lookup.directions(d.t, route)
-    let r = d.t.routes[route]
+    let r = d.t.net.routes[route]
     if o.json {
-        let suburbs = ptv.lookup.suburbs(d.t)
+        let suburbs = ptv.lookup.suburbs(d.t.net)
         let stops: Map<str, Vec<LineStop>> = Map.new()
-        for w in ways { stops.insert("${w.id}", [line_stop(d.t, suburbs, s) for s in w.stops]) }
+        for w in ways { stops.insert("${w.id}", [line_stop(d.t.net, suburbs, s) for s in w.stops]) }
         let directions = [DirectionRow {
             direction_id: w.id, direction_name: w.headsign.clone(), route_type: route_type(r.mode)
             route_direction_description: "${r.long_name} ${w.headsign}".trim()
@@ -129,11 +129,11 @@ fn show_line(o: Options, modes: [u64], name: str) needs { std.sys.Stdio, std.sys
     let names = Table.of(["ID", "NAME"])
     for w in ways { names.row(["${w.id}", w.headsign.clone()]) }
     let stops = Table.of(["ID", "STOP"])
-    for s in ways[0].stops { stops.row([d.t.stops[s].id.clone(), d.t.stops[s].name.clone()]) }
+    for s in ways[0].stops { stops.row([d.t.net.stops[s].id.clone(), d.t.net.stops[s].name.clone()]) }
     print("${out}Directions\n${names.show()}\nStops (towards ${clean(ways[0].headsign)})\n${stops.show()}")?
 }
 
-fn line_stop(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64) -> LineStop {
+fn line_stop(t: ptv.pack.Network, suburbs: [Option<u64>], s: u64) -> LineStop {
     let stop = t.stops[s]
     let number = ptv_number(stop)
     let at = stop.at ?? ptv.pack.Point { lat: 0.0, lon: 0.0 }
@@ -146,11 +146,11 @@ fn line_stop(t: ptv.pack.Timetable, suburbs: [Option<u64>], s: u64) -> LineStop 
 /// PTV's own number for a stop, or 0 where the feed gives none.
 fn ptv_number(s: ptv.pack.Stop) -> u64 { if s.number is .Some(n) { n.to_u64() } else { 0 } }
 
-fn suburb_name(t: ptv.pack.Timetable, suburbs: [Option<u64>], stop: u64) -> str {
+fn suburb_name(t: ptv.pack.Network, suburbs: [Option<u64>], stop: u64) -> str {
     if suburbs[stop] is .Some(i) { t.suburbs[i].clone() } else { "" }
 }
 
-fn one_route(t: ptv.pack.Timetable, name: str, modes: [u64]) -> u64 fails { Failed } {
+fn one_route(t: ptv.pack.Network, name: str, modes: [u64]) -> u64 fails { Failed } {
     let found = ptv.lookup.routes_called(t, name, modes)
     if found.is_empty() { fail Failed { why: "there's no route called \"$name\"" } }
     if found.len() > 1 { fail Failed { why: "ambiguous route \"$name\"; candidates: ${std.text.join([t.routes[r].id.clone() for r in found], ", ")}" } }

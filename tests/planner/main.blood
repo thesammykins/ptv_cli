@@ -36,14 +36,14 @@ pub fn main() -> u8 {
             let t = ptv.pack.build(std.sys.Fs.read(args[0])?, ptv.pack.Feed {})?.timetable
             let zone = ptv.clock.melbourne()?
             let ids: Map<str, u64> = Map.new()
-            for i in 0..t.stops.len() { ids.insert(t.stops[i].id.clone(), i) }
+            for i in 0..t.net.stops.len() { ids.insert(t.net.stops[i].id.clone(), i) }
             let trips: Map<str, u64> = Map.new()
             for i in 0..t.trip_start.len() { trips.insert(ptv.lookup.trip_id(t, i), i) }
             let live: Vec<ptv.plan.Running> = []
             let out = ""
             // The walks the planner may use, which the other search has to use too.
-            for i in 0..t.stops.len() {
-                for w in t.walks_from[i].to_u64()..t.walks_from[i + 1].to_u64() { out.push("walk ${t.stops[i].id} ${t.stops[t.walk_to[w].to_u64()].id} ${t.walk_seconds[w]}\n") }
+            for i in 0..t.net.stops.len() {
+                for w in t.walks_from[i].to_u64()..t.walks_from[i + 1].to_u64() { out.push("walk ${t.net.stops[i].id} ${t.net.stops[t.walk_to[w].to_u64()].id} ${t.walk_seconds[w]}\n") }
             }
             for line in std.sys.Fs.read_text(args[1])?.lines() {
                 let f = line.split(" ")

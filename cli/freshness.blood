@@ -89,7 +89,7 @@ enum Look {
 const MINUTE: i64 = 60
 const USUAL_STALE_DAYS: i64 = 7
 
-fn check_feed(dir: str, url: str, t: ptv.pack.Timetable, look: Look) -> Report needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
+fn check_feed(dir: str, url: str, t: ptv.pack.Network, look: Look) -> Report needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Failed } {
     let at = now()
     let path = std.path.join(dir, "feed-check.json")
     let known = if look is .Here { FeedCheck { source_url: url.clone() } } else { load_check(path, url) }
@@ -151,7 +151,7 @@ fn stale_days() -> i64 needs { std.sys.Env } {
     if days > 0 { days } else { USUAL_STALE_DAYS }
 }
 
-fn report(t: ptv.pack.Timetable, c: FeedCheck, at: i64, days: i64, asked: bool, skipped: str) -> Report fails { Failed } {
+fn report(t: ptv.pack.Network, c: FeedCheck, at: i64, days: i64, asked: bool, skipped: str) -> Report fails { Failed } {
     let today = ptv.clock.day_of(melbourne()?, at)
     let published = http_time(t.feed.last_modified)
     let born = published ?? t.feed.built_at

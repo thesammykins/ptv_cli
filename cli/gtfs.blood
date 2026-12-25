@@ -127,7 +127,7 @@ fn gtfs_check(o: Options, force: bool) needs { std.sys.Stdio, std.sys.Fs, std.sy
     let s = Settings.load(o)?
     let dir = s.data_dir()?
     if told_missing(o, dir)? { return () }
-    let r = check_feed(dir, s.feed_url()?, read_pack(dir)?, if force { .Now(30) } else { .WhenDue(30) })?
+    let r = check_feed(dir, s.feed_url()?, read_pack(dir)?.net, if force { .Now(30) } else { .WhenDue(30) })?
     if o.json { print_json(r)? }
     if !r.check_error.is_empty() { fail Failed { why: "update check failed: ${r.check_error}" } }
     if o.json { return () }
@@ -144,17 +144,17 @@ fn gtfs_status(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.s
     let dir = s.data_dir()?
     if told_missing(o, dir)? { return () }
     let t = read_pack(dir)?
-    let r = check_feed(dir, s.feed_url()?, t, if o.no_update_check { .Here } else { .WhenDue(3) })?
+    let r = check_feed(dir, s.feed_url()?, t.net, if o.no_update_check { .Here } else { .WhenDue(3) })?
     let c = counts(t)
     if o.json {
         return print_json(GtfsStatus {
-            database: pack_path(dir), generation: generation(t), ingested_at: utc(t.feed.built_at), coverage: coverage(t), provenance: provenance(t.feed)
+            database: pack_path(dir), generation: generation(t.net), ingested_at: utc(t.net.feed.built_at), coverage: coverage(t.net), provenance: provenance(t.net.feed)
             stops: c.stops, routes: c.routes, trips: c.trips, stop_times: c.stop_times, counts: c, freshness: r
         })?
     }
     let lines: Vec<str> = [
-        "Database: ${pack_path(dir)}", "Generation: ${generation(t).id}", "Ingested at: ${utc(t.feed.built_at)}"
-        "Service coverage: ${coverage(t).start} to ${coverage(t).end}"
+        "Database: ${pack_path(dir)}", "Generation: ${generation(t.net).id}", "Ingested at: ${utc(t.net.feed.built_at)}"
+        "Service coverage: ${coverage(t.net).start} to ${coverage(t.net).end}"
     ]
     if r.publication_time is .Some(p) { lines.push("Feed publication: $p") }
     lines.push("Freshness: ${r.state} (${r.reason})")
@@ -210,14 +210,14 @@ fn build_timetable(o: Options, dir: str, url: str, how: UpdateArgs) needs { std.
     let c = counts(t)
     if o.json {
         return print_json(GtfsUpdate {
-            database: pack_path(dir), downloaded_zip: zip, kept_zip: how.keep_zip, generation: generation(t), coverage: coverage(t), provenance: provenance(t.feed)
+            database: pack_path(dir), downloaded_zip: zip, kept_zip: how.keep_zip, generation: generation(t.net), coverage: coverage(t.net), provenance: provenance(t.net.feed)
             stops: c.stops, routes: c.routes, trips: c.trips, stop_times: c.stop_times, counts: c
         })?
     }
-    if !quiet { print("Ready: ${c.stops} stops, ${c.routes} routes and ${c.trips} trips, ${dashed(ptv.clock.Day { n: t.first_day })} to ${dashed(ptv.clock.Day { n: t.first_day + t.days.to_i64() - 1 })}\n")? }
+    if !quiet { print("Ready: ${c.stops} stops, ${c.routes} routes and ${c.trips} trips, ${dashed(ptv.clock.Day { n: t.net.first_day })} to ${dashed(ptv.clock.Day { n: t.net.first_day + t.net.days.to_i64() - 1 })}\n")? }
 }
 
-fn generation(t: ptv.pack.Timetable) -> Generation {
+fn generation(t: ptv.pack.Network) -> Generation {
     let built = utc(t.feed.built_at)
     Generation { id: "g-${built.replace("-", "").replace(":", "")}", filename: "victoria.pack", schema_version: ptv.pack.FORMAT.to_u64(), published_at_utc: built }
 }
@@ -230,10 +230,10 @@ fn counts(t: ptv.pack.Timetable) -> Counts {
     let stop_times: u64 = 0
     for p in 0..t.pattern_route.len() { stop_times += (t.trips_from[p + 1] - t.trips_from[p]).to_u64() * (t.calls_from[p + 1] - t.calls_from[p]).to_u64() }
     let modes: Set<u64> = Set.new()
-    for r in t.routes { modes.insert(r.mode) }
+    for r in t.net.routes { modes.insert(r.mode) }
     let trips = t.trip_start.len()
     Counts {
-        feeds: modes.len(), stops: t.stops.len(), routes: t.routes.len(), services: t.service_ids.len(), trips, stop_times
+        feeds: modes.len(), stops: t.net.stops.len(), routes: t.net.routes.len(), services: t.service_ids.len(), trips, stop_times
         transfers: t.walk_to.len(), pathways: t.walkways.len(), connections: stop_times - trips, trip_links: t.links.len()
     }
 }

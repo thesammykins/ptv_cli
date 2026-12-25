@@ -47,8 +47,8 @@ struct View {
 fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View from { t } fails { NotCovered } {
     let reverse = q.when is .ArriveBy(_)
     let asked = match q.when { .LeaveAt(at) => at, .ArriveBy(at) => at }
-    let first = ptv.clock.Day { n: t.first_day }
-    let last = first.plus(t.days.to_i64() - 1)
+    let first = ptv.clock.Day { n: t.net.first_day }
+    let last = first.plus(t.net.days.to_i64() - 1)
     let today = ptv.clock.day_of(zone, asked)
     let v = View {
         t, asked, reverse, on_request: q.on_request
@@ -79,8 +79,8 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, q: Que
     let running: Vec<u64> = [0 for _ in 0..services]
     let day = ptv.clock.day_of(zone, v.asked + low - ptv.feed.LAST_SECOND.to_i64())
     while ptv.clock.service_start(zone, day) <= v.asked + high {
-        let n = day.n - t.first_day
-        if n >= 0 && n < t.days.to_i64() {
+        let n = day.n - t.net.first_day
+        if n >= 0 && n < t.net.days.to_i64() {
             for s in 0..services { if t.runs(s, n.to_u64()) { running[s] |= 1 << days.len() } }
             days.push((n.to_u32(), ptv.clock.service_start(zone, day) - v.asked))
         }
@@ -91,9 +91,9 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, q: Que
         if l.stay { alone.insert(if v.reverse { l.to_trip } else { l.from_trip }) }
     }
     let gone: Set<(u64, i64)> = Set.new()
-    for (trip, day) in q.without { gone.insert((trip, day.n - t.first_day)) }
+    for (trip, day) in q.without { gone.insert((trip, day.n - t.net.first_day)) }
     let live: Map<(u64, i64), u64> = Map.new()
-    for i in 0..q.live.len() { live.insert((q.live[i].trip, q.live[i].day.n - t.first_day), i) }
+    for i in 0..q.live.len() { live.insert((q.live[i].trip, q.live[i].day.n - t.net.first_day), i) }
     let found: Vec<Run> = []
     for p in 0..t.pattern_route.len() {
         found.clear()
@@ -238,13 +238,13 @@ fn View.call(v: View, pattern: u64, i: u64) -> (u64, bool, bool) {
 fn View.allows(v: View, policy: u32) -> bool { policy == 0 || (policy > 1 && v.on_request) }
 
 fn View.index_visits(mut v: View, t: ptv.pack.Timetable) {
-    let count: Vec<u32> = [0 for _ in 0..t.stops.len() + 1]
+    let count: Vec<u32> = [0 for _ in 0..t.net.stops.len() + 1]
     for p in 0..t.pattern_route.len() {
         if v.chains_from[p] == v.chains_from[p + 1] { continue }
         for c in t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64() { count[(t.calls[c] >> 4).to_u64() + 1] += 1 }
     }
-    for s in 0..t.stops.len() { count[s + 1] += count[s] }
-    v.visits = [(0, 0) for _ in 0..count[t.stops.len()]]
+    for s in 0..t.net.stops.len() { count[s + 1] += count[s] }
+    v.visits = [(0, 0) for _ in 0..count[t.net.stops.len()]]
     let next = count.clone()
     for p in 0..t.pattern_route.len() {
         if v.chains_from[p] == v.chains_from[p + 1] { continue }
@@ -264,12 +264,12 @@ fn View.index_walks(mut v: View, t: ptv.pack.Timetable) {
         v.walks = [(t.walk_to[w], t.walk_seconds[w]) for w in 0..t.walk_to.len()]
         return
     }
-    let count: Vec<u32> = [0 for _ in 0..t.stops.len() + 1]
+    let count: Vec<u32> = [0 for _ in 0..t.net.stops.len() + 1]
     for to in t.walk_to { count[to.to_u64() + 1] += 1 }
-    for s in 0..t.stops.len() { count[s + 1] += count[s] }
+    for s in 0..t.net.stops.len() { count[s + 1] += count[s] }
     v.walks = [(0, 0) for _ in t.walk_to]
     let next = count.clone()
-    for s in 0..t.stops.len() {
+    for s in 0..t.net.stops.len() {
         for w in t.walks_from[s].to_u64()..t.walks_from[s + 1].to_u64() {
             let to = t.walk_to[w].to_u64()
             v.walks[next[to].to_u64()] = (s.to_u32(), t.walk_seconds[w])

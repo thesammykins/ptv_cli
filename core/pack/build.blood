@@ -1,10 +1,9 @@
 namespace ptv.pack
 
-/// The published timetable, with stops, routes and trips numbered across every mode.
-/// Lists that belong to a pattern, a profile or a stop sit end to end, and `*_from` says
-/// where each one starts, with one extra entry for where the last one ends.
+/// What a timetable covers, without its trips. It's the first eighth of the pack, so commands that
+/// need no more can answer without unpacking the rest.
 @derive(bind.Pack)
-pub struct Timetable {
+pub struct Network {
     pub feed: Feed
     pub first_day: i64
     pub days: u64
@@ -12,6 +11,14 @@ pub struct Timetable {
     pub places: Vec<Place>
     pub suburbs: Vec<str>
     pub routes: Vec<Route>
+}
+
+/// The published timetable, with stops, routes and trips numbered across every mode.
+/// Lists that belong to a pattern, a profile or a stop sit end to end, and `*_from` says
+/// where each one starts, with one extra entry for where the last one ends.
+@derive(bind.Pack)
+pub struct Timetable {
+    pub net: Network
     pub signs: Vec<Sign>
     pub service_ids: Vec<str>
     /// A bit per covered day, `Timetable.day_words` words to a service.
@@ -86,11 +93,11 @@ pub fn build(raw: [u8], move feed: Feed) -> Built fails { ptv.feed.Refused } {
     let skipped: u64 = 0
     let service_base: u64 = 0
     for m in modes {
-        let stop_base = t.stops.len()
+        let stop_base = t.net.stops.len()
         t.add_services(m.mode, m.services)
         t.add_stops(m.stops)
-        let route_base = t.routes.len()
-        for r in m.routes.all { t.routes.push(r.clone()) }
+        let route_base = t.net.routes.len()
+        for r in m.routes.all { t.net.routes.push(r.clone()) }
         let placed = t.add_trips(m, stop_base, route_base, service_base)
         service_base += m.services.weeks.len()
         skipped += m.timing.skipped
@@ -124,20 +131,20 @@ pub fn build(raw: [u8], move feed: Feed) -> Built fails { ptv.feed.Refused } {
             t.links.push(Link { from_trip, to_trip, from_stop: moved(l.from_stop, stop_base), to_stop: moved(l.to_stop, stop_base), stay: l.stay })
         }
     }
-    for w in nearby(t.stops, ruled) { walks.add(w, false) }
+    for w in nearby(t.net.stops, ruled) { walks.add(w, false) }
     t.add_walks(walks.sorted())
     let suburbs = ptv.suburbs.read() catch { _ => fail ptv.feed.Refused { mode: 0, table: "suburbs", line: 0, why: "came damaged with this program" } }
-    t.places = places(t.stops, suburbs)
-    t.suburbs = suburbs.names.clone()
+    t.net.places = places(t.net.stops, suburbs)
+    t.net.suburbs = suburbs.names.clone()
     Built { timetable: t, skipped }
 }
 
 /// 64-bit words each service needs to hold a bit for every covered day.
-pub fn Timetable.day_words(t: Timetable) -> u64 { (t.days + 63) / 64 }
+pub fn Timetable.day_words(t: Timetable) -> u64 { (t.net.days + 63) / 64 }
 
 /// Whether a service runs on a day, counted from the first covered day.
 pub fn Timetable.runs(t: Timetable, service: u64, day: u64) -> bool {
-    day < t.days && t.service_days[service * t.day_words() + day / 64] >> (day % 64) & 1 == 1
+    day < t.net.days && t.service_days[service * t.day_words() + day / 64] >> (day % 64) & 1 == 1
 }
 
 fn read_mode(f: ptv.feed.Folder) -> Mode fails { ptv.feed.Refused } {
@@ -179,7 +186,8 @@ fn covered(modes: [Mode]) -> (ptv.clock.Day, ptv.clock.Day) fails { ptv.feed.Ref
 
 fn Timetable.empty(move feed: Feed, first: ptv.clock.Day, days: u64) -> Timetable {
     Timetable {
-        feed, first_day: first.n, days, stops: [], places: [], suburbs: [], routes: [], signs: [], service_ids: [], service_days: []
+        net: Network { feed, first_day: first.n, days, stops: [], places: [], suburbs: [], routes: [] }
+        signs: [], service_ids: [], service_days: []
         pattern_route: [], calls_from: [0], calls: [], times_from: [0], times: []
         trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_sign: []
         trip_id_from: [0], trip_ids: [], blocks: [], walks_from: [], walk_to: [], walk_seconds: [], rules: [], links: [], walkways: []
@@ -193,16 +201,16 @@ fn Timetable.add_services(mut t: Timetable, mode: u64, s: Services) {
     for w in s.weeks {
         let row = t.service_days.len()
         for _ in 0..words { t.service_days.push(0) }
-        for d in 0..t.days {
-            let day = ptv.clock.Day { n: t.first_day + d.to_i64() }
+        for d in 0..t.net.days {
+            let day = ptv.clock.Day { n: t.net.first_day + d.to_i64() }
             let runs = day >= w.first && day <= w.last && w.weekdays >> day.weekday() & 1 == 1
             if runs { t.service_days[row + d / 64] |= 1 << (d % 64) }
         }
     }
     for c in s.changes {
         // A removed day can fall outside the days anything runs.
-        if c.day.n < t.first_day || c.day.n >= t.first_day + t.days.to_i64() { continue }
-        let d = (c.day.n - t.first_day).to_u64()
+        if c.day.n < t.net.first_day || c.day.n >= t.net.first_day + t.net.days.to_i64() { continue }
+        let d = (c.day.n - t.net.first_day).to_u64()
         let at = base + c.service * words + d / 64
         let bit: u64 = 1 << (d % 64)
         if c.runs { t.service_days[at] |= bit } else { t.service_days[at] &= ~bit }
@@ -210,8 +218,8 @@ fn Timetable.add_services(mut t: Timetable, mode: u64, s: Services) {
 }
 
 fn Timetable.add_stops(mut t: Timetable, s: Stops) {
-    let base = t.stops.len()
-    for stop in s.all { t.stops.push(Stop { parent: moved(stop.parent, base), ..stop.clone() }) }
+    let base = t.net.stops.len()
+    for stop in s.all { t.net.stops.push(Stop { parent: moved(stop.parent, base), ..stop.clone() }) }
 }
 
 /// Adds a mode's patterns, profiles and trips, and returns where each of its trips went.
@@ -261,7 +269,7 @@ fn Timetable.add_trips(mut t: Timetable, m: Mode, stop_base: u64, route_base: u6
 
 fn Timetable.add_walks(mut t: Timetable, walks: [Walk]) {
     let at: u64 = 0
-    for stop in 0..t.stops.len() {
+    for stop in 0..t.net.stops.len() {
         t.walks_from.push(t.walk_to.len().to_u32())
         while at < walks.len() && walks[at].from == stop {
             t.walk_to.push(walks[at].to.to_u32())
