@@ -11,5 +11,11 @@ http://ptv.vic.gov.au/live-travel-updates/501
           4 stops on the way, 1 h 27 min. Stay on at Flinders Street Station as it becomes the Glen Waverley train
    09:32  Glen Waverley Station
 
+2  09:05 – 10:32   1 h 27 min   no changes   Belgrave
+3  10:05 – 11:32   1 h 27 min   no changes   Belgrave
+4  11:05 – 12:32   1 h 27 min   no changes   Belgrave
+5  12:05 – 13:32   1 h 27 min   no changes   Belgrave
+6  13:05 – 14:32   1 h 27 min   no changes   Belgrave
+
 Glen Waverley Line: Late trains
   http://ptv.vic.gov.au/live-travel-updates/502

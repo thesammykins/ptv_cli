@@ -1,0 +1,122 @@
+namespace ptv.trips
+
+/// How many trips to list in all, counting those worth choosing between.
+pub const ENOUGH_TO_LIST: u64 = 6
+
+/// What else goes there, so that a rider sees when they could go and not only what is best: later
+/// trips, or earlier ones when there is a time to be there by. A service that goes all the way is
+/// listed even when a faster one overtakes it. There are `most` trips at the most, counting
+/// `choices`, and the one closest to the time asked for comes first. `hear` is as for `choose`.
+pub fn others(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, choices: [Choice], most: u64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Choice> {
+    if choices.is_empty() || choices.len() >= most { return [] }
+    let told = q.clone()
+    told.spare = ENOUGH_SPARE.to_u32()
+    // The networks that a trip in `choices` uses have been asked about already.
+    let asked: Vec<str> = networks(t, choices)
+    for _ in 0..=MOST_LOOKS {
+        news.heard.tell(t, zone, mut told)
+        news.stop(t, zone, moment(q.when), mut told)
+        let out = beyond(t, zone, told, choices, most, news)
+        // A later trip can use a network that the first ones didn't.
+        let new = [n.clone() for n in networks(t, out) if !asked.contains(n) && !news.heard.feeds.any({ x => x.0 == n })]
+        if new.is_empty() { return out }
+        let before = news.heard.feeds.len()
+        for f in ptv.realtime.FEEDS { if f.kind is .TripUpdates && new.contains(f.network) && hear(f) is .Some(now) { news.heard.feeds.push((f.network.clone(), now)) } }
+        if news.heard.feeds.len() == before { return out }
+        asked.append_move(new)
+        let _ = news.heard.join(mut t, zone)
+    }
+    beyond(t, zone, told, choices, most, news)
+}
+
+/// The networks whose live feed has news of these trips.
+fn networks(t: ptv.pack.Timetable, all: [Choice]) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in all { for r in rides(c.j) { if ptv.realtime.feed_for(ptv.lookup.route_of(t, r.trip).mode, .TripUpdates) is .Some(f) && !out.contains(f.network) { out.push(f.network.clone()) } } }
+    out
+}
+
+fn moment(when: ptv.plan.When) -> i64 { match when { .LeaveAt(n) => n, .ArriveBy(n) => n } }
+
+/// Finds the trips after `choices`, with what is known now.
+fn beyond(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, choices: [Choice], most: u64, news: Bulletin) -> Vec<Choice> {
+    let by = q.when is .ArriveBy(_)
+    let search = ptv.plan.Again.new(t, zone, q) catch { ptv.plan.NotCovered { .. } => return [] }
+
+    // The best way for whoever sets out after each trip, or has to be there before it.
+    let edge = if by { std.i64.MIN } else { std.i64.MAX }
+    for c in choices { edge = if by { std.num.max(edge, c.j.arrive) } else { std.num.min(edge, c.j.depart) } }
+    let out: Vec<Choice> = []
+    for _ in 0..most * 2 {
+        edge += if by { -1 } else { 1 }
+        let .Some(c) = news.best(t, zone, mut search, q.when, edge, false) else { break }
+        edge = if by { std.num.min(edge, c.j.arrive) } else { std.num.max(edge, c.j.depart) }
+        if !c.is_among(choices) {
+            out.retain { x => !c.outdoes(x) }
+            out.push(c)
+        }
+        // The last one has to be compared with the one after it too.
+        if choices.len() + out.len() > most { break }
+    }
+
+    // A service that goes all the way and is overtaken by another is never the best.
+    let kinds: Vec<str> = []
+    let walked: i64 = 0
+    let furthest = if by { std.i64.MAX } else { std.i64.MIN }
+    for all in [choices.to_vec(), out.clone()] {
+        for c in all {
+            furthest = if by { std.num.min(furthest, c.j.arrive) } else { std.num.max(furthest, c.j.depart) }
+            if !c.is_direct() { continue }
+            kinds.push(c.kind(t))
+            walked = std.num.max(walked, c.walked())
+            for r in rides(c.j) { search.without(r) }
+        }
+    }
+    if !kinds.is_empty() {
+        for _ in 0..most * 2 {
+            let .Some(c) = news.best(t, zone, mut search, q.when, moment(q.when), true) else { break }
+            for r in rides(c.j) { search.without(r) }
+            // Something that needs a longer walk isn't one of those.
+            if kinds.contains(c.kind(t)) && c.walked() <= walked && (if by { c.j.arrive > furthest } else { c.j.depart < furthest }) { out.push(c) }
+        }
+    }
+    out.sort_by { x, y => if by { y.j.depart.cmp(x.j.depart) } else { x.j.depart.cmp(y.j.depart) } }
+    out.truncate(std.num.min(out.len(), most - choices.len()))
+    out
+}
+
+/// The best trip that works for someone who sets out at `at`, or has to be there by then, or `.None`
+/// when nothing more goes there.
+fn Bulletin.best(n: Bulletin, t: ptv.pack.Timetable, zone: time.TimeZone, mut search: ptv.plan.Again, asked: ptv.plan.When, at: i64, direct: bool) -> Option<Choice> {
+    let by = asked is .ArriveBy(_)
+    for _ in 0..=MOST_LOOKS {
+        let found = search.at(at, direct)
+        if found.is_empty() { return .None }
+        let best: Option<Choice> = .None
+        for j in found {
+            let c = n.about(t, zone, j)
+            if c.trouble(if by { .None } else { .Some(at) }, if by { .Some(moment(asked)) } else { .None }, 0) is .Some(why) {
+                search.without(why.service().0)
+                continue
+            }
+            if best is .Some(b) && b.cost(by) <= c.cost(by) { continue }
+            best = .Some(move c)
+        }
+        if best is .Some(_) { return best }
+    }
+    .None
+}
+
+/// When a trip gets there, or how early it leaves when there is a time to be there by. Each change counts as some of that.
+fn Choice.cost(c: Choice, by: bool) -> i64 { (if by { -c.j.depart } else { c.arrives() }) + c.j.changes.to_i64() * WORTH_A_CHANGE }
+
+/// Whether nobody would set out for the other trip, because this one leaves no sooner and gets there no later.
+fn Choice.outdoes(c: Choice, other: Choice) -> bool { c.j.depart >= other.j.depart && c.arrives() <= other.arrives() && c.j.changes <= other.j.changes }
+
+fn Choice.is_among(c: Choice, all: [Choice]) -> bool { all.any({ x => x.is_same(c) }) }
+
+/// Whether the rider gets on once and stays there.
+fn Choice.is_direct(c: Choice) -> bool { rides(c.j).any({ _ => true }) && rides(c.j).view_of()[1..].all({ r => r.stay }) }
+
+/// What the first ride is on, such as `train`.
+fn Choice.kind(c: Choice, t: ptv.pack.Timetable) -> str { ptv.lookup.vehicle_name(t, rides(c.j)[0].trip) }

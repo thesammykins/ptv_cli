@@ -22,6 +22,15 @@ def trips(r):
     return [told(o) for o in r.json["options"]]
 
 
+def others(r):
+    return [told(o) for o in r.json.get("other_departures", [])]
+
+
+def to_richmond(*times):
+    """Glen Waverley trains by when they leave. They take 27 minutes."""
+    return [[f"{t} Glen Waverley {(dt.datetime.strptime(t, '%H:%M') + dt.timedelta(minutes=27)):%H:%M}"] for t in times]
+
+
 @pytest.fixture
 def plan(ptv):
     return lambda *a, **k: ptv("plan", "--no-disruptions", "--json", *a, **k)
@@ -58,7 +67,7 @@ def test_when(plan, args, ride):
 
 @pytest.mark.parametrize("args, why", [
     (["--depart", "08:00", "--arrive-by", "09:00"], "only one of"), (["--date", "2026-12-25"], "needs a time"), (["--depart", "25:00"], "25:00"), (["--depart", "2026-12-24 8.30"], "8.30"),
-    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "one trip"), (["--choice", "0"], "one trip"), (["--depart", "2026-12-24T24:00:00+11:00"], "24:00"), (["--depart", ":30"], ":30"), (["--depart", "8:5"], "8:5"),
+    (["--depart", "2027-06-01 08:00"], "2026-09-01 to 2027-04-30"), (["--choice", "9"], "from 1 to 6"), (["--choice", "0"], "from 1 to 6"), (["--choice", "2", "--limit", "1"], "one trip"), (["--depart", "2026-12-24T24:00:00+11:00"], "24:00"), (["--depart", ":30"], ":30"), (["--depart", "8:5"], "8:5"),
 ])
 def test_bad_times(plan, args, why):
     r = plan(GWY, RMD, *args, code=1)
@@ -250,8 +259,8 @@ def test_when_a_late_train_is_overtaken(live, news, late, order):
         live.site.live.trip("metro", f"02-GWY--1-U-{trip}", TODAY, [(1, "11501", None, minutes * 60)])
     r = news(GWY, RMD)
     assert [o["legs"][-1]["depart"][11:16] for o in r.json["options"]] == order and "won't make it" not in r.err
-    last = live("plan", GWY, RMD).out.splitlines()[-1]
-    assert len(order) == 1 or f"{late['0810']} min late" in last and "08:10 – 08:37" in last
+    second = next(line for line in live("plan", GWY, RMD).out.splitlines() if line.startswith("2  "))
+    assert len(order) == 1 or f"{late['0810']} min late" in second and "08:10 – 08:37" in second
 
 
 def test_a_run_of_cancelled_trains(live, news):
@@ -525,6 +534,48 @@ def test_choices(plan, ptv):
     assert told(r.json) == quick and trips(r) == [direct, quick] and r.json["transfers"] == 1
     out = ptv("plan", *BUSES, "--no-disruptions").out
     assert out.index("no changes") < out.index("1 change") < out.index("1 min to spare")
+
+
+def test_the_next_departures(plan, ptv):
+    """The first train beats every later one, and riders still want to know when those leave."""
+    r = plan(GWY, RMD)
+    assert (trips(r), others(r)) == (to_richmond("08:10"), to_richmond("08:30", "08:50", "09:10", "09:30", "09:50"))
+    r = plan(GWY, RMD, "--arrive-by", "08:57")
+    assert (trips(r), others(r)) == (to_richmond("08:30"), to_richmond("08:10", "07:50", "07:30", "07:10", "06:50"))
+    assert others(plan(GWY, RMD, "--limit", "3")) == to_richmond("08:30", "08:50") and "other_departures" not in plan(GWY, RMD, "--limit", "1").json
+    assert len(others(plan(GWY, RMD, "--limit", "12"))) == 11
+    r = plan(GWY, RMD, "--choice", "4")
+    assert told(r.json) == to_richmond("09:10")[0] and r.json["depart"] == r.json["other_departures"][2]["depart"]
+    lines = ptv("plan", GWY, RMD, "--no-disruptions").out.splitlines()
+    assert [line[:16] for line in lines if line[:1].isdigit()] == ["1  08:10 – 08:37", "2  08:30 – 08:57", "3  08:50 – 09:17", "4  09:10 – 09:37", "5  09:30 – 09:57", "6  09:50 – 10:17"]
+
+
+def test_the_next_departures_with_a_change(plan):
+    train = lambda leaves, off, on, gets_in: [f"{leaves} Glen Waverley {off}", f"{on} Belgrave {gets_in}"]
+    r = plan(*BUSES, "--depart", "18:02")
+    assert trips(r) == [train("18:10", "18:42", "18:45", "19:42"), ["18:19 753 18:43", "18:44 693 19:13"]]
+    # The 18:30 train meets the same Belgrave train as the 18:50, which changes at Richmond. Buses that meet with 1 minute to spare aren't listed.
+    assert others(r) == [["18:19 753 18:43", "19:14 693 19:43"], train("18:50", "19:17", "19:20", "20:12"), train("19:10", "19:42", "19:45", "20:42"), ["19:19 753 19:43", "20:14 693 20:43"]]
+
+
+def test_a_train_that_others_overtake_still_goes_there(live, news):
+    live.site.live.trip("metro", "02-GWY--1-U-0830", TODAY, [(1, "11501", None, 25 * 60)])
+    live.site.live.trip("metro", "02-GWY--1-U-0910", TODAY, state=3)
+    r = news(GWY, RMD)
+    assert (trips(r), others(r)) == (to_richmond("08:10"), to_richmond("08:30", "08:50", "09:30", "09:50", "10:10"))
+    assert r.json["other_departures"][0]["legs"][-1]["delay_seconds"] == 1500
+
+
+def test_no_other_departures_when_trains_cant_run(live, news):
+    stop_trains(live)
+    assert "other_departures" not in news(GWY, RMD).json
+
+
+def test_what_runs_when_walking_is_quicker(plan):
+    # It's 640 metres, and the next tram leaves in 10 minutes.
+    r = plan("-37.8200,144.9975", "Swan St/Church St")
+    assert trips(r) == [[]]
+    assert others(r) == [["08:12 78 08:16"], ["08:27 78 08:31"], ["08:42 78 08:46"], ["08:57 78 09:01"], ["09:12 78 09:16"]]
 
 
 @pytest.mark.parametrize("args, all_trips", [

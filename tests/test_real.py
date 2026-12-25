@@ -98,7 +98,7 @@ def test_rides_are_in_the_published_files(ptv, feed):
             assert "no trip" in r.err, r.err
             continue
         found += 1
-        for trip in r.json["options"]:
+        for trip in r.json["options"] + r.json.get("other_departures", []):
             at = None
             for leg in trip["legs"]:
                 leaves, arrives = (dt.datetime.fromisoformat(leg[k]) for k in ("depart", "arrive"))

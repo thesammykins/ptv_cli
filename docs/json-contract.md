@@ -86,7 +86,7 @@ live feed calls by another name keeps the timetable's `trip_id`.
 | `train/tram/bus/vline <route>` | `route`, `directions[]`, `stops`, `disruptions[]`, `time_zone` |
 | `train/tram/bus/vline lines` | `routes[]`, compatibility `route`, `status` |
 | `vehicle` | query/match evidence, explicit PTV fields, separate `position` and `gtfs_realtime`, optional next/last stop, `warnings[]` |
-| `plan` | `from`, `to`, `legs[]`, `depart`, `arrive`, `transfers`, `options[]`, optional `disruptions[]`, `time_zone`, optional `replacement_bus`, `attribution[]` and `warnings[]`, `data_source`, `freshness` |
+| `plan` | `from`, `to`, `legs[]`, `depart`, `arrive`, `transfers`, `options[]`, optional `other_departures[]` and `disruptions[]`, `time_zone`, optional `replacement_bus`, `attribution[]` and `warnings[]`, `data_source`, `freshness` |
 | `disruptions` | mode-keyed `disruptions`, `status`, `time_zone` |
 | `fare` | endpoint-specific `FareEstimateResultStatus` and `FareEstimateResult`; this endpoint does not return the generic PTV `status` object |
 | `outlets` | `outlets[]`, `status`, additive `data_source`, optional `snapshot_generated_at`, `source_notice`, `warnings` |
@@ -118,6 +118,12 @@ use the explicit identifier inside each mapped value as identity.
   Order goes by live times, so a late trip can come after one that is due later. `from` and
   `to` say which place was used: `name`, `suburb`, `lat`, `lon`, and `place_id`, which is
   PTV's stop number and is absent for an address.
+- `plan.other_departures[]` holds what goes there after the trips in `options`, soonest first, in
+  the same form. With `--arrive-by` it holds the ones before them, latest first. Together they
+  make six trips, or as many as `--limit` says, and `--choice` counts on from `options` into
+  this list. Every change in it leaves at least 2 minutes to spare. A service that goes all the
+  way is listed even when a faster one overtakes it. It is absent when nothing else goes there
+  and when there is a `replacement_bus`.
 - `plan` leg times are the timetable's. The exception is the walk to a first service that is
   running early: it and the trip's `depart` are that much sooner. `estimated_depart`,
   `estimated_arrive` and `delay_seconds` appear when a live feed has the trip, or when you stay

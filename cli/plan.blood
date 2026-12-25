@@ -49,6 +49,9 @@ struct PlanPage {
     transfers: u64
     /// Every trip worth choosing between, best first. The fields above repeat the open one.
     options: Vec<PlanOption>
+    /// What goes there after those, or before them with `--arrive-by`. Numbering for `--choice` carries on.
+    @std.Json(omit_empty: true)
+    other_departures: Vec<PlanOption> = []
     @std.Json(omit_empty: true)
     replacement_bus: Option<PlanBus> = .None
     @std.Json(omit_empty: true)
@@ -257,6 +260,11 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     let gone = lost_trips(d.t, zone, chosen)
     if chosen.choices.is_empty() && chosen.bused is .None { fail Failed { why: std.text.join(["${g.0} ${g.1}" for g in gone], "\n") } }
     let choices = limited(chosen.choices.clone(), o.limit)
+    let worth = choices.len()
+    // Without set times on the way there, more trips the long way round are no help.
+    if chosen.bused is .None {
+        choices.append_move(ptv.trips.others(mut d.t, zone, q, choices, if o.limit == 0 { ptv.trips.ENOUGH_TO_LIST } else { o.limit }, mut news, { f => radio.tune(f, feeds, answers, key is .Some(_), at) }))
+    }
     let open = (a.choice ?? 1).saturating_sub(1)
     if a.choice is .Some(n) && (n == 0 || n > choices.len()) {
         fail Failed { why: if choices.is_empty() { "there's no trip with set times to choose" } else if choices.len() == 1 { "there's only one trip to choose" } else { "--choice takes a number from 1 to ${choices.len()}" } }
@@ -273,9 +281,11 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     if o.json {
         for w in page.warnings { note(w) }
         for g in gone { note("${g.0} ${g.1}"); page.warnings.push("${g.0} ${g.1}") }
-        page.options = [plan_option(c, d.t, zone, page, news) for c in choices]
+        let all = [plan_option(c, d.t, zone, page, news) for c in choices]
+        page.options = all[..worth].to_vec()
+        page.other_departures = all[worth..].to_vec()
         if !choices.is_empty() {
-            let best = page.options[open]
+            let best = all[open]
             page.legs = best.legs.clone()
             page.depart = best.depart.clone()
             page.arrive = best.arrive.clone()

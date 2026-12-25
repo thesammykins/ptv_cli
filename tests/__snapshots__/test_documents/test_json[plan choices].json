@@ -176,6 +176,376 @@
       "transfers": 1
     }
   ],
+  "other_departures": [
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 27,
+            "id": "4:5001",
+            "gtfs_stop_id": "4:5001",
+            "name": "Glen Waverley Station/Railway Pde",
+            "lat": -37.8793,
+            "lon": 145.1626,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T08:19:00+11:00",
+          "arrive": "2026-12-24T08:43:00+11:00",
+          "route_short_name": "753",
+          "route_long_name": "Glen Waverley - Bayswater",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Bayswater Station",
+          "trip_id": "4:21-753--1-E-0819",
+          "gtfs_trip_id": "4:21-753--1-E-0819",
+          "estimated_depart": "2026-12-24T08:18:30+11:00",
+          "estimated_arrive": "2026-12-24T08:42:30+11:00",
+          "delay_seconds": -30,
+          "disrupted": true,
+          "disruption_ids": [
+            503
+          ],
+          "ptv_disruption_ids": [
+            503
+          ]
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T09:14:00+11:00",
+          "arrive": "2026-12-24T09:43:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--1-E-0914",
+          "gtfs_trip_id": "4:21-693--1-E-0914"
+        }
+      ],
+      "depart": "2026-12-24T08:19:00+11:00",
+      "arrive": "2026-12-24T09:43:00+11:00",
+      "transfers": 1
+    },
+    {
+      "legs": [
+        {
+          "walk": true,
+          "from": {
+            "index": 27,
+            "id": "4:5001",
+            "gtfs_stop_id": "4:5001",
+            "name": "Glen Waverley Station/Railway Pde",
+            "lat": -37.8793,
+            "lon": 145.1626,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 18,
+            "id": "2:11501",
+            "gtfs_stop_id": "2:11501",
+            "name": "Glen Waverley Station",
+            "lat": -37.8795,
+            "lon": 145.162,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T08:49:16+11:00",
+          "arrive": "2026-12-24T08:50:00+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 18,
+            "id": "2:11501",
+            "gtfs_stop_id": "2:11501",
+            "name": "Glen Waverley Station",
+            "lat": -37.8795,
+            "lon": 145.162,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T08:50:00+11:00",
+          "arrive": "2026-12-24T09:17:00+11:00",
+          "route_short_name": "Glen Waverley",
+          "route_long_name": "Glen Waverley Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-GWY--1-U-0850",
+          "gtfs_trip_id": "2:02-GWY--1-U-0850",
+          "platform": "1",
+          "disrupted": true,
+          "disruption_ids": [
+            502
+          ],
+          "ptv_disruption_ids": [
+            502
+          ]
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 12,
+            "id": "2:11301",
+            "gtfs_stop_id": "2:11301",
+            "name": "Richmond Station",
+            "lat": -37.824,
+            "lon": 144.9901,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T09:17:00+11:00",
+          "arrive": "2026-12-24T09:17:16+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 12,
+            "id": "2:11301",
+            "gtfs_stop_id": "2:11301",
+            "name": "Richmond Station",
+            "lat": -37.824,
+            "lon": 144.9901,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T09:20:00+11:00",
+          "arrive": "2026-12-24T10:12:00+11:00",
+          "route_short_name": "Belgrave",
+          "route_long_name": "Belgrave Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Belgrave",
+          "trip_id": "2:02-BEG--1-D-0915",
+          "gtfs_trip_id": "2:02-BEG--1-D-0915",
+          "platform": "1",
+          "replaced": true,
+          "disrupted": true,
+          "disruption_ids": [
+            501
+          ],
+          "ptv_disruption_ids": [
+            501
+          ]
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T10:12:00+11:00",
+          "arrive": "2026-12-24T10:12:44+11:00"
+        }
+      ],
+      "depart": "2026-12-24T08:49:16+11:00",
+      "arrive": "2026-12-24T10:12:44+11:00",
+      "transfers": 1
+    },
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 27,
+            "id": "4:5001",
+            "gtfs_stop_id": "4:5001",
+            "name": "Glen Waverley Station/Railway Pde",
+            "lat": -37.8793,
+            "lon": 145.1626,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T09:15:00+11:00",
+          "arrive": "2026-12-24T10:25:00+11:00",
+          "route_short_name": "688",
+          "route_long_name": "Glen Waverley - Belgrave direct",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-688--1-E-0915",
+          "gtfs_trip_id": "4:21-688--1-E-0915"
+        }
+      ],
+      "depart": "2026-12-24T09:15:00+11:00",
+      "arrive": "2026-12-24T10:25:00+11:00",
+      "transfers": 0
+    },
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 27,
+            "id": "4:5001",
+            "gtfs_stop_id": "4:5001",
+            "name": "Glen Waverley Station/Railway Pde",
+            "lat": -37.8793,
+            "lon": 145.1626,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T09:19:00+11:00",
+          "arrive": "2026-12-24T09:43:00+11:00",
+          "route_short_name": "753",
+          "route_long_name": "Glen Waverley - Bayswater",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Bayswater Station",
+          "trip_id": "4:21-753--1-E-0919",
+          "gtfs_trip_id": "4:21-753--1-E-0919",
+          "disrupted": true,
+          "disruption_ids": [
+            503
+          ],
+          "ptv_disruption_ids": [
+            503
+          ]
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T09:50:00+11:00",
+          "arrive": "2026-12-24T10:19:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--2-E-0950",
+          "gtfs_trip_id": "4:21-693--2-E-0950"
+        }
+      ],
+      "depart": "2026-12-24T09:19:00+11:00",
+      "arrive": "2026-12-24T10:19:00+11:00",
+      "transfers": 1
+    }
+  ],
   "time_zone": "Australia/Melbourne",
   "data_source": "gtfs_static+opendata_realtime+ptv_api_v3",
   "freshness": {

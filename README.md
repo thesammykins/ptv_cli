@@ -159,11 +159,14 @@ ptv plan Camberwell "Bendigo Station" --arrive-by 09:00 --date 2027-01-05
 ptv plan "Flinders Street" "Box Hill" --choice 2 --stops
 ```
 
-`plan` opens the best trip and gives one line to each other trip worth taking.
+`plan` opens the best trip and gives one line to each of the others.
 `--choice 2` opens the second. The best trip gets there first with at least 2
 minutes to spare at every change. A sooner one with a tighter change is listed
 after it, with the time you'd have. The tight one opens first when it saves more
 than an hour, such as the last bus of the night.
+
+Below those come the next departures, or the ones before with `--arrive-by`, until
+there are six trips. `--limit 12` lists twelve.
 
 When you're leaving within 3 hours and have an Open Data key, `plan` follows live
 delays and drops trips that are cancelled or would miss a connection. When a trip

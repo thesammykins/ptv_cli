@@ -13,3 +13,9 @@ http://ptv.vic.gov.au/live-travel-updates/501
           Buses replace this train
           Next stop, 50 min
    09:55  Richmond Station
+
+2  09:14 – 10:55   1 h 41 min   1 change   693, Belgrave
+3  10:14 – 11:55   1 h 41 min   1 change   693, Belgrave
+4  11:14 – 12:55   1 h 41 min   1 change   693, Belgrave
+5  12:14 – 13:55   1 h 41 min   1 change   693, Belgrave
+6  13:14 – 14:55   1 h 41 min   1 change   693, Belgrave

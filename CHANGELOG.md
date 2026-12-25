@@ -4,6 +4,12 @@
 
 ### Added
 
+- `plan` lists when else you could go. It used to give only the trips worth choosing
+  between, so on a direct line the next train hid every one after it. Now there are
+  six trips in all, or as many as `--limit` says, and `--choice` opens any of them.
+  A slower train is listed even when a faster one overtakes it. With `--arrive-by`
+  the list goes back in time. In JSON the extra trips are in `other_departures`, and
+  `options` hasn't changed.
 - `next`, `timetable`, `track` and `plan` show services that only the live feeds
   have. On some days PTV's timetable leaves out most of a line's buses: on Boxing
   Day morning `next` said that the next 736 at Mitcham was 88 minutes away, and

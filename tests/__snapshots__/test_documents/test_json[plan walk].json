@@ -231,6 +231,553 @@
       "transfers": 1
     }
   ],
+  "other_departures": [
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T09:14:00+11:00",
+          "arrive": "2026-12-24T09:43:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--1-E-0914",
+          "gtfs_trip_id": "4:21-693--1-E-0914"
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T09:43:00+11:00",
+          "arrive": "2026-12-24T09:43:44+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T10:05:00+11:00",
+          "arrive": "2026-12-24T10:55:00+11:00",
+          "route_short_name": "Belgrave",
+          "route_long_name": "Belgrave Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-BEG--1-U-1005",
+          "gtfs_trip_id": "2:02-BEG--1-U-1005",
+          "block_id": "2:B1",
+          "gtfs_block_id": "2:B1",
+          "platform": "1",
+          "replaced": true,
+          "disrupted": true,
+          "disruption_ids": [
+            501
+          ],
+          "ptv_disruption_ids": [
+            501
+          ]
+        }
+      ],
+      "depart": "2026-12-24T09:14:00+11:00",
+      "arrive": "2026-12-24T10:55:00+11:00",
+      "transfers": 1
+    },
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T10:14:00+11:00",
+          "arrive": "2026-12-24T10:43:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--1-E-1014",
+          "gtfs_trip_id": "4:21-693--1-E-1014"
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T10:43:00+11:00",
+          "arrive": "2026-12-24T10:43:44+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T11:05:00+11:00",
+          "arrive": "2026-12-24T11:55:00+11:00",
+          "route_short_name": "Belgrave",
+          "route_long_name": "Belgrave Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-BEG--1-U-1105",
+          "gtfs_trip_id": "2:02-BEG--1-U-1105",
+          "block_id": "2:B1",
+          "gtfs_block_id": "2:B1",
+          "platform": "1",
+          "replaced": true,
+          "disrupted": true,
+          "disruption_ids": [
+            501
+          ],
+          "ptv_disruption_ids": [
+            501
+          ]
+        }
+      ],
+      "depart": "2026-12-24T10:14:00+11:00",
+      "arrive": "2026-12-24T11:55:00+11:00",
+      "transfers": 1
+    },
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T11:14:00+11:00",
+          "arrive": "2026-12-24T11:43:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--1-E-1114",
+          "gtfs_trip_id": "4:21-693--1-E-1114"
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T11:43:00+11:00",
+          "arrive": "2026-12-24T11:43:44+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T12:05:00+11:00",
+          "arrive": "2026-12-24T12:55:00+11:00",
+          "route_short_name": "Belgrave",
+          "route_long_name": "Belgrave Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-BEG--1-U-1205",
+          "gtfs_trip_id": "2:02-BEG--1-U-1205",
+          "block_id": "2:B1",
+          "gtfs_block_id": "2:B1",
+          "platform": "1",
+          "replaced": true,
+          "disrupted": true,
+          "disruption_ids": [
+            501
+          ],
+          "ptv_disruption_ids": [
+            501
+          ]
+        }
+      ],
+      "depart": "2026-12-24T11:14:00+11:00",
+      "arrive": "2026-12-24T12:55:00+11:00",
+      "transfers": 1
+    },
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T12:14:00+11:00",
+          "arrive": "2026-12-24T12:43:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--1-E-1214",
+          "gtfs_trip_id": "4:21-693--1-E-1214"
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T12:43:00+11:00",
+          "arrive": "2026-12-24T12:43:44+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T13:05:00+11:00",
+          "arrive": "2026-12-24T13:55:00+11:00",
+          "route_short_name": "Belgrave",
+          "route_long_name": "Belgrave Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-BEG--1-U-1305",
+          "gtfs_trip_id": "2:02-BEG--1-U-1305",
+          "block_id": "2:B1",
+          "gtfs_block_id": "2:B1",
+          "platform": "1",
+          "replaced": true,
+          "disrupted": true,
+          "disruption_ids": [
+            501
+          ],
+          "ptv_disruption_ids": [
+            501
+          ]
+        }
+      ],
+      "depart": "2026-12-24T12:14:00+11:00",
+      "arrive": "2026-12-24T13:55:00+11:00",
+      "transfers": 1
+    },
+    {
+      "legs": [
+        {
+          "walk": false,
+          "from": {
+            "index": 28,
+            "id": "4:5002",
+            "gtfs_stop_id": "4:5002",
+            "name": "Scoresby Rd/Ferntree Gully Rd",
+            "lat": -37.8905,
+            "lon": 145.235,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "depart": "2026-12-24T13:14:00+11:00",
+          "arrive": "2026-12-24T13:43:00+11:00",
+          "route_short_name": "693",
+          "route_long_name": "Belgrave - Oakleigh",
+          "mode": 2,
+          "mode_name": "Bus",
+          "gtfs_feed_mode": 4,
+          "headsign": "Belgrave Station",
+          "trip_id": "4:21-693--1-E-1314",
+          "gtfs_trip_id": "4:21-693--1-E-1314"
+        },
+        {
+          "walk": true,
+          "from": {
+            "index": 29,
+            "id": "4:5003",
+            "gtfs_stop_id": "4:5003",
+            "name": "Belgrave Station/Belgrave-Gembrook Rd",
+            "lat": -37.9095,
+            "lon": 145.3548,
+            "mode": 4,
+            "gtfs_feed_mode": 4
+          },
+          "to": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T13:43:00+11:00",
+          "arrive": "2026-12-24T13:43:44+11:00"
+        },
+        {
+          "walk": false,
+          "from": {
+            "index": 20,
+            "id": "2:11601",
+            "gtfs_stop_id": "2:11601",
+            "name": "Belgrave Station",
+            "lat": -37.9091,
+            "lon": 145.3552,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "to": {
+            "index": 13,
+            "id": "2:11302",
+            "gtfs_stop_id": "2:11302",
+            "name": "Richmond Station",
+            "lat": -37.8241,
+            "lon": 144.9903,
+            "mode": 2,
+            "gtfs_feed_mode": 2
+          },
+          "depart": "2026-12-24T14:05:00+11:00",
+          "arrive": "2026-12-24T14:55:00+11:00",
+          "route_short_name": "Belgrave",
+          "route_long_name": "Belgrave Line",
+          "mode": 0,
+          "mode_name": "Train",
+          "gtfs_feed_mode": 2,
+          "headsign": "Flinders Street",
+          "trip_id": "2:02-BEG--1-U-1405",
+          "gtfs_trip_id": "2:02-BEG--1-U-1405",
+          "block_id": "2:B1",
+          "gtfs_block_id": "2:B1",
+          "platform": "1",
+          "replaced": true,
+          "disrupted": true,
+          "disruption_ids": [
+            501
+          ],
+          "ptv_disruption_ids": [
+            501
+          ]
+        }
+      ],
+      "depart": "2026-12-24T13:14:00+11:00",
+      "arrive": "2026-12-24T14:55:00+11:00",
+      "transfers": 1
+    }
+  ],
   "disruptions": [
     {
       "id": 501,
