@@ -16,6 +16,15 @@ data and may be out of date. The PTV Timetable API Data is provided as is. Use
 of this data is your responsibility; determine whether it is suitable for
 your purposes.
 
+Timetable published in the `timetable` release:
+
+Source: GTFS Schedule, State of Victoria (Department of Transport and
+Planning), licensed under a Creative Commons Attribution 4.0 International
+Licence. The data is repacked into another format and leaves out map lines.
+
+Licence: https://creativecommons.org/licenses/by/4.0/
+Source: https://opendata.transport.vic.gov.au/dataset/gtfs-schedule
+
 Suburb boundaries included in `core/suburbs/boundaries.blood`:
 
 Source: Vicmap Admin - Locality Polygon Aligned to Property, State of

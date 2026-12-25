@@ -57,7 +57,7 @@ implicit `.env`; the CLI only reads dotenv files via explicit `--env-file`.
 ## Code Standards
 
 - Keep changes minimal and idiomatic. Prefer small functions with clear control flow.
-- Follow the existing layout: `core/` holds what the app and server will share, one folder per feature, and `cli/` holds one file per command.
+- Follow the existing layout: `core/` holds what an Android app can share, one folder per feature, and `cli/` holds one file per command.
 - Every command that returns data should honor global `--json` via `print_json`.
 - Keep human output stable and readable with `Table` where tabular output makes sense.
 - Use `Australia/Melbourne` for user-facing times unless handling API UTC fields directly.

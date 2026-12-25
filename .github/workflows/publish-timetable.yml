@@ -1,0 +1,74 @@
+name: Publish the timetable
+
+# Phones can't download and pack PTV's 275 MB timetable, so this does it for them. PTV publishes one
+# about once a week, on no fixed day, so this looks every day and stops when there's nothing new.
+# The files go on the release called timetable, always under the same address.
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-timetable
+  cancel-in-progress: false
+
+# GitHub's own default ignores a failure before a pipe.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for a new timetable
+        id: look
+        run: |
+          gh release view timetable > /dev/null 2>&1 || gh release create timetable --latest=false --title "Timetable for apps" \
+            --notes "The timetable that \`ptv\` uses, packed for apps to download. \`timetable-5.json\` says where the newest file is and how to check it. A program that reads another pack format needs the file with that number.
+
+          Contains GTFS Schedule data from the Victorian Department of Transport and Planning, repacked, under a [Creative Commons Attribution 4.0 International Licence](https://creativecommons.org/licenses/by/4.0/). [The original](https://opendata.transport.vic.gov.au/dataset/gtfs-schedule)."
+          mkdir -p build/before
+          if [ -n "$(gh release view timetable --json assets --jq '.assets[] | select(.name | endswith(".json")) | .name')" ]; then
+            gh release download timetable --pattern 'timetable-*.json' --dir build/before
+            jq -s 'max_by(.built_at)' build/before/timetable-*.json > build/before.json
+          fi
+          version=$(gh release view --json tagName --jq '.tagName | ltrimstr("v")')
+          etag=$(curl --fail --silent --show-error --head --retry 3 https://data.ptv.vic.gov.au/downloads/gtfs.zip | tr -d '\r' | sed -n 's/^etag: //Ip')
+          test -n "$etag"
+          if [ -f build/before.json ] && jq -e --arg etag "$etag" --arg version "$version" '.feed_etag == $etag and .built_by == $version' build/before.json; then
+            echo "Nothing new since $(jq -r .feed_published_at build/before.json)" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The released ptv makes the file, so its format changes only when a release changes it.
+      - name: Pack it
+        if: steps.look.outputs.version
+        run: |
+          gh release download "v${{ steps.look.outputs.version }}" --pattern '*_Linux_x86_64.tar.gz' --pattern checksums.txt --dir build/ptv
+          (cd build/ptv && sha256sum --check --ignore-missing checksums.txt && tar -xzf ./*_Linux_x86_64.tar.gz ptv)
+          before=()
+          if [ -f build/before.json ]; then before=(build/before.json); fi
+          python3 tools/timetable/main.py build/ptv/ptv build/published "${before[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The pack goes up before the file that names it. The one before stays for phones still fetching it.
+      - name: Publish it
+        if: steps.look.outputs.version
+        run: |
+          about=$(ls build/published/timetable-*.json)
+          form=$(jq .format "$about")
+          gh release upload timetable build/published/*.pack.gz
+          gh release upload timetable --clobber "$about"
+          gh release view timetable --json assets --jq "[.assets[].name | select(startswith(\"victoria-$form-\"))] | sort | .[:-2][]" |
+            while read -r old; do gh release delete-asset timetable "$old" --yes; done
