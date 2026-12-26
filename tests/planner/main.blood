@@ -122,7 +122,9 @@ fn summed(move made: Result<ptv.pack.Timetable, ptv.feed.Refused>) -> str {
         .Ok(t) => {
             t.track_from = [0 for _ in t.track_from]
             t.tracks = []
-            "${std.hash.crc32c(t.encode())}"
+            // The file ends with its own sum, and a sum of both is always the same.
+            let file = t.encode()
+            "${std.hash.crc32c(file.view_of()[..file.len() - 4])}"
         }
         .Err(r) => "${r.mode}/${r.table} ${r.why}"
     }

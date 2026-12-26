@@ -61,10 +61,17 @@ def published(lines=4 * MEGABYTE, times=MEGABYTE, order=sorted, outer=CHECKED, i
     return out.getvalue()
 
 
+def a_minute_later(mode, files):
+    if mode == world.TRAM:
+        files["stop_times.txt"] = files["stop_times.txt"].replace('"08:12:00"', '"08:13:00"')
+
+
 def test_the_lines_on_a_map_stay_behind(fetch):
     feed = published()
     got, pieces, whole = fetch(feed)
     assert pieces == whole and pieces.isdigit()
+    # The lines and notes are all that it has over the invented feed. A sum of anything else would differ.
+    assert pieces == fetch(world.timetable())[1] != fetch(world.timetable(a_minute_later))[1]
     # Two folders are 3 MB of lines and 1 MB of the rest, and each piece runs over a little.
     assert got < len(feed) * 0.5
 
