@@ -34,6 +34,9 @@ Android app. That makes the file 7% bigger and adds about 2 seconds to an update
   for when the service was due.
 - `plan` puts a service that is running ahead of its timetable first when it gets
   you there soonest. It could miss one when nothing else was late.
+- `plan --arrive-by` drops trips that have already left. When none is left to
+  catch, it says that it's too late and exits 1. It used to put a train that had
+  gone first.
 - `vehicle` and `track` give a vehicle's number as `public_label` and `label`,
   where trams used to have only their class, such as `Z3`, and everything else
   was blank. A bearing is always from 0 to 360.

@@ -121,7 +121,8 @@ use the explicit identifier inside each mapped value as identity.
 - `plan.other_departures[]` holds what goes there after the trips in `options`, soonest first, in
   the same form. With `--arrive-by` it holds the ones before them, latest first. Together they
   make six trips, or as many as `--limit` says, and `--choice` counts on from `options` into
-  this list. Every change in it leaves at least 2 minutes to spare. A service that goes all the
+  this list. Trips that have left already aren't in either, unless the time to be there by has
+  passed too. Every change in it leaves at least 2 minutes to spare. A service that goes all the
   way is listed even when a faster one overtakes it. It is absent when nothing else goes there
   and when there is a `replacement_bus`.
 - `plan` leg times are the timetable's. The exception is the walk to a first service that is

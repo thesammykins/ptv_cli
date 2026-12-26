@@ -132,6 +132,14 @@ pub fn Choice.is_tight(c: Choice) -> bool { c.spares().any({ s => s < ENOUGH_SPA
 /// Whether a trip has these times on a clock.
 pub fn Choice.is_at(c: Choice, depart: i64, arrive: i64) -> bool { c.j.depart / MINUTE == depart / MINUTE && c.j.arrive / MINUTE == arrive / MINUTE }
 
+/// When the rider really sets out, going by the first vehicle's delay.
+pub fn Choice.sets_out(c: Choice) -> i64 {
+    let .Some(first) = c.j.legs.find_index({ l => l is .Ride(_) }) else { return c.j.depart }
+    let late = c.legs[first].on ?? 0
+    // `about` has already moved the walk to a service that runs early.
+    c.j.depart + if first > 0 { std.num.max(0, late) } else { late }
+}
+
 /// When the trip should really end, going by the last vehicle's delay.
 pub fn Choice.arrives(c: Choice) -> i64 { c.j.arrive + c.late() }
 

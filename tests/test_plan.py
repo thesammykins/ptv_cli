@@ -294,7 +294,8 @@ def test_staying_on_a_late_train(live, news, second, off):
     assert [x["estimated_arrive"][11:16] for x in rides] == ["09:10", f"09:{32 + off}"]
     assert rides[1]["estimated_depart"][11:16] == f"09:{off}"
     # So it's too late for anyone who has to be there by 09:40, though the second train alone would do.
-    assert "you'd arrive at" in news(BEG, GWY, "--arrive-by", "09:40").err
+    r = news(BEG, GWY, "--arrive-by", "09:40", code=1)
+    assert "too late" in r.err and "left at 07:05" in r.err and "you'd arrive at" in r.err
 
 
 def test_staying_on_past_a_stop_that_is_skipped(live, news):
@@ -322,7 +323,8 @@ def test_a_delay_that_makes_no_sense(live, news, seconds):
 
 def test_a_connection_in_reach_another_way(live, news):
     # Without the 07:50 train, buses are the only way. The 08:19 runs 4 minutes late and misses the 08:44,
-    # which is still there for whoever took the 07:49.
+    # which is still there for whoever takes the 07:49.
+    live.at(7, 40)
     live.site.live.trip("metro", "02-GWY--1-U-0750", TODAY, state=3)
     live.site.live.trip("bus", "21-753--1-E-0819", TODAY, [(1, "5001", None, 240)])
     r = news(*BUSES, "--arrive-by", "09:20")
@@ -343,6 +345,7 @@ def test_a_train_that_overtakes_one_running_on_time(live, news):
 
 def test_an_earlier_bus_makes_the_same_change_easy(live, news):
     # Without the trains, the 07:49 bus is the last that leaves time to change to the 08:44.
+    live.at(7, 40)
     live.site.live.trip("metro", "02-GWY--1-U-0750", TODAY, state=3)
     r = news(*BUSES, "--arrive-by", "09:20")
     assert trips(r) == [["07:49 753 08:13", "08:44 693 09:13"], ["08:19 753 08:43", "08:44 693 09:13"]]
@@ -547,14 +550,36 @@ def test_the_next_departures(plan, ptv):
     """The first train beats every later one, and riders still want to know when those leave."""
     r = plan(GWY, RMD)
     assert (trips(r), others(r)) == (to_richmond("08:10"), to_richmond("08:30", "08:50", "09:10", "09:30", "09:50"))
-    r = plan(GWY, RMD, "--arrive-by", "08:57")
-    assert (trips(r), others(r)) == (to_richmond("08:30"), to_richmond("08:10", "07:50", "07:30", "07:10", "06:50"))
+    r = plan(GWY, RMD, "--arrive-by", "10:17")
+    assert (trips(r), others(r)) == (to_richmond("09:50"), to_richmond("09:30", "09:10", "08:50", "08:30", "08:10"))
     assert others(plan(GWY, RMD, "--limit", "3")) == to_richmond("08:30", "08:50") and "other_departures" not in plan(GWY, RMD, "--limit", "1").json
     assert len(others(plan(GWY, RMD, "--limit", "12"))) == 11
     r = plan(GWY, RMD, "--choice", "4")
     assert told(r.json) == to_richmond("09:10")[0] and r.json["depart"] == r.json["other_departures"][2]["depart"]
     lines = ptv("plan", GWY, RMD, "--no-disruptions").out.splitlines()
     assert [line[:16] for line in lines if line[:1].isdigit()] == ["1  08:10 – 08:37", "2  08:30 – 08:57", "3  08:50 – 09:17", "4  09:10 – 09:37", "5  09:30 – 09:57", "6  09:50 – 10:17"]
+
+
+def test_trips_that_have_left_are_no_use(plan, ptv):
+    """At 08:02, someone who has to be there by 08:57 can only take the 08:30 or the 08:10."""
+    r = plan(GWY, RMD, "--arrive-by", "08:57")
+    assert (trips(r), others(r)) == (to_richmond("08:30"), to_richmond("08:10"))
+    assert "from 1 to 2" in plan(GWY, RMD, "--arrive-by", "08:57", "--choice", "3", code=1).err
+    # The easy trip left at 07:50, so the one with a tight change is all there is.
+    r = plan(*BUSES, "--arrive-by", "09:20")
+    assert trips(r) == [["08:19 753 08:43", "08:44 693 09:13"]] and told(r.json) == trips(r)[0] and others(r) == []
+    err = plan(GWY, RMD, "--arrive-by", "08:36", code=1).err
+    assert "too late" in err and "by 08:36" in err and "left at 07:50" in err
+    # Someone who asks about this morning wants to know what there was.
+    assert trips(plan(GWY, RMD, "--arrive-by", "07:57")) == to_richmond("07:30")
+    ptv.at(8, 11)
+    assert "left at 08:10" in plan(GWY, RMD, "--arrive-by", "08:50", code=1).err
+
+
+def test_a_late_train_hasnt_left_yet(live, news):
+    live.at(8, 11)
+    live.site.live.trip("metro", "02-GWY--1-U-0810", TODAY, [(1, "11501", None, 180)])
+    assert trips(news(GWY, RMD, "--arrive-by", "08:50")) == to_richmond("08:10")
 
 
 def test_the_next_departures_with_a_change(plan):
@@ -593,7 +618,7 @@ def test_what_runs_when_walking_is_quicker(plan):
     # The direct bus sets out later than the trains.
     (["--arrive-by", "09:30"], [["08:15 688 09:25"], ["08:19 753 08:43", "08:44 693 09:13"]]),
     # It gets in too late for this. The trains leave 3 minutes to change platforms at Richmond.
-    (["--arrive-by", "09:20"], [["07:50 Glen Waverley 08:17", "08:20 Belgrave 09:12"], ["08:19 753 08:43", "08:44 693 09:13"]]),
+    (["--arrive-by", "2027-01-05 09:20"], [["07:50 Glen Waverley 08:17", "08:20 Belgrave 09:12"], ["08:19 753 08:43", "08:44 693 09:13"]]),
     # The last 693 of the night leaves 1 minute to change. The next is the first of the morning.
     (["--depart", "2026-12-25 00:12"], [["00:19 753 00:43", "00:44 693 01:13"], ["00:19 753 00:43", "05:14 693 05:43"]]),
     # The only easier way to be there by then is to leave in the night and wait at Flinders Street.

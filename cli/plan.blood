@@ -265,6 +265,23 @@ fn plan(o: Options, a: PlanArgs) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs,
     if chosen.bused is .None {
         choices.append_move(ptv.trips.others(mut d.t, zone, q, choices, if o.limit == 0 { ptv.trips.ENOUGH_TO_LIST } else { o.limit }, mut news, { f => radio.tune(f, feeds, answers, key is .Some(_), at) }))
     }
+    // Going by the time to be there, some have left already.
+    if by && asked > at && choices.any({ c => c.sets_out() < at }) {
+        // The first on the list isn't always the last to leave, because a tight change comes second.
+        let last = std.i64.MIN
+        let missed: u64 = 0
+        for i in 0..choices.len() {
+            last = std.num.max(last, choices[i].sets_out())
+            if i < worth && choices[i].sets_out() < at { missed += 1 }
+        }
+        worth -= missed
+        choices.retain { c => c.sets_out() >= at }
+        if choices.is_empty() && chosen.bused is .None {
+            let why: Vec<str> = ["it's too late to get from ${page.from.name} to ${page.to.name} by ${hour_minute(zone, asked)}: the last trip that arrives by then left at ${hour_minute(zone, last)}"]
+            for g in gone { why.push("${g.0} ${g.1}") }
+            fail Failed { why: std.text.join(why, "\n") }
+        }
+    }
     let open = (a.choice ?? 1).saturating_sub(1)
     if a.choice is .Some(n) && (n == 0 || n > choices.len()) {
         fail Failed { why: if choices.is_empty() { "there's no trip with set times to choose" } else if choices.len() == 1 { "there's only one trip to choose" } else { "--choice takes a number from 1 to ${choices.len()}" } }
