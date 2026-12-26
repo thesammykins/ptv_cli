@@ -3,7 +3,7 @@ namespace ptv.pack
 const MAGIC: [u8; 8] = b"ptv-pack"
 
 /// Raise this whenever `Timetable` or a type inside it changes, because the file has no field names.
-pub const FORMAT: u8 = 6
+pub const FORMAT: u8 = 7
 
 const MAX_BYTES: u64 = 134_217_728
 
@@ -75,6 +75,8 @@ fn unpack(body: [u8]) -> Timetable fails { std.Malformed, bind.TooLarge } {
         rules: bind.Pack.unpack(body, mut r)?
         links: bind.Pack.unpack(body, mut r)?
         walkways: bind.Pack.unpack(body, mut r)?
+        track_from: numbers(body, mut r)?
+        tracks: bind.unpack_u8_vec(body, mut r)?
     }
     if r.at != body.len() { fail std.Malformed { at: r.at } }
     t
@@ -144,6 +146,7 @@ fn Timetable.consistent(t: Timetable) -> bool {
         && spans(t.trips_from, patterns, trips)
         && spans(t.trip_id_from, trips, t.trip_ids.len())
         && spans(t.walks_from, stops, t.walk_to.len())
+        && spans(t.track_from, patterns, t.tracks.len())
         && t.trip_profile.len() == trips && t.trip_service.len() == trips && t.trip_sign.len() == trips
         && t.walk_seconds.len() == t.walk_to.len()
         && below(t.pattern_route, t.net.routes.len())

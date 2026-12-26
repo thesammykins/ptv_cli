@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The timetable file has a new format, so run `ptv gtfs update` once after
+upgrading. It now holds the lines that vehicles follow, for the map in the
+Android app. That makes the file 7% bigger and adds about 2 seconds to an update.
+
 ### Added
 
 - `plan` lists when else you could go. It used to give only the trips worth choosing

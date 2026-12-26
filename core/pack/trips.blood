@@ -54,6 +54,8 @@ pub struct Trips {
     pub ids: Map<str, u64>
     pub all: Vec<Trip>
     pub signs: Map<Sign, u64>
+    /// The feed's names for the lines that its trips follow.
+    pub shapes: Map<str, u64>
     /// The published block of each trip that has one, in the order of `all`.
     pub blocks: Vec<(u64, str)>
 }
@@ -71,6 +73,7 @@ pub struct Trip {
     pub route: u64
     pub service: u64
     pub sign: u64
+    pub shape: Option<u64>
 }
 
 pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Trips fails { ptv.feed.Refused } {
@@ -81,7 +84,8 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
     let headsign = t.column("trip_headsign")
     let direction_id = t.column("direction_id")
     let block_id = t.column("block_id")
-    let trips = Trips { ids: Map.new(), all: [], signs: Map.new(), blocks: [] }
+    let shape_id = t.column("shape_id")
+    let trips = Trips { ids: Map.new(), all: [], signs: Map.new(), shapes: Map.new(), blocks: [] }
     while t.next()? {
         let key = t.name_of(id, "trip_id")?
         // Past coach feeds have repeated trips. The first one stands.
@@ -94,8 +98,10 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
         }, trips.signs.len())
         let block = t.words(block_id, "block_id")?
         if !block.is_empty() { trips.blocks.push((trips.all.len(), "${f.mode}:$block")) }
+        let line = t.words(shape_id, "shape_id")?
+        let shape: Option<u64> = if line.is_empty() { .None } else { .Some(trips.shapes.ensure(line, trips.shapes.len())) }
         trips.ids.insert(move key, trips.all.len())
-        trips.all.push(Trip { route, service, sign })
+        trips.all.push(Trip { route, service, sign, shape })
     }
     trips
 }

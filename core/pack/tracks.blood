@@ -1,0 +1,123 @@
+namespace ptv.pack
+
+/// How far a line on a map may stray from the published one, in metres. That's less than a line is wide.
+const STRAY: f64 = 5.0
+
+/// Places along a line are whole hundred-thousandths of a degree, which are about a metre.
+const FINE: f64 = 100_000.0
+
+@derive(Copy)
+struct Spot {
+    order: u64
+    at: Point
+}
+
+/// The line that vehicles follow along each of a mode's patterns, as `Timetable.tracks` keeps it, or an
+/// empty one. A line is only drawn, so one that makes no sense is left out.
+fn read_tracks(f: ptv.feed.Folder, trips: Trips, timing: Timing) -> Vec<Vec<u8>> fails { ptv.feed.Refused } {
+    let out: Vec<Vec<u8>> = [[] for _ in 0..timing.patterns.len()]
+    let table = f.table("shapes.txt")?
+    let .Some(t) = move table else { return out }
+    // PTV gives each version of its timetable the same lines again under new names, so one trip's will do.
+    let drawn = [false for _ in 0..timing.patterns.len()]
+    let wanted: Vec<Vec<u64>> = [[] for _ in 0..trips.shapes.len()]
+    for r in timing.runs {
+        if drawn[r.pattern] { continue }
+        drawn[r.pattern] = true
+        if trips.all[r.trip].shape is .Some(s) { wanted[s].push(r.pattern) }
+    }
+    let id = t.required("shape_id")?
+    let lat = t.required("shape_pt_lat")?
+    let lon = t.required("shape_pt_lon")?
+    let sequence = t.required("shape_pt_sequence")?
+    let spots: Vec<Vec<Spot>> = [[] for _ in 0..wanted.len()]
+    let broken = [false for _ in 0..wanted.len()]
+    while t.next()? {
+        let .Some(s) = trips.shapes.lookup_bytes(t.text(id)) else { continue }
+        if wanted[s].is_empty() || broken[s] { continue }
+        try {
+            let order = t.number(sequence, "shape_pt_sequence", 999_999_999, .None)?
+            if read_point(t, lat, lon)? is .Some(at) { spots[s].push(Spot { order, at }) }
+        } catch { ptv.feed.Refused { .. } => broken[s] = true }
+    }
+    for s in 0..wanted.len() {
+        if broken[s] || spots[s].len() < 2 { continue }
+        spots[s].sort_by { a, b => a.order.cmp(b.order) }
+        let line = [x.at for x in spots[s]]
+        let kept = steps(simplified(line))
+        for p in wanted[s] { out[p] = kept.clone() }
+    }
+    out
+}
+
+/// Leaves out every place that a straight line comes close enough to.
+fn simplified(line: [Point]) -> Vec<Point> {
+    let kept = [false for _ in line]
+    kept[0] = true
+    kept[line.len() - 1] = true
+    let left: Vec<(u64, u64)> = [(0, line.len() - 1)]
+    while !left.is_empty() {
+        let (from, to) = left.pop() ?? (0, 0)
+        let (furthest, at) = (STRAY, from)
+        for i in from + 1..to {
+            let (metres, _) = nearest(line[i], line[from], line[to])
+            if metres > furthest { furthest = metres; at = i }
+        }
+        if at == from { continue }
+        kept[at] = true
+        left.push((from, at))
+        left.push((at, to))
+    }
+    [line[i] for i in 0..line.len() if kept[i]]
+}
+
+/// How many metres a place is from the straight line between two others, and how far along that line it
+/// comes closest, from 0 to 1. The ground is flat enough over the length of a street.
+pub fn nearest(p: Point, a: Point, b: Point) -> (f64, f64) {
+    let up = EARTH_RADIUS_METRES * PI / 180.0
+    let across = up * radians(a.lat).cos()
+    let (x, y) = ((p.lon - a.lon) * across, (p.lat - a.lat) * up)
+    let (east, north) = ((b.lon - a.lon) * across, (b.lat - a.lat) * up)
+    let length = east * east + north * north
+    let along = if length == 0.0 { 0.0 } else { std.num.clamp((x * east + y * north) / length, 0.0, 1.0) }
+    let (dx, dy) = (x - along * east, y - along * north)
+    ((dx * dx + dy * dy).sqrt(), along)
+}
+
+/// Steps from each place to the next, north and then east. Small ones take the least room, so steps back
+/// go between the steps forward: 0, -1, 1, -2, 2. A byte holds 7 bits, and its high bit says that more follow.
+fn steps(line: [Point]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let (y, x): (i64, i64) = (0, 0)
+    for p in line {
+        let (north, east) = ((p.lat * FINE).round().to_i64(), (p.lon * FINE).round().to_i64())
+        if !out.is_empty() && north == y && east == x { continue }
+        for n in [north - y, east - x] {
+            let left = (if n < 0 { -2 * n - 1 } else { 2 * n }).to_u64()
+            while left > 127 { out.push((left & 127 | 128).to_u8()); left = left >> 7 }
+            out.push(left.to_u8())
+        }
+        y = north
+        x = east
+    }
+    out
+}
+
+/// The line that vehicles on a pattern follow, or an empty one when nobody knows it.
+pub fn Timetable.track(t: Timetable, pattern: u64) -> Vec<Point> {
+    let out: Vec<Point> = []
+    // How far north and east the line has got.
+    let at = [0i64, 0i64]
+    let (steps, so_far, bits): (u64, u64, u64) = (0, 0, 0)
+    for c in t.tracks.view_of()[t.track_from[pattern].to_u64()..t.track_from[pattern + 1].to_u64()] {
+        so_far |= (c & 127).to_u64() << bits
+        bits += 7
+        if c > 127 && bits < 35 { continue }
+        at[steps % 2] += if so_far % 2 == 1 { -(so_far / 2).to_i64() - 1 } else { (so_far / 2).to_i64() }
+        steps += 1
+        so_far = 0
+        bits = 0
+        if steps % 2 == 0 { out.push(Point { lat: at[0].to_f64() / FINE, lon: at[1].to_f64() / FINE }) }
+    }
+    out
+}

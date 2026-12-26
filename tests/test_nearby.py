@@ -263,3 +263,91 @@ def test_trains_stop_running_ahead(rescue):
     assert rescue(at(8, 3), "2:11401", ("ride/2:02-GWY--1-D-0800/20261224/0/2",), fault()) is None
     # Nor to someone whose train has left that part behind.
     assert rescue(at(8, 30), "2:11213", ("ride/2:02-GWY--1-U-0810/20261224/0/3",), fault()) is None
+
+
+# The 78 runs down Church St: three stops, each a little to the side of the line.
+CHURCH_ST = {"2315": (-37.8101, 144.9986), "2321": (-37.8183, 144.9977), "2325": (-37.8257, 144.9966)}
+
+
+@pytest.fixture
+def track(ask):
+    """A ride on the 78 on a map: the whole line, and the part between two stops."""
+
+    def track(points, on, off, trip="03-78--1-S-0808", live=None):
+        def draw(mode, files):
+            if mode == world.TRAM:
+                files["trips.txt"] = files["trips.txt"].replace('"03-78--1-S-0508",""', '"03-78--1-S-0508","78.R"')
+                files["shapes.txt"] = world.table("shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", [("other", -37.9, 145.1, 1), ("other", -37.8, 145.1, 2), *(("78.R", *p, n) for n, p in points)])
+
+        lines = ask("track", f"track 3:{trip} {on} {off} {{folder}}", NOW, live, draw)
+        return [[tuple(float(x) for x in p.split(",")) for p in line.split(" ")[1:]] for line in lines[:2]]
+
+    return track
+
+
+def close(a, b, metres):
+    return abs(a[0] - b[0]) * 111_195 < metres and abs(a[1] - b[1]) * 87_800 < metres
+
+
+# Down the street, with a bend 40 m to the west between the last two stops, and a point that a straight line passes 2 m from.
+STREET = [(1, (-37.8090, 144.9988)), (2, (-37.8101, 144.99872)), (3, (-37.8142, 144.99827)), (4, (-37.8183, 144.9978)), (5, (-37.8220, 144.9968)), (6, (-37.8257, 144.9967)), (7, (-37.8270, 144.9966))]
+
+
+def test_the_line_on_a_map(track):
+    """The part someone rides starts and ends beside their stops, and keeps the bend between them."""
+    whole, ride = track(STREET, 1, 2)
+    assert close(whole[0], STREET[0][1], 2) and close(whole[-1], STREET[-1][1], 2) and len(whole) < len(STREET)
+    assert close(ride[0], CHURCH_ST["2321"], 12) and close(ride[-1], CHURCH_ST["2325"], 12)
+    assert any(close(p, (-37.8220, 144.9968), 2) for p in ride) and all(-37.8262 < lat < -37.8178 for lat, _ in ride)
+
+
+def test_the_feed_can_list_a_line_in_any_order(track):
+    assert track(STREET[::-1], 0, 2) == track(STREET, 0, 2)
+
+
+def test_a_line_that_comes_back_the_same_way(track):
+    """The tram runs past the last stop, turns and comes back to it, so the end of the line is closer to the first stop than its start."""
+    there = [(-37.8120, 144.99855), (-37.8183, 144.9977), (-37.8257, 144.9966)]
+    back = [(-37.8183, 144.9977), (-37.8101, 144.9986)]
+    _, ride = track(list(enumerate([(-37.8103, 144.9986), *there, *back], 1)), 0, 2)
+    # Only down the street once.
+    assert close(ride[0], CHURCH_ST["2315"], 40) and close(ride[-1], CHURCH_ST["2325"], 12) and all(a[0] >= b[0] for a, b in zip(ride, ride[1:]))
+
+
+def test_a_line_that_turns_back_at_a_stop(track):
+    """It goes the wrong way first: to Swan St, then up to Bridge Rd and back, all on one straight street."""
+    north, south = (-37.8183, 144.9977), (-37.8257, 144.9966)
+    _, ride = track(list(enumerate([(-37.8101, 144.9986), south, north, south], 1)), 1, 2)
+    assert close(ride[0], CHURCH_ST["2321"], 12) and close(ride[-1], CHURCH_ST["2325"], 12)
+    _, first = track(list(enumerate([(-37.8101, 144.9986), north, (-37.8142, 144.9982), north, south], 1)), 0, 1)
+    assert close(first[-1], CHURCH_ST["2321"], 12)
+
+
+@pytest.mark.parametrize("points", [
+    [],
+    [(1, (-37.8101, 144.9986))],
+    [(1, (-37.8101, 144.9986)), (2, (-37.8101, 144.9986))],
+    # In another suburb, and with places that aren't numbers or on Earth.
+    [(1, (-37.7000, 144.9986)), (2, (-37.7100, 144.9966))],
+    [(1, ("north", 144.9986)), (2, (-37.8257, 144.9966))],
+    [(1, (-37.8101, 444.9)), (2, (-37.8257, 144.9966))],
+])
+def test_no_line_that_makes_sense(track, points):
+    """It goes straight from stop to stop, and the timetable is as good as ever."""
+    whole, ride = track(points, 1, 2)
+    assert whole == list(CHURCH_ST.values()) and ride == list(CHURCH_ST.values())[1:]
+
+
+def test_a_line_that_misses_one_stop(track):
+    """It turns off 900 m before the last stop. Only someone who gets off there can't use it."""
+    street = [*STREET[:4], (5, (-37.8183, 144.9900))]
+    whole, ride = track(street, 0, 1)
+    assert close(whole[-1], street[-1][1], 2) and close(ride[-1], CHURCH_ST["2321"], 12)
+    assert track(street, 0, 2) == [list(CHURCH_ST.values())] * 2
+
+
+def test_a_tram_that_only_the_live_feed_has(track):
+    """It starts at the second stop, and follows the line of the trams that the timetable has."""
+    live, extra = world.Live(int(NOW.timestamp())), "vic:03078:_:R:aus._78_7001_20261224"
+    live.extra("tram", extra, NOW, [("2321", 8 * 60 + 15, 0), ("2325", 8 * 60 + 19, 0)])
+    assert track(STREET, 0, 1, extra, live) == track(STREET, 1, 2)

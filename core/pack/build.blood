@@ -46,6 +46,9 @@ pub struct Timetable {
     pub rules: Vec<Rule>
     pub links: Vec<Link>
     pub walkways: Vec<Walkway>
+    /// The line on a map that vehicles follow along each pattern. `Timetable.track` unpacks one.
+    pub track_from: Vec<u32>
+    pub tracks: Vec<u8>
 }
 
 /// The download a timetable was built from.
@@ -75,6 +78,7 @@ struct Mode {
     routes: Routes
     trips: Trips
     timing: Timing
+    tracks: Vec<Vec<u8>>
     transfers: Transfers
     walkways: Walkways
 }
@@ -167,10 +171,11 @@ fn read_mode(f: ptv.feed.Folder) -> Mode fails { ptv.feed.Refused } {
     let trips = read_trips(f, routes, services)?
     let timing = read_timing(f, stops, trips)?
     let transfers = read_transfers(f, stops, routes, trips)?
+    let tracks = read_tracks(f, trips, timing)?
     if timing.runs.is_empty() {
         fail ptv.feed.Refused { mode: f.mode, table: "stop_times.txt", line: 0, why: "has no trips a rider could take" }
     }
-    Mode { mode: f.mode, services, stops, routes, trips, timing, transfers, walkways }
+    Mode { mode: f.mode, services, stops, routes, trips, timing, tracks, transfers, walkways }
 }
 
 /// The first and last days on which anything runs.
@@ -202,6 +207,7 @@ fn Timetable.empty(move feed: Feed, first: ptv.clock.Day, days: u64) -> Timetabl
         pattern_route: [], calls_from: [0], calls: [], times_from: [0], times: []
         trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_sign: []
         trip_id_from: [0], trip_ids: [], blocks: [], walks_from: [], walk_to: [], walk_seconds: [], rules: [], links: [], walkways: []
+        track_from: [0], tracks: []
     }
 }
 
@@ -257,6 +263,8 @@ fn Timetable.add_trips(mut t: Timetable, m: Mode, stop_base: u64, route_base: u6
         for i in 1..pattern.len() { t.calls.push(pattern[i] + (stop_base << 4).to_u32()) }
         t.calls_from.push(t.calls.len().to_u32())
         let number = m.timing.patterns.lookup(pattern) ?? NOWHERE
+        for c in m.tracks[number] { t.tracks.push(c) }
+        t.track_from.push(t.tracks.len().to_u32())
         while at < runs.len() && runs[at].pattern == number {
             let r = runs[at]
             let trip = m.trips.all[r.trip]

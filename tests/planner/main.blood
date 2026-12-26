@@ -15,6 +15,9 @@ namespace plancheck
 //
 // `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there.
 //
+// `track`, a trip, the calls where someone gets on and off and a folder of live feeds asks where that
+// goes on a map.
+//
 // `rescue`, a Unix time, a folder of live feeds, where to end as above, and each leg as `walk/SECONDS` or
 // `ride/TRIP/DAY/ON/OFF` with commas between them asks for other ways there.
 
@@ -74,6 +77,18 @@ fn near(mut t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs {
     out
 }
 
+fn track(mut t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow, NotFound } {
+    let heard = ptv.realtime.Heard { feeds: [] }
+    heard.listen(mut t, zone, [ptv.lookup.mode_of(f[1])], { x => hear(f[4], x) })
+    let .Some(trip) = ptv.lookup.trip_called(t, f[1]) else { fail NotFound {} }
+    let found = ptv.lookup.track(t, trip, std.num.parse_u64(f[2])?, std.num.parse_u64(f[3])?)
+    let line = "track\nwhole"
+    for p in found.whole { line.push(" ${p.lat},${p.lon}") }
+    line.push("\nride")
+    for p in found.ride { line.push(" ${p.lat},${p.lon}") }
+    "$line\n"
+}
+
 fn told(t: ptv.pack.Timetable, all: [ptv.plan.Leg]) -> str {
     std.text.join([if l is .Ride(x) { "${std.text.from_utf8_lossy(ptv.lookup.source_id(t, x.trip))}/${x.on}/${x.off}" } else { "walk" } for l in all], " ")
 }
@@ -116,6 +131,7 @@ pub fn main() -> u8 {
                 let f = line.split(" ")
                 if f[0] == "running" { live.push(running(trips, f)?); continue }
                 if f[0] == "near" { out.push(near(mut t, zone, f)?); continue }
+                if f[0] == "track" { out.push(track(mut t, zone, f)?); continue }
                 if f[0] == "rescue" { out.push(rescue(mut t, zone, ids, trips, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
                 let on_board = f[5].starts_with("aboard/")

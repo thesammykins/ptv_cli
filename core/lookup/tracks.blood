@@ -1,0 +1,115 @@
+namespace ptv.lookup
+
+/// Where a ride goes on a map.
+pub struct Track {
+    /// All of the line that the service follows.
+    pub whole: Vec<ptv.pack.Point>
+    /// The part from where the rider gets on to where they get off.
+    pub ride: Vec<ptv.pack.Point>
+}
+
+/// The furthest a line can be from where someone gets on or off, in metres. All but a few of PTV's stops are
+/// within 100. The others are kilometres from a line that belongs to some other way of going.
+const ASTRAY: f64 = 300.0
+
+/// Where a trip goes on a map between two of its calls, counted along the trip. It's straight from stop to
+/// stop when the timetable has no line that fits.
+pub fn track(t: ptv.pack.Timetable, trip: u64, on: u64, off: u64) -> Track {
+    let own = ptv.plan.pattern_of(t, trip)
+    let calls = stops_of(t, own)
+    let drawn = if t.track_from[own] < t.track_from[own + 1] { Option.Some((own, on, off)) } else { same_way(t, own, calls.view_of()[on..=off]) }
+    if drawn is .Some((p, from, to)) {
+        let whole = t.track(p)
+        let stops = [t.net.stops[s].at for s in stops_of(t, p)]
+        if whole.len() > 1 {
+            let passes = along(whole, stops)
+            let (first, last) = (passes[from], passes[to])
+            if std.num.max(first.metres, last.metres) <= ASTRAY {
+                let ride: Vec<ptv.pack.Point> = [first.at(whole)]
+                for i in first.piece + 1..=last.piece { ride.push(whole[i]) }
+                ride.push(last.at(whole))
+                return Track { whole, ride }
+            }
+        }
+    }
+    Track { whole: straight(t.net, calls), ride: straight(t.net, calls.view_of()[on..=off]) }
+}
+
+fn straight(t: ptv.pack.Network, stops: [u64]) -> Vec<ptv.pack.Point> { [at for s in stops if t.stops[s].at is .Some(at)] }
+
+fn stops_of(t: ptv.pack.Timetable, pattern: u64) -> Vec<u64> { [(t.calls[i] >> 4).to_u64() for i in t.calls_from[pattern].to_u64()..t.calls_from[pattern + 1].to_u64()] }
+
+/// Another pattern on this one's route that has a line and makes all these calls in order, with where the
+/// first and last come in it. Services that only the live feeds have come without a line.
+fn same_way(t: ptv.pack.Timetable, own: u64, calls: [u64]) -> Option<(u64, u64, u64)> {
+    for p in 0..t.pattern_route.len() {
+        if t.pattern_route[p] != t.pattern_route[own] || t.track_from[p] == t.track_from[p + 1] { continue }
+        let (met, first, last): (u64, u64, u64) = (0, 0, 0)
+        let stops = stops_of(t, p)
+        for i in 0..stops.len() {
+            if met == calls.len() || listed(t.net, stops[i]) != listed(t.net, calls[met]) { continue }
+            if met == 0 { first = i }
+            last = i
+            met += 1
+        }
+        if met == calls.len() { return .Some((p, first, last)) }
+    }
+    .None
+}
+
+/// Where a line passes a stop.
+@derive(Copy)
+struct Pass {
+    /// The corner of the line before it, and how far on it is towards the next one, from 0 to 1.
+    piece: u64
+    far: f64
+    /// How far away the stop is.
+    metres: f64
+}
+
+fn Pass.at(p: Pass, line: [ptv.pack.Point]) -> ptv.pack.Point {
+    let (a, b) = (line[p.piece], line[p.piece + 1])
+    ptv.pack.Point { lat: a.lat + (b.lat - a.lat) * p.far, lon: a.lon + (b.lon - a.lon) * p.far }
+}
+
+/// Where a line passes each of these stops. It can pass one spot twice, so this finds the closest places that
+/// come in the right order.
+fn along(line: [ptv.pack.Point], stops: [Option<ptv.pack.Point>]) -> Vec<Pass> {
+    let pieces = line.len() - 1
+    let lengths = [ptv.pack.distance(line[i], line[i + 1]) for i in 0..pieces]
+    // The least that the stops so far can miss the line by, with the last of them on each piece, and how
+    // far along that piece it is.
+    let least = [0.0f64 for _ in 0..pieces]
+    let far = [0.0f64 for _ in 0..pieces]
+    // For each stop and piece, the piece that the stop before is on.
+    let before: Vec<Vec<u64>> = []
+    for s in stops {
+        let (came, sums, reached): (Vec<u64>, Vec<f64>, Vec<f64>) = ([], [], [])
+        let best: u64 = 0
+        for i in 0..pieces {
+            let (metres, here): (f64, f64) = if s is .Some(at) { ptv.pack.nearest(at, line[i], line[i + 1]) } else { (0.0, far[i]) }
+            // Two stops on one piece come in order too, so going back counts like missing the line does.
+            let back = std.num.max(0.0, far[i] - here) * lengths[i]
+            let same = least[i] + back * back
+            let from = if best < i && least[best] <= same { best } else { i }
+            sums.push(metres * metres + (if from == i { same } else { least[from] }))
+            came.push(from)
+            reached.push(here)
+            if least[i] < least[best] { best = i }
+        }
+        least = move sums
+        far = move reached
+        before.push(came)
+    }
+    let piece: u64 = 0
+    for i in 0..pieces { if least[i] < least[piece] { piece = i } }
+    let out: Vec<Pass> = []
+    for n in 0..stops.len() {
+        let s = stops.len() - 1 - n
+        let (metres, here): (f64, f64) = if stops[s] is .Some(at) { ptv.pack.nearest(at, line[piece], line[piece + 1]) } else { (0.0, 0.0) }
+        out.push(Pass { piece, metres, far: if n > 0 && out[n - 1].piece == piece { std.num.min(here, out[n - 1].far) } else { here } })
+        piece = before[s][piece]
+    }
+    out.reverse()
+    out
+}
