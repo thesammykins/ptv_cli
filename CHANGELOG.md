@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 The timetable file has a new format, so run `ptv gtfs update` once after
 upgrading. It now holds the lines that vehicles follow, for the map in the
