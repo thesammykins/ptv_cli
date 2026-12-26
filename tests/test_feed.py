@@ -257,6 +257,20 @@ def test_a_newer_timetable_that_cannot_be_used_is_fetched_once_a_day(ptv):
     assert failure() is None and ptv("lines").err == ""
 
 
+def test_an_update_that_fails_during_a_check_is_remembered(ptv):
+    publish(ptv, "feed-2", b"<html>maintenance</html>")
+
+    def answer(path):
+        ptv.site.answer = None
+        ptv("gtfs", "update", code=1)
+
+    # The check has read its notes and is waiting for the server when the update writes to them.
+    ptv.site.answer = answer
+    assert "feed is broken" in ptv("gtfs", "check", "--json").json.get("update_error", "")
+    downloads = asked(ptv, "GET")
+    assert "the update failed" in ptv("lines").err and asked(ptv, "GET") == downloads
+
+
 BUS_STOP = "Glen Waverley Station/Railway Pde"
 
 

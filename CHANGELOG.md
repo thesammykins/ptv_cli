@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- When an update failed while another command was asking PTV about a newer timetable,
+  `ptv` forgot the failure and downloaded the same broken file again. It now waits a
+  day, as it does after any other failed update.
+
 ## 1.1.0
 
 The timetable file has a new format, so run `ptv gtfs update` once after

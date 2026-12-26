@@ -101,7 +101,13 @@ fn check_feed(dir: str, url: str, t: ptv.pack.Network, look: Look) -> Report nee
     }
     if seconds > 0 {
         known.ask(url, seconds, at)
-        let _ = std.sys.Fs.write_atomic(path, std.json.encode(known)) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't write to $dir" } }
+        std.sys.Fs.with_lock(std.path.join(dir, ".check.lock"), .Exclusive, { =>
+            // An update can have ended while the server took its time.
+            let latest = load_check(path, url)
+            known.update_failed = latest.update_failed
+            known.update_error = latest.update_error.clone()
+            std.sys.Fs.write_atomic(path, std.json.encode(known))?
+        }) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't write to $dir" } }
     }
     report(t, known, at, stale_days(), seconds > 0, skipped)?
 }
@@ -110,10 +116,12 @@ fn check_feed(dir: str, url: str, t: ptv.pack.Network, look: Look) -> Report nee
 /// used isn't downloaded again by every command.
 fn remember_update(dir: str, url: str, why: str) needs { std.sys.Fs, std.sys.Clock } {
     let path = std.path.join(dir, "feed-check.json")
-    let known = load_check(path, url)
-    known.update_failed = if why.is_empty() { .None } else { .Some(now()) }
-    known.update_error = why.clone()
-    let _ = std.sys.Fs.write_atomic(path, std.json.encode(known)) ?? ()
+    let _ = std.sys.Fs.with_lock(std.path.join(dir, ".check.lock"), .Exclusive, { =>
+        let known = load_check(path, url)
+        known.update_failed = if why.is_empty() { .None } else { .Some(now()) }
+        known.update_error = why.clone()
+        let _ = std.sys.Fs.write_atomic(path, std.json.encode(known)) ?? ()
+    }) ?? ()
 }
 
 /// A damaged note about the last check only costs another check.
