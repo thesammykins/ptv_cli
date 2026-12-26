@@ -202,7 +202,7 @@ fn build_timetable(o: Options, dir: str, url: str, how: UpdateArgs) needs { std.
     if f.bytes is .Some(n) && n != size { fail Failed { why: "the download stopped early, at $size of $n bytes" } }
     if !quiet { print("Building the timetable\n")? }
     let feed = ptv.pack.Feed { url: url.clone(), etag: f.etag.clone(), last_modified: f.last_modified.clone(), declared: f.bytes, bytes: size, built_at: now() }
-    let built = ptv.pack.build(file, move feed) catch {
+    let built = ptv.pack.build(file, [ptv.feed.Span { from: 0, to: size }], move feed) catch {
         ptv.feed.Refused { mode, table, line, why } => fail Failed { why: "the published feed is broken, so the old timetable stays: ${if mode > 0 { "$mode/" } else { "" }}$table${if line > 0 { " line $line" } else { "" }} $why" }
     }
     let t = built.timetable

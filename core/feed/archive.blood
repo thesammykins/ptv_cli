@@ -8,43 +8,100 @@ const MIB: u64 = 1_048_576
 /// The published zip of zips, read from disk a folder at a time.
 pub struct Published {
     priv inside: Vec<Zipped>
+    priv have: Vec<Span>
 }
 
 /// One mode's GTFS tables, still compressed.
 pub struct Folder {
     pub mode: u64
+    /// All of its zip, or the end of it.
     priv zip: Vec<u8>
+    /// How long all of its zip is.
+    priv size: u64
+    /// The start of its zip, when `zip` is only the end.
+    priv start: Vec<u8>
     priv inside: Vec<Zipped>
 }
 
-pub fn Published.open(file: std.os.Fd) -> Published needs { std.sys.Fs } fails { Refused } {
+/// Opens a download. `have` is the parts of it that are in the file, once `wanted` asks for no more, or all of it.
+pub fn Published.open(file: std.os.Fd, have: [Span]) -> Published needs { std.sys.Fs } fails { Refused } {
     let whole = std.sys.Fs.size(file) catch { _ => fail unreadable(0, "gtfs.zip") }
+    let inside = listed(file, whole)?
+    for i in 0..inside.len() {
+        // What isn't here is a folder that nobody reads.
+        if !holds(have, Span { from: inside[i].at, to: inside[i].at + inside[i].start() }) { continue }
+        inside[i] = entered(file, inside[i])?
+    }
+    Published { inside, have: have.to_vec() }
+}
+
+/// The files in the published zip, each with where its own header is.
+fn listed(file: std.os.Fd, whole: u64) -> Vec<Zipped> needs { std.sys.Fs } fails { Refused } {
     if whole > 512 * MIB { fail unreadable(0, "gtfs.zip") }
     let length = std.num.min(whole, DIRECTORY)
     let end = std.sys.Fs.read_exact_at(file, whole - length, length) catch { _ => fail unreadable(0, "gtfs.zip") }
     let .Some(inside) = directory(end, whole, 100, 256 * MIB) else { fail unreadable(0, "gtfs.zip") }
-    for i in 0..inside.len() {
-        let header = std.sys.Fs.read_exact_at(file, inside[i].at, inside[i].start()) catch { _ => fail unreadable(0, "gtfs.zip") }
-        if !inside[i].enter(header) { fail unreadable(0, "gtfs.zip") }
-    }
-    Published { inside }
+    inside
+}
+
+/// The same file, with where its bytes start.
+fn entered(file: std.os.Fd, listing: Zipped) -> Zipped needs { std.sys.Fs } fails { Refused } {
+    let z = listing.clone()
+    let header = std.sys.Fs.read_exact_at(file, z.at, z.start()) catch { _ => fail unreadable(0, "gtfs.zip") }
+    if !z.enter(header) { fail unreadable(0, "gtfs.zip") }
+    z
+}
+
+fn is_folder(path: str, mode: u64) -> bool {
+    let name = "$mode/google_transit.zip"
+    path == name || path.ends_with("/$name")
 }
 
 /// Unpacks one mode's folder, or `.None` when it isn't published.
 pub fn Published.folder(p: Published, file: std.os.Fd, mode: u64) -> Option<Folder> needs { std.sys.Fs } fails { Refused } {
     let name = "$mode/google_transit.zip"
-    let matches = [i for i in 0..p.inside.len() if p.inside[i].path == name || p.inside[i].path.ends_with("/$name")]
+    let matches = [i for i in 0..p.inside.len() if is_folder(p.inside[i].path, mode)]
     if matches.is_empty() { return .None }
     if matches.len() > 1 { fail Refused { mode, table: name.clone(), line: 0, why: "appears more than once" } }
-    let zip = unpacked(file, p.inside[matches[0]]) catch { _ => fail unreadable(mode, name) }
+    let z = p.inside[matches[0]]
+    if !holds(p.have, Span { from: z.at, to: z.at + z.packed }) { return p.pieces(file, mode, z)? }
+    let zip = unpacked(file, z) catch { _ => fail unreadable(mode, name) }
     let from = zip.len() - std.num.min(zip.len(), DIRECTORY)
     let .Some(inside) = directory(zip.view_of()[from..], zip.len(), 64, 2_048 * MIB) else { fail unreadable(mode, name) }
-    for i in 0..inside.len() {
-        let (at, start) = (inside[i].at, inside[i].start())
-        if start > zip.len() - at || !inside[i].enter(zip.view_of()[at..at + start]) { fail unreadable(mode, name) }
-        if inside[i].at > zip.len() || inside[i].packed > zip.len() - inside[i].at { fail unreadable(mode, name) }
+    let f = Folder { mode, size: zip.len(), zip, start: [], inside }
+    for i in 0..f.inside.len() { if !f.enter(i) { fail unreadable(mode, name) } }
+    .Some(f)
+}
+
+/// The same from the two ends of a folder, with the list between them left out.
+fn Published.pieces(p: Published, file: std.os.Fd, mode: u64, z: Zipped) -> Option<Folder> needs { std.sys.Fs } fails { Refused } {
+    let name = "$mode/google_transit.zip"
+    let .Some(e) = ending(file, z, reached_back(p.have, z.at + z.packed)) else { fail unreadable(mode, name) }
+    let sure = e.sure
+    let f = Folder { mode, size: z.size, zip: e.bytes, start: start_of(file, z, reached(p.have, z.at)), inside: [i.clone() for i in e.inside if i.path != LEFT_OUT] }
+    for i in 0..f.inside.len() {
+        let at = f.inside[i].at
+        if (at >= f.start.len() && at < sure) || !f.enter(i) { fail unreadable(mode, name) }
     }
-    .Some(Folder { mode, zip, inside })
+    .Some(f)
+}
+
+/// Some of its zip, or nothing when those bytes aren't here.
+fn Folder.part(f: Folder, at: u64, length: u64) -> Option<[u8]> from { f } {
+    if at > f.size || length > f.size - at { return .None }
+    if at + length <= f.start.len() { return .Some(f.start.view_of()[at..at + length]) }
+    if at + f.zip.len() < f.size { return .None }
+    let i = at + f.zip.len() - f.size
+    .Some(f.zip.view_of()[i..i + length])
+}
+
+/// Moves to a table's bytes. Returns false when they aren't where the directory says.
+fn Folder.enter(mut f: Folder, i: u64) -> bool {
+    let z = f.inside[i].clone()
+    let .Some(header) = f.part(z.at, z.start()) else { return false }
+    if !z.enter(header) || f.part(z.at, z.packed) is .None { return false }
+    f.inside[i] = move z
+    true
 }
 
 fn unpacked(file: std.os.Fd, z: Zipped) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.compress.gzip.Error } {
@@ -64,7 +121,10 @@ pub fn Folder.table(f: Folder, name: str) -> Option<Table> from { f } fails { Re
     .None
 }
 
-fn Folder.packed(f: Folder, i: u64) -> [u8] from { f } { f.zip.view_of()[f.inside[i].at..f.inside[i].at + f.inside[i].packed] }
+fn Folder.packed(f: Folder, i: u64) -> [u8] from { f } {
+    // `enter` has checked that they're here.
+    f.part(f.inside[i].at, f.inside[i].packed) ?? f.zip.view_of()[..0]
+}
 
 pub fn Folder.required(f: Folder, name: str) -> Table from { f } fails { Refused } {
     let .Some(table) = f.table(name)? else {

@@ -85,9 +85,10 @@ struct Mode {
 
 const NOWHERE: u64 = 18_446_744_073_709_551_615
 
-/// Builds the pack from the published zip of zips.
-pub fn build(file: std.os.Fd, move feed: Feed) -> Built needs { std.sys.Fs } fails { ptv.feed.Refused } {
-    let published = ptv.feed.Published.open(file)?
+/// Builds the pack from the published zip of zips. `have` is what the file holds of it: all of it, or
+/// what `ptv.feed.wanted` asked for. Then no pattern has a line on a map until `ptv.lookup.trace` finds it one.
+pub fn build(file: std.os.Fd, have: [ptv.feed.Span], move feed: Feed) -> Built needs { std.sys.Fs } fails { ptv.feed.Refused } {
+    let published = ptv.feed.Published.open(file, have)?
     let modes: Vec<Mode> = []
     for n in ptv.feed.MODES {
         let folder = published.folder(file, n)?

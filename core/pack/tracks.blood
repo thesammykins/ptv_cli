@@ -86,7 +86,7 @@ pub fn nearest(p: Point, a: Point, b: Point) -> (f64, f64) {
 
 /// Steps from each place to the next, north and then east. Small ones take the least room, so steps back
 /// go between the steps forward: 0, -1, 1, -2, 2. A byte holds 7 bits, and its high bit says that more follow.
-fn steps(line: [Point]) -> Vec<u8> {
+pub fn steps(line: [Point]) -> Vec<u8> {
     let out: Vec<u8> = []
     let (y, x): (i64, i64) = (0, 0)
     for p in line {

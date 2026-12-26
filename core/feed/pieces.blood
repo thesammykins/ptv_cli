@@ -1,0 +1,185 @@
+namespace ptv.feed
+
+/// Some of a file's bytes, up to but not including `to`.
+@derive(Copy, Eq)
+pub struct Span {
+    pub from: u64
+    pub to: u64
+}
+
+/// A list too long to download just for maps. It's two thirds of what PTV publishes, and the lines on
+/// it hardly change, so `ptv.lookup.trace` can take them from an older timetable.
+const LEFT_OUT: str = "shapes.txt"
+
+/// How much to fetch of a folder's start and end before anything is known about it.
+const FIRST_LOOK: u64 = 65_536
+const LAST_LOOK: u64 = 1_048_576
+
+/// How far to look for somewhere to start unpacking.
+const SEARCH: u64 = 262_144
+
+/// How far back a deflated file can repeat itself, which is the most that unpacking has to remember.
+const WINDOW: u64 = 32_768
+
+/// The end of a folder's zip, unpacked from a point part of the way through it.
+struct Ending {
+    /// A made-up window, and then the zip from somewhere on to its end.
+    bytes: Vec<u8>
+    /// Where in the zip the bytes stop depending on that window.
+    sure: u64
+    inside: Vec<Zipped>
+}
+
+/// What to fetch next of a published zip of zips `whole` bytes long, when `have` is already in `file` at
+/// its own place. Nothing more means that `ptv.pack.build` has all it needs, which is everything but the
+/// lines on a map. PTV zips each folder's zip again, so a reader can't go straight to a table. But it can
+/// find a place to start before the tables it wants, and read on from there to the end.
+pub fn wanted(file: std.os.Fd, whole: u64, have: [Span]) -> Vec<Span> needs { std.sys.Fs } fails { Refused } {
+    let last = Span { from: whole - std.num.min(whole, DIRECTORY), to: whole }
+    if !holds(have, last) { return [last] }
+    let out: Vec<Span> = []
+    for z in listed(file, whole)? {
+        if !(MODES.any({ m => is_folder(z.path, m) })) { continue }
+        let near = std.num.min(whole, z.at + z.start() + 1_024 + z.packed)
+        let first = Span { from: z.at, to: std.num.min(near, z.at + FIRST_LOOK) }
+        let more: Vec<Span> = if holds(have, first) { missing(file, z, have)? } else { [first, Span { from: std.num.max(first.to, near - std.num.min(near, LAST_LOOK)), to: near }] }
+        for s in more { if s.from < s.to { out.push(s) } }
+    }
+    out
+}
+
+/// What else one folder needs once its first bytes are here.
+fn missing(file: std.os.Fd, listing: Zipped, have: [Span]) -> Vec<Span> needs { std.sys.Fs } fails { Refused } {
+    let z = entered(file, listing)?
+    let end = z.at + z.packed
+    let (to, from) = (reached(have, z.at), reached_back(have, end))
+    if to >= end { return [] }
+    let rest = Span { from: to, to: std.num.max(to, std.num.min(from, end)) }
+    if !z.deflated || from >= end { return [rest] }
+    let .Some(e) = ending(file, z, from) else {
+        // There's nowhere to start in what's here.
+        let further = std.num.min(end - to, 4 * (end - from))
+        return [if end - further <= to { rest } else { Span { from: end - further, to: from } }]
+    }
+    let .Some((first, after)) = gap(e.inside, z.size) else { return [rest] }
+    let out: Vec<Span> = []
+    let start = start_of(file, z, to).len()
+    if start < first {
+        out.push(Span { from: to, to: std.num.min(from, std.num.max(z.at + first + first / 64, to) + FIRST_LOOK) })
+    }
+    if e.sure > after {
+        // Going by how well the part that's here was squeezed. Most of a long way comes first, because that
+        // says how the rest was.
+        let short = (e.sure - after).to_f64() * (end - from).to_f64() / (e.bytes.len() - WINDOW).to_f64()
+        let more = if short > 8.0 * LAST_LOOK.to_f64() { (short * 0.9).to_u64() } else { (short * 1.03).to_u64() + 131_072 }
+        if more + LAST_LOOK >= from - to { return [rest] }
+        out.push(Span { from: from - more, to: from })
+    }
+    out
+}
+
+/// Where the list that's left out starts, and where the file after it does.
+fn gap(inside: [Zipped], size: u64) -> Option<(u64, u64)> {
+    let .Some(i) = inside.find_index({ z => z.path == LEFT_OUT }) else { return .None }
+    let after = size
+    for z in inside { if z.at > inside[i].at { after = std.num.min(after, z.at) } }
+    // The zip's own directory comes last, and `ending` has read that already.
+    .Some((inside[i].at, after))
+}
+
+fn holds(have: [Span], s: Span) -> bool { reached(have, s.from) >= s.to }
+
+/// How far the bytes from `at` on go without a break.
+fn reached(have: [Span], at: u64) -> u64 {
+    let to = at
+    loop {
+        let .Some(i) = have.find_index({ s => s.from <= to && s.to > to }) else { return to }
+        to = have[i].to
+    }
+}
+
+/// How far back the bytes before `end` go without a break.
+fn reached_back(have: [Span], end: u64) -> u64 {
+    let from = end
+    loop {
+        let .Some(i) = have.find_index({ s => s.from < from && s.to >= from }) else { return from }
+        from = have[i].from
+    }
+}
+
+/// The start of a folder's zip, from what is here of it up to `to`.
+fn start_of(file: std.os.Fd, z: Zipped, to: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let out: Vec<u8> = []
+    // Whatever is wrong with it shows when a table in it is read.
+    let _ = middle(file, z, z.at, to, .None, std.u64.MAX, mut out)
+    out
+}
+
+/// The end of a folder's zip, from what is here of it after `from`. `.None` when there's nowhere to start.
+fn ending(file: std.os.Fd, z: Zipped, from: u64) -> Option<Ending> needs { std.sys.Fs } {
+    let end = z.at + z.packed
+    let look = std.sys.Fs.read_exact_at(file, from, std.num.min(SEARCH, end - from)) catch { std.sys.IoError { .. } => return .None }
+    for i in 0..look.len() {
+        if from > z.at && !starts_block(look.view_of()[i..]) { continue }
+        // Two made-up windows give the same bytes from where neither matters any more. Then neither can matter again.
+        let (a, b): (Vec<u8>, Vec<u8>) = ([], [])
+        if !middle(file, z, from + i, end, .Some(0), LAST_LOOK, mut a) || !middle(file, z, from + i, end, .Some(255), LAST_LOOK, mut b) { continue }
+        let (same, at) = (0u64, WINDOW)
+        while at < std.num.min(a.len(), b.len()) && same < WINDOW {
+            same = if a[at] == b[at] { same + 1 } else { 0 }
+            at += 1
+        }
+        if same < WINDOW && from > z.at { continue }
+        let bytes = Vec.with_capacity<u8>(a.len())
+        if !middle(file, z, from + i, end, .Some(0), std.u64.MAX, mut bytes) { continue }
+        if bytes.len() > z.size + WINDOW { continue }
+        // The directory says where each file is, so it can only be read when this really is the end of the zip.
+        let tail = bytes.len() - std.num.min(bytes.len() - WINDOW, DIRECTORY)
+        let .Some(inside) = directory(bytes.view_of()[tail..], z.size, 64, 2_048 * MIB) else { continue }
+        return .Some(Ending { sure: z.size + at - same - bytes.len(), bytes, inside })
+    }
+    .None
+}
+
+/// Whether a block of a deflated file could start with these bytes: one that isn't compressed, or one
+/// that begins with a sound code for its codes. Few other bytes look like either.
+fn starts_block(b: [u8]) -> bool {
+    if b.len() < 10 { return false }
+    if b[0] == 0 { return std.bytes.load_u16_le(b, 1) ^ 0xffff == std.bytes.load_u16_le(b, 3) }
+    let bits = std.bytes.load_u64_le(b, 0)
+    if bits & 7 != 4 || bits >> 3 & 31 > 29 || bits >> 8 & 31 > 29 { return false }
+    let full: u64 = 0
+    for i in 0..(bits >> 13 & 15) + 4 {
+        let at = 17 + 3 * i
+        let length = std.bytes.load_u16_le(b, std.num.min(at / 8, 8)).to_u64() >> (at - 8 * std.num.min(at / 8, 8)) & 7
+        if length > 0 { full += 128 >> length }
+    }
+    full == 128
+}
+
+/// Unpacks part of a deflated file from the start of a block, until there are `most` bytes. A window of
+/// one byte repeated stands in for what came before, and goes first in `out`. Returns false when this
+/// isn't the start of a block after all. Nothing here checks a sum, but each table's own is checked later.
+fn middle(file: std.os.Fd, z: Zipped, from: u64, to: u64, window: Option<u8>, most: u64, mut out: Vec<u8>) -> bool needs { std.sys.Fs } {
+    let u = Unpacking.new(z)
+    u.gzip = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: z.size + WINDOW })
+    try {
+        let _ = u.push(GZIP, mut out)?
+        if window is .Some(c) {
+            u.stored(WINDOW, false, mut out)?
+            let _ = u.push(Vec.filled(WINDOW, c), mut out)?
+        }
+        let at = from
+        while out.len() < most && at < to {
+            let piece = std.sys.Fs.read_exact_at(file, at, std.num.min(PIECE, to - at))?
+            at += piece.len()
+            let _ = u.push(piece, mut out)?
+        }
+        while out.len() < most { let _ = u.gzip.finish_bounded(STEP, mut out)? }
+        true
+    } catch {
+        // gzip's own ending is missing, which is all that can be wrong after the last block.
+        std.compress.gzip.Error.Truncated => true
+        std.compress.gzip.Error.BadMagic | std.compress.gzip.Error.Corrupt | std.compress.gzip.Error.ChecksumMismatch | std.compress.gzip.Error.OutputTooLarge | std.sys.IoError { .. } => false
+    }
+}

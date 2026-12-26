@@ -16,16 +16,18 @@ SWAN_ST = (-37.8254, 144.9964)
 
 @pytest.fixture
 def ask(tmp_path):
-    """Asks one question about the invented timetable, with these live feeds, and gives back the lines of the answer."""
+    """Asks one question about the invented timetable, with these live feeds, and gives back the lines of the answer. An `old` one lends its lines on a map."""
 
-    def ask(kind, question, now, live=None, change=lambda mode, files: None):
+    def ask(kind, question, now, live=None, change=lambda mode, files: None, old=None):
         (tmp_path / "feed.zip").write_bytes(world.timetable(change))
+        if old:
+            (tmp_path / "old.zip").write_bytes(world.timetable(old))
         for network in world.NETWORKS if live else ():
             for feed in ("trip-updates", "service-alerts"):
                 (tmp_path / f"{network}-{feed}.pb").write_bytes(live.feed(network, feed))
         (tmp_path / "questions").write_text(question.format(now=int(now.timestamp()), folder=tmp_path) + "\n")
         program = pathlib.Path(os.environ.get("PLANCHECK", pathlib.Path(__file__).parent.parent / "build/plancheck"))
-        ran = subprocess.run([program, tmp_path / "feed.zip", tmp_path / "questions"], capture_output=True, text=True, timeout=60)
+        ran = subprocess.run([program, tmp_path / "feed.zip", tmp_path / "questions", *([tmp_path / "old.zip"] if old else [])], capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, ran.stderr
         return ran.stdout.split(f"{kind}\n")[1].splitlines()
 
@@ -273,13 +275,14 @@ CHURCH_ST = {"2315": (-37.8101, 144.9986), "2321": (-37.8183, 144.9977), "2325":
 def track(ask):
     """A ride on the 78 on a map: the whole line, and the part between two stops."""
 
-    def track(points, on, off, trip="03-78--1-S-0808", live=None):
+    def track(points, on, off, trip="03-78--1-S-0808", live=None, now=None):
+        """With a change for `now`, the line is only in an older timetable."""
         def draw(mode, files):
             if mode == world.TRAM:
                 files["trips.txt"] = files["trips.txt"].replace('"03-78--1-S-0508",""', '"03-78--1-S-0508","78.R"')
                 files["shapes.txt"] = world.table("shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", [("other", -37.9, 145.1, 1), ("other", -37.8, 145.1, 2), *(("78.R", *p, n) for n, p in points)])
 
-        lines = ask("track", f"track 3:{trip} {on} {off} {{folder}}", NOW, live, draw)
+        lines = ask("track", f"track 3:{trip} {on} {off} {{folder}}", NOW, live, *((now, draw) if now else (draw,)))
         return [[tuple(float(x) for x in p.split(",")) for p in line.split(" ")[1:]] for line in lines[:2]]
 
     return track
@@ -351,3 +354,56 @@ def test_a_tram_that_only_the_live_feed_has(track):
     live, extra = world.Live(int(NOW.timestamp())), "vic:03078:_:R:aus._78_7001_20261224"
     live.extra("tram", extra, NOW, [("2321", 8 * 60 + 15, 0), ("2325", 8 * 60 + 19, 0)])
     assert track(STREET, 0, 1, extra, live) == track(STREET, 1, 2)
+
+
+def leave_out(*unwanted):
+    """Takes the calls at these stops out of the 78."""
+    def change(mode, files):
+        if mode == world.TRAM:
+            files["stop_times.txt"] = "".join(row for row in files["stop_times.txt"].splitlines(True) if not (row.startswith('"03-78-') and any(f'"{s}"' in row for s in unwanted)))
+
+    return change
+
+
+def test_a_line_from_an_older_timetable(track):
+    """Phones fetch the timetable without its lines, and keep the ones they had."""
+    assert track(STREET, 0, 2, now=leave_out()) == track(STREET, 0, 2)
+
+
+def test_a_new_way_of_going_takes_its_part_of_an_older_line(track):
+    """The 78 now ends at the second stop, or starts there, or runs express past it."""
+    whole, ride = track(STREET, 0, 1, now=leave_out("2325"))
+    assert close(whole[0], ride[0], 3) and close(whole[-1], ride[-1], 3) and close(ride[0], CHURCH_ST["2315"], 12) and close(ride[-1], CHURCH_ST["2321"], 12)
+    whole, ride = track(STREET, 0, 1, now=leave_out("2315"))
+    assert close(whole[0], ride[0], 3) and close(whole[-1], ride[-1], 3) and close(ride[0], CHURCH_ST["2321"], 12) and close(ride[-1], CHURCH_ST["2325"], 12) and len(ride) > 2
+    assert track(STREET, 0, 1, now=leave_out("2321")) == track(STREET, 0, 2)
+
+
+def test_the_same_way_of_going_lends_its_line_first(ask):
+    """The older timetable had an express 78 too, which goes round by another street."""
+    def older(mode, files):
+        if mode == world.TRAM:
+            files["stop_times.txt"] = "".join(row for row in files["stop_times.txt"].splitlines(True) if not (row.startswith('"03-78--1-S-0523"') and '"2321"' in row))
+            files["trips.txt"] = files["trips.txt"].replace('"03-78--1-S-0508",""', '"03-78--1-S-0508","all"').replace('"03-78--1-S-0523",""', '"03-78--1-S-0523","express"')
+            ends = CHURCH_ST["2315"], CHURCH_ST["2325"]
+            files["shapes.txt"] = world.table("shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", [(name, *p, n) for name, bend in (("all", (-37.8183, 144.9977)), ("express", (-37.82, 145.01))) for n, p in enumerate((ends[0], bend, ends[1]))])
+
+    whole = ask("track", "track 3:03-78--1-S-0808 0 1 {folder}", NOW, None, leave_out("2321"), older)[0]
+    assert " -37.82,145.01 " in whole
+
+
+@pytest.mark.parametrize("bus", [False, True])
+def test_a_replacement_bus_never_takes_the_line_of_a_train(ask, bus):
+    """Both call at the same stations, and only the train goes along the railway."""
+    def railway(mode, files):
+        if mode == world.METRO:
+            files["trips.txt"] = files["trips.txt"].replace('"02-GWY--1-D-0500",""', '"02-GWY--1-D-0500","G"')
+            files["shapes.txt"] = world.table("shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", [("G", -37.8183, 144.9671, 1), ("G", -37.8400, 145.0600, 2), ("G", -37.8794, 145.1620, 3)])
+
+    def works(mode, files):
+        if mode == world.METRO and bus:
+            files["trips.txt"] = "".join(row.replace('"vic-02-GWY"', '"vic-02-GWY-R"') if '"02-GWY--1-D' in row else row for row in files["trips.txt"].splitlines(True))
+            del files["transfers.txt"]
+
+    whole = ask("track", "track 2:02-GWY--1-D-0800 0 3 {folder}", NOW, None, works, railway)[0]
+    assert (" -37.84,145.06" in whole) == (not bus)

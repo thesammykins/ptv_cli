@@ -25,14 +25,20 @@ pub fn track(t: ptv.pack.Timetable, trip: u64, on: u64, off: u64) -> Track {
             let passes = along(whole, stops)
             let (first, last) = (passes[from], passes[to])
             if std.num.max(first.metres, last.metres) <= ASTRAY {
-                let ride: Vec<ptv.pack.Point> = [first.at(whole)]
-                for i in first.piece + 1..=last.piece { ride.push(whole[i]) }
-                ride.push(last.at(whole))
+                let ride = between(whole, first, last)
                 return Track { whole, ride }
             }
         }
     }
     Track { whole: straight(t.net, calls), ride: straight(t.net, calls.view_of()[on..=off]) }
+}
+
+/// The part of a line from one place on it to another.
+fn between(line: [ptv.pack.Point], first: Pass, last: Pass) -> Vec<ptv.pack.Point> {
+    let out: Vec<ptv.pack.Point> = [first.at(line)]
+    for i in first.piece + 1..=last.piece { out.push(line[i]) }
+    out.push(last.at(line))
+    out
 }
 
 fn straight(t: ptv.pack.Network, stops: [u64]) -> Vec<ptv.pack.Point> { [at for s in stops if t.stops[s].at is .Some(at)] }
@@ -55,6 +61,72 @@ fn same_way(t: ptv.pack.Timetable, own: u64, calls: [u64]) -> Option<(u64, u64, 
         if met == calls.len() { return .Some((p, first, last)) }
     }
     .None
+}
+
+/// Gives each pattern without a line on a map the one it had in another timetable, for a timetable made
+/// without the lines that PTV publishes. A pattern that's new takes its part of the line of the shortest
+/// other one that makes all of its calls in order.
+pub fn trace(mut t: ptv.pack.Timetable, old: ptv.pack.Timetable) {
+    let ids: Map<str, u64> = Map.new()
+    for i in 0..old.net.stops.len() { ids.insert(old.net.stops[i].id.clone(), i) }
+    // The platforms of a station count as one place, by the other timetable's number for it.
+    let places: Vec<Option<u64>> = []
+    for i in 0..t.net.stops.len() {
+        let own = ids.lookup(t.net.stops[i].id)
+        let known = if own is .Some(_) { own } else { ids.lookup(t.net.stops[listed(t.net, i)].id) }
+        places.push(if known is .Some(n) { .Some(listed(old.net, n)) } else { .None })
+    }
+    let calling: Vec<Vec<u64>> = [[] for _ in old.net.stops]
+    let calls: Vec<Vec<u64>> = []
+    for p in 0..old.pattern_route.len() {
+        calls.push([listed(old.net, s) for s in stops_of(old, p)])
+        if old.track_from[p] == old.track_from[p + 1] { continue }
+        for s in calls[p] { if calling[s].is_empty() || calling[s][calling[s].len() - 1] != p { calling[s].push(p) } }
+    }
+    let (track_from, tracks): (Vec<u32>, Vec<u8>) = ([0], [])
+    for p in 0..t.pattern_route.len() {
+        let stops: Vec<Option<u64>> = [places[s] for s in stops_of(t, p)]
+        let route = t.net.routes[t.pattern_route[p].to_u64()]
+        if t.track_from[p] < t.track_from[p + 1] {
+            for i in t.track_from[p].to_u64()..t.track_from[p + 1].to_u64() { tracks.push(t.tracks[i]) }
+        } else if lender(old, calling, calls, route, stops) is .Some((q, first, last)) {
+            if last - first + 1 == calls[q].len() {
+                for i in old.track_from[q].to_u64()..old.track_from[q + 1].to_u64() { tracks.push(old.tracks[i]) }
+            } else {
+                let whole = old.track(q)
+                if whole.len() > 1 {
+                    let places: Vec<Option<ptv.pack.Point>> = [old.net.stops[s].at for s in stops_of(old, q)]
+                    let passes = along(whole, places)
+                    for c in ptv.pack.steps(between(whole, passes[first], passes[last])) { tracks.push(c) }
+                }
+            }
+        }
+        track_from.push(tracks.len().to_u32())
+    }
+    t.track_from = move track_from
+    t.tracks = move tracks
+}
+
+/// The pattern of another timetable to take a line from, with where the first and last of these stops come
+/// in it. `calling` has the patterns that stop at each place.
+fn lender(old: ptv.pack.Timetable, calling: [Vec<u64>], calls: [Vec<u64>], route: ptv.pack.Route, stops: [Option<u64>]) -> Option<(u64, u64, u64)> {
+    let .Some(start) = stops[0] else { return .None }
+    let best: Option<(u64, u64, u64)> = .None
+    for q in calling[start] {
+        let its = old.net.routes[old.pattern_route[q].to_u64()]
+        // Replacement buses call at the same stations as the trains, and go by road.
+        if its.mode != route.mode || is_replacement(its) != is_replacement(route) || calls[q].len() < stops.len() { continue }
+        if best is .Some((b, _, _)) && (calls[b].len() < calls[q].len() || (calls[b].len() == calls[q].len() && its.id != route.id)) { continue }
+        let (met, first, last): (u64, u64, u64) = (0, 0, 0)
+        for i in 0..calls[q].len() {
+            if met == stops.len() || stops[met] != .Some(calls[q][i]) { continue }
+            if met == 0 { first = i }
+            last = i
+            met += 1
+        }
+        if met == stops.len() { best = .Some((q, first, last)) }
+    }
+    best
 }
 
 /// Where a line passes a stop.

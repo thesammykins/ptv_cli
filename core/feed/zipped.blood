@@ -121,6 +121,8 @@ struct Unpacking {
 
 /// The most compressed bytes to push at once. A stored block in gzip can't be longer.
 const PIECE: u64 = 65_535
+/// What every gzip file starts with.
+const GZIP: [u8; 10] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
 /// The most unpacked bytes to take at once.
 const STEP: u64 = 1_048_576
 
@@ -135,8 +137,7 @@ fn Unpacking.next(mut u: Unpacking, piece: [u8], mut out: Vec<u8>) -> bool fails
     let nothing: [u8; 0] = []
     if u.push(nothing, mut out)? > 0 { return true }
     if u.at == 0 && !u.closed {
-        let header: [u8; 10] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
-        let _ = u.push(header, mut out)?
+        let _ = u.push(GZIP, mut out)?
     }
     if u.at < u.packed {
         let n = std.num.min(PIECE, piece.len())
