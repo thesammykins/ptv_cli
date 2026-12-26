@@ -9,6 +9,7 @@ dependencies = [
     "pyte==0.8.2",
     "pytest==9.2.0",
     "pytest-xdist==3.9.0",
+    "qrcode==8.2",
     "syrupy==7.0.4",
 ]
 

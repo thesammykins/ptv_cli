@@ -23,6 +23,7 @@ Commands:
   bus                Bus route info, stops, departures and disruptions
   vline              V/Line route info, stops, departures and disruptions
   gtfs               Manage the local GTFS dataset used for journey planning
+  server             Host live times, notices and the timetable for the Android app
   auth               Manage and verify API credentials
   completion         Print the completion script for bash, zsh or fish
   version            Print version and build information
@@ -473,6 +474,42 @@ Options:
       --notices            list notices about stations and stops, such as car park closures
       --allow-conditional  allow stops where you have to phone ahead or signal the driver
   -h, --help               Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv server --help
+
+Host live times, notices and the timetable for the Android app
+
+Usage: ptv server <COMMAND>
+
+Commands:
+  run     Share live times, notices and the timetable with the phones you invite
+  invite  Let one more phone join
+  phones  List the phones that have joined
+  remove  Stop a phone from using this server
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+      --json             output normalized JSON
+      --limit <INT>      limit number of displayed results (0 = API default) [default: 0]
+      --no-update-check  skip the live GTFS upstream update check
+      --env-file <FILE>  explicit dotenv file to load (not read by default)
+
+$ ptv server run --help
+
+Share live times, notices and the timetable with the phones you invite
+
+Usage: ptv server run
+
+Options:
+  -h, --help  Print help
 
 Global Options:
       --json             output normalized JSON

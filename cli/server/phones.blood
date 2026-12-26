@@ -1,0 +1,149 @@
+namespace ptvcli
+
+/// The phones that have joined, as they're kept on disk.
+@derive(std.Json)
+struct Phones {
+    /// The number that the next phone gets.
+    next: u64 = 1
+    all: Vec<Phone> = []
+}
+
+@derive(std.Json)
+struct Phone {
+    number: u64
+    /// What the phone calls itself, such as `Pixel 9`.
+    name: str
+    /// The SHA-256 of its key. The key itself is only on the phone.
+    key_hash: str
+    /// The day that it joined, in Melbourne, such as `2026-12-26`.
+    joined: str
+    /// The day that it last asked for something.
+    last_seen: str
+}
+
+/// Lets one more phone join.
+struct Invitation {
+    code: str
+    /// The first one lasts until somebody uses it, because setting up a proxy takes a while.
+    until: Option<i64>
+}
+
+const INVITATION_SECONDS: i64 = 600
+const MOST_INVITATIONS: u64 = 20
+const MOST_PHONES: u64 = 100
+
+/// Who may ask for what. A web server's handler can't reach the disk or make random numbers, so
+/// `turn` does both for it between questions.
+struct Door {
+    path: str
+    phones: Phones
+    invitations: Vec<Invitation>
+    /// The hash of the key that lets commands on this computer manage phones.
+    host: str
+    /// Random bytes for the next keys and codes.
+    spare: Vec<Vec<u8>>
+    /// Whether `phones` has changed since it was written.
+    changed: bool
+    /// Whether the last write worked. Nobody can join while it hasn't, or a restart would forget them.
+    saved: bool
+}
+
+@derive(Copy, Eq)
+enum Visitor { Host, Phone(u64) }
+
+const SPARES: u64 = 16
+
+fn Door.open(dir: str, port: u16) -> Door needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let path = std.path.join(dir, "phones.json")
+    let phones = if std.sys.Fs.exists(path) ?? false {
+        let text = std.sys.Fs.read_text(path) catch { _ => fail Failed { why: "couldn't read $path" } }
+        // Starting again without them would lock out every phone, so somebody has to look at this.
+        std.json.decode<Phones>(text) catch { std.json.Bad { .. } => fail Failed { why: "$path is damaged; delete it to start again, and add every phone again" } }
+    } else { Phones {} }
+    let key = hex(random(32)?)
+    write_private(host_key_path(dir), "$port $key")?
+    let d = Door { path, phones, invitations: [], host: hash(key), spare: [], changed: true, saved: true }
+    d.turn()
+    if !d.saved { fail Failed { why: "couldn't write to $dir" } }
+    d
+}
+
+fn host_key_path(dir: str) -> str { std.path.join(dir, "server.key") }
+
+/// Writes a file that only this user can read.
+fn write_private(path: str, text: str) needs { std.sys.Fs } fails { Failed } {
+    let unwritten = "couldn't write $path"
+    let f = std.sys.AtomicFile.create(path, 0o600) catch { std.sys.IoError { .. } => fail Failed { why: unwritten } }
+    let wrote = try { f.write_all(text)?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        std.sys.AtomicFile.abort(move f)
+        fail Failed { why: unwritten }
+    }
+    std.sys.AtomicFile.commit(move f) catch { std.sys.IoError { .. } => fail Failed { why: unwritten } }
+}
+
+fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Failed } {
+    std.sys.Random.bytes(n) catch { _ => fail Failed { why: "this computer has no random numbers to make a key from" } }
+}
+
+fn hex(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in bytes { out.push_hex(b.to_u64(), 2, .Lower) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn hash(key: str) -> str { hex(std.crypto.sha256(key)) }
+
+/// Writes down who has joined, and gets random bytes ready.
+fn Door.turn(mut d: Door) needs { std.sys.Fs, std.sys.Random } {
+    while d.spare.len() < SPARES { d.spare.push(random(32) catch { Failed { .. } => break }) }
+    if !d.changed { return () }
+    d.saved = try { write_private(d.path, std.json.encode(d.phones))?; true } catch { Failed { .. } => false }
+    d.changed = !d.saved
+}
+
+fn Door.visitor(d: Door, key: str) -> Option<Visitor> {
+    let given = hash(key)
+    if std.crypto.ct_eq(given, d.host) { return .Some(.Host) }
+    for i in 0..d.phones.all.len() { if std.crypto.ct_eq(given, d.phones.all[i].key_hash) { return .Some(.Phone(i)) } }
+    .None
+}
+
+/// Notes the day that a phone last asked for something.
+fn Door.see(mut d: Door, i: u64, today: str) {
+    if d.phones.all[i].last_seen == today { return () }
+    d.phones.all[i].last_seen = today.clone()
+    d.changed = true
+}
+
+/// A code that lets one more phone join, or `.None` when there are too many already.
+fn Door.invite(mut d: Door, at: i64, first: bool) -> Option<str> {
+    d.invitations.retain({ i => !i.is_over(at) })
+    if d.invitations.len() >= MOST_INVITATIONS { return .None }
+    let bytes = d.spare.pop() catch { std.NotFound { .. } => return .None }
+    let code = std.enc.base32_str(bytes[..15], .StandardNoPad)
+    d.invitations.push(Invitation { code: code.clone(), until: if first { .None } else { .Some(at + INVITATION_SECONDS) } })
+    .Some(code)
+}
+
+fn Invitation.is_over(i: Invitation, at: i64) -> bool { if i.until is .Some(end) { at >= end } else { false } }
+
+/// Lets a phone in, and gives it a key. The invitation is spent.
+fn Door.join(mut d: Door, code: str, name: str, at: i64, today: str) -> Result<str, u16> {
+    let .Some(i) = d.invitations.find_index({ x => std.crypto.ct_eq(x.code, code) && !x.is_over(at) }) else { return .Err(410) }
+    if !d.saved || d.phones.all.len() >= MOST_PHONES { return .Err(503) }
+    let bytes = d.spare.pop() catch { std.NotFound { .. } => return .Err(503) }
+    let _ = d.invitations.try_remove(i)
+    let key = hex(bytes)
+    let shown = tidy(clean(name))
+    let end = shown.floor_char_boundary(std.num.min(shown.len(), 40))
+    d.phones.all.push(Phone { number: d.phones.next, name: if end == 0 { "Phone" } else { "${shown[..end]}" }, key_hash: hash(key), joined: today.clone(), last_seen: today.clone() })
+    d.phones.next += 1
+    d.changed = true
+    .Ok(key)
+}
+
+fn Door.leave(mut d: Door, i: u64) {
+    let _ = d.phones.all.try_remove(i)
+    d.changed = true
+}

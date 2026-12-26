@@ -4,5 +4,7 @@ Package {
     deps: [
         Dep { name: "ptv", source: .Path { path: "../core" }, caps: [.Fs] }
         Dep { name: "time", source: .Blood, caps: [.Fs] }
+        // Only `ptv server` listens. Everything that `ptv` asks other websites goes through curl.
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

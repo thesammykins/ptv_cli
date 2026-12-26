@@ -125,6 +125,7 @@ ptv fare         Estimate a myki fare by zone
 ptv outlets      List places that sell myki
 ptv gtfs         Download the timetable and check how old it is
 ptv auth         Store and test keys
+ptv server       Host live times and the timetable for the Android app
 ptv completion   Print completions for bash, zsh or fish
 ptv version      Print the version
 ```
@@ -223,6 +224,11 @@ stays. A date outside the timetable gets an error that says so.
 
 `PTV_DATA_DIR` changes the folder, and `PTV_GTFS_STALE_DAYS` changes how many
 days pass before `ptv` calls the timetable old (7).
+
+## Hosting a server
+
+`ptv server run` lets one computer at home ask PTV for every phone in the household, so
+nobody else needs a key. The app works without one. [How to set it up](docs/server.md).
 
 ## JSON
 

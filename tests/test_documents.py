@@ -80,7 +80,7 @@ def test_json(morning, same_json, name):
 
 
 HELP = ["", "lines", "stops near", "stops on", "search", "outlets", "station", "timetable", "trip", "next", "track", "vehicle", "disruptions", "fare", "train", "train next",
-        "gtfs", "gtfs update", "gtfs check", "gtfs realtime", "auth", "auth opendata", "plan"]
+        "gtfs", "gtfs update", "gtfs check", "gtfs realtime", "auth", "auth opendata", "plan", "server", "server run"]
 
 
 def test_help(bare, same_text):

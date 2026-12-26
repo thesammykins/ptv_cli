@@ -81,3 +81,15 @@ test "damage never crashes the reader" (seed: u64) {
         assert trips <= hurt.len()
     }
 }
+
+test "a bus trip and its route name the same line" {
+    let same: [(str, str, str); 4] = [
+        ("21-736--1-MF1-79", "21-736-aus-1", "736")
+        ("vic:19736:_:R:aus._736_21-736--1-Sun1-16356_20261226", "21-736-aus-1", "736")
+        ("45-B50--1-MF3-2", "45-B50-aus-1", "B50")
+        ("21-695-F--1-Sat1-10", "21-695-F-aus-1", "695-F")
+    ]
+    for (trip, route, line) in same { assert line_of_trip(trip) == .Some(line.clone()) && line_of_route(route) == .Some(line.clone()) }
+    for trip in ["", "--", "21-", "-", "21--1", "1.T0.6-13-vpt-1.1.H", "21-695-F-1-Sat1-10", "vic:19736:_:R:aus", "vic:19736:_:R:aus._736"] { assert line_of_trip(trip) is .None }
+    assert line_of_route("aus:vic:vic-02-FKN:") is .None
+}

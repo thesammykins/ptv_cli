@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `ptv server run` shares live times, notices and the timetable with the phones you
+  invite, using your PTV keys. It's for people who host things at home and want the
+  Android app to work for the household without a key on each phone. `ptv server
+  invite`, `phones` and `remove` say who can use it. [How to set it up](docs/server.md).
+
 ## 1.1.1
 
 ### Fixed

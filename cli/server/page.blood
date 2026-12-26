@@ -1,0 +1,29 @@
+namespace ptvcli
+
+/// What a phone's browser shows after it scans an invitation. The code comes after the `#`, which
+/// browsers keep to themselves, so no proxy writes it in a log.
+const JOIN_PAGE: [str; 20] = [
+    "<!doctype html>"
+    "<html lang='en'>"
+    "<meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width'>"
+    "<title>Join</title>"
+    "<style>"
+    ":root { color-scheme: light dark }"
+    "body { font: 400 17px/1.4 system-ui, sans-serif; margin: 0; min-height: 100svh; display: grid; place-content: center; gap: 28px; padding: 24px; box-sizing: border-box; text-align: center }"
+    "h1 { font-size: 26px; font-weight: 500; margin: 0; overflow-wrap: anywhere }"
+    "a { background: light-dark(#1b1b1f, #e4e1e6); color: light-dark(#fff, #1b1b1f); border-radius: 28px; padding: 17px 32px; text-decoration: none; font-weight: 500 }"
+    "a:focus-visible { outline: 3px solid Highlight; outline-offset: 3px }"
+    "</style>"
+    "<h1></h1>"
+    "<a>Open in PTV</a>"
+    "<script>"
+    "document.title = document.querySelector('h1').textContent = 'Join ' + location.host"
+    "document.querySelector('a').href = 'intent://' + location.host + '/join?code=' + encodeURIComponent(location.hash.slice(1)) + '#Intent;scheme=ptv;package=com.sammykins.ptv;end'"
+    "</script>"
+    "</html>"
+    ""
+]
+
+/// Nothing on the page comes from anywhere else, and nothing else can put it in a frame.
+const JOIN_HEADERS: str = "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: no-referrer\r\nX-Robots-Tag: noindex\r\n"

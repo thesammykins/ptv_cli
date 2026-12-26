@@ -1,0 +1,324 @@
+"""`ptv server`: who may join, what phones get, and how often PTV is asked."""
+
+import datetime as dt
+import gzip
+import http.client
+import json
+import re
+import signal
+import socket
+import subprocess
+import time
+
+import pytest
+import qrcode
+from google.transit import gtfs_realtime_pb2 as gtfs_rt
+from qrcode.util import MODE_8BIT_BYTE, QRData
+
+from server import SECRETS
+
+PUBLIC = "https://ptv.example.com"
+
+
+class Host:
+    """A running server and the computer that it's on."""
+
+    def __init__(self, ptv, **settings):
+        self.ptv, self.clock = ptv, ptv.home / "clock"
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        ptv.env |= {"PUBLIC_URL": PUBLIC, "PORT": str(self.port), **settings}
+        self.later(0)
+        env = {k: v for k, v in ptv.environment().items() if k != "FAKETIME"} | {"FAKETIME_TIMESTAMP_FILE": str(self.clock)}
+        self.log = (ptv.home / "log").open("w+")
+        self.process = subprocess.Popen([ptv.program, "server", "run"], env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        until(lambda: self.process.poll() is not None or self.is_up())
+
+    def later(self, seconds):
+        """Moves the wall clock."""
+        # The fake clock ends a program that reads this file while it's empty, so it never is.
+        new = self.clock.with_suffix(".new")
+        new.write_text((self.ptv.now + dt.timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S"))
+        new.replace(self.clock)
+
+    def is_up(self):
+        try:
+            return self.ask("GET", "/health")[0] == 200
+        except OSError:
+            return False
+
+    def ask(self, method, path, key=None, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            c.request(method, path, json.dumps(body) if isinstance(body, dict) else body, {**({"Authorization": f"Bearer {key}"} if key else {}), **headers})
+            r = c.getresponse()
+            return r.status, dict(r.getheaders()), r.read()
+        finally:
+            c.close()
+
+    def get(self, path, key, **headers):
+        """Asks as the app does: again, while the server is still asking PTV."""
+        answer = []
+        until(lambda: answer.append(self.ask("GET", path, key, **headers)) or answer[-1][0] != 202)
+        return answer[-1]
+
+    def invitation(self):
+        return self.ptv("server", "invite", "--json").json
+
+    def join(self, link=None, name="Pixel 9"):
+        code = (link or self.invitation()["link"]).split("#")[1]
+        status, _, body = self.ask("POST", "/v1/phones", body={"code": code, "name": name})
+        return json.loads(body)["key"] if status == 200 else status
+
+    def printed(self):
+        self.log.flush()
+        return (self.ptv.home / "log").read_text()
+
+    def stop(self):
+        self.process.send_signal(signal.SIGTERM)
+        assert self.process.wait(10) == 0, self.printed()[-2000:]
+        said = self.printed()
+        for secret in (*SECRETS, "signature="):
+            assert secret not in said
+
+
+def until(true, seconds=10):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def host(live):
+    h = Host(live)
+    yield h
+    h.stop()
+
+
+def asked(host, path):
+    return sum(p == path for _, p, _ in host.ptv.site.asked)
+
+
+def test_the_first_phone(live):
+    host = Host(live)
+    said = host.printed()
+    link = re.search(rf"{PUBLIC}/join#\w+", said)[0]
+    # The first invitation outlives the time it takes to set up a proxy.
+    host.later(3 * 86_400)
+    key = host.join(link)
+    assert json.loads(host.get("/v1/server", key)[2]) == {"live": True, "notices": True, "format": 7}
+    assert host.join(link) == 410
+    host.stop()
+    # A phone stays joined when the server starts again, and nobody new is let in.
+    host = Host(live)
+    assert "join#" not in host.printed()
+    assert host.get("/v1/server", key)[0] == 200
+    host.stop()
+
+
+def test_the_code_to_scan(host):
+    i = host.invitation()
+    assert i["seconds"] == 600 and re.fullmatch(rf"{PUBLIC}/join#[A-Z2-7]{{24}}", i["link"])
+    q = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, mask_pattern=0, border=0)
+    q.add_data(QRData(i["link"].encode(), mode=MODE_8BIT_BYTE))
+    q.make(fit=True)
+    assert i["qr"] == "".join("01"[bool(x)] for row in q.modules for x in row)
+    # The same squares on a terminal, inside a light edge.
+    side = len(q.modules)
+    drawn = [line for line in host.ptv("server", "invite").out.splitlines() if set(line) <= set("█▀▄ ") and line]
+    rows = [[c in light for c in line] for line in drawn for light in ("█▀", "█▄")][: side + 8]
+    assert all(all(row) for row in rows[:4] + rows[-4:]) and [len(row) for row in rows] == [side + 8] * (side + 8)
+
+
+def test_an_invitation_works_once_and_not_for_long(host):
+    used, late, other = (host.invitation()["link"] for _ in range(3))
+    assert len({used, late, other}) == 3
+    assert len(host.join(used)) == 64 and host.join(used) == 410
+    host.later(599)
+    assert len(host.join(other)) == 64
+    host.later(600)
+    assert host.join(late) == 410
+    assert host.join(f"{PUBLIC}/join#") == 410
+    for body in (b"", b"{", b"[]", b'{"code": 5}', b'{"name": "x"}'):
+        assert host.ask("POST", "/v1/phones", body=body)[0] == 400
+    assert host.ask("POST", "/v1/phones", body=b"x" * 5000)[0] == 413
+
+
+def test_the_host_can_remove_a_phone(host):
+    first, second = host.join(name="Sam’s\x1b[31m phone"), host.join(name="x" * 200)
+    phones = host.ptv("server", "phones", "--json").json["phones"]
+    assert phones == [
+        {"number": 1, "name": "Sam’s[31m phone", "joined": "2026-12-24", "last_seen": "2026-12-24"},
+        {"number": 2, "name": "x" * 40, "joined": "2026-12-24", "last_seen": "2026-12-24"},
+    ]
+    host.later(86_400)
+    assert host.get("/v1/server", second)[0] == 200
+    assert [p["last_seen"] for p in host.ptv("server", "phones", "--json").json["phones"]] == ["2026-12-24", "2026-12-25"]
+    assert "Removed" in host.ptv("server", "remove", "1").out
+    assert host.ask("GET", "/v1/server", first)[0] == 401 and host.ask("GET", "/v1/server", second)[0] == 200
+    assert "no phone has the number 1" in host.ptv("server", "remove", "1", code=1).err
+    # A phone can leave by itself, and the next one doesn't get its number.
+    assert host.ask("DELETE", "/v1/phones/me", second)[0] == 204 and host.ask("GET", "/v1/server", second)[0] == 401
+    host.join()
+    assert [p["number"] for p in host.ptv("server", "phones", "--json").json["phones"]] == [3]
+    # Nothing on the disk opens the door.
+    kept = (host.ptv.data / "phones.json").read_text()
+    assert first not in kept and second not in kept
+    for name in ("phones.json", "server.key"):
+        assert (host.ptv.data / name).stat().st_mode & 0o077 == 0
+
+
+def test_strangers_get_nothing(host):
+    key = host.join()
+    for method, path in [("GET", p) for p in ("/v1/server", "/v1/timetable/7", "/v1/notices", "/v1/live/metro-trip-updates", "/v1/phones", "/", "/nothing")] + [("POST", "/v1/invitations"), ("DELETE", "/v1/phones/me"), ("DELETE", "/v1/phones/1")]:
+        for wrong in (None, "", "x", key[:-1], key + "0", key.upper()):
+            assert host.ask(method, path, wrong)[0] == 401, (method, path)
+    # A phone can add another, but only the host can see or remove them.
+    link = json.loads(host.ask("POST", "/v1/invitations", key)[2])["link"]
+    assert len(host.join(link)) == 64
+    assert host.ask("GET", "/v1/phones", key)[0] == host.ask("DELETE", "/v1/phones/1", key)[0] == 404
+    assert host.ask("GET", "/v1/live/../../etc/passwd", key)[0] == host.ask("GET", "/v1/live/", key)[0] == 404
+    assert not any(p.startswith("/realtime") or p.startswith("/v3") for _, p, _ in host.ptv.site.asked)
+
+
+def test_the_page_behind_the_code(host):
+    status, headers, body = host.ask("GET", "/join")
+    assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8" and "default-src 'none'" in headers["Content-Security-Policy"]
+    assert b"intent://" in body and b"Open in PTV" in body
+
+
+def bus(site, *trips):
+    for trip in trips:
+        update = gtfs_rt.TripUpdate()
+        update.trip.trip_id, update.trip.start_date = trip, "20261224"
+        update.stop_time_update.add(stop_sequence=1, stop_id="5001").departure.delay = 60
+        site.live.trips["bus"].append(update)
+
+
+def heard(body):
+    m = gtfs_rt.FeedMessage()
+    m.ParseFromString(body)
+    return m.header.timestamp, [e.trip_update.trip.trip_id for e in m.entity]
+
+
+NAMED = ["21-736--1-MF1-79", "vic:19736:_:R:aus._736_21-736--1-Sun1-16356_20261226", "14-73--1-MF1-1", "45-B50--1-MF3-2", "21-695-F--1-Sat1-10", "1.T0.6-13-vpt-1.1.H", "21-695-F-1-Sat1-10", ""]
+
+
+@pytest.mark.parametrize("lines, those", [
+    ("736", [0, 1, 5, 6, 7]), ("73", [2, 5, 6, 7]), ("B50,695-F", [3, 4, 5, 6, 7]), ("none", [5, 6, 7]), ("736,736", [0, 1, 5, 6, 7]), ("", range(8)), (None, range(8)),
+])
+def test_only_the_lines_a_phone_asks_for(host, lines, those):
+    # Trips that don't say their line stay, so that nobody misses one.
+    bus(host.ptv.site, *NAMED)
+    status, _, body = host.get("/v1/live/bus-trip-updates" + ("" if lines is None else f"?lines={lines}"), host.join())
+    assert status == 200 and heard(body) == (int(host.ptv.now.timestamp()) - 5, [NAMED[i] for i in those])
+
+
+def test_what_ptv_said(host):
+    key, site = host.join(), host.ptv.site
+    for number in range(5):
+        site.api.notice(number, "metro_bus", "Stop closed", "Planned Works", [13270])
+    status, headers, body = host.get("/v1/notices", key, **{"Accept-Encoding": "gzip"})
+    assert status == 200 and headers["Content-Encoding"] == "gzip"
+    assert [n["disruption_id"] for n in json.loads(gzip.decompress(body))["disruptions"]["metro_bus"]] == [0, 1, 2, 3, 4]
+    assert [q["route_types"] for _, p, q in site.asked if p == "/v3/disruptions"] == [["2", "3"]]
+    for network in ("metro", "tram", "bus", "vline"):
+        for kind in ("trip-updates", "vehicle-positions"):
+            assert host.get(f"/v1/live/{network}-{kind}", key)[::2] == (200, site.live.feed(network, kind))
+
+
+def test_ptv_is_asked_once_for_everybody(host):
+    keys = [host.join() for _ in range(3)]
+    path, began = "/realtime/v1/metro/trip-updates", time.monotonic()
+    while time.monotonic() - began < 29:
+        for key in keys:
+            assert host.get("/v1/live/metro-trip-updates", key)[0] == 200
+        time.sleep(0.2)
+    assert asked(host, path) == 1
+    until(lambda: asked(host, path) == 2, 5)
+
+
+def test_when_ptv_is_down(host):
+    key, site = host.join(), host.ptv.site
+    site.live.down.add("tram")
+    assert host.get("/v1/live/tram-trip-updates", key)[0] == 502 and host.get("/v1/live/metro-trip-updates", key)[0] == 200
+    # A failure isn't asked about again at once.
+    for _ in range(20):
+        assert host.ask("GET", "/v1/live/tram-trip-updates", key)[0] == 502
+    assert asked(host, "/realtime/v1/tram/trip-updates") == 1
+    assert host.printed().count("tram-trip-updates:") == 1
+
+
+@pytest.mark.parametrize("missing, offer, gone", [
+    (["PTV_OPENDATA_KEY_ID"], (False, True), "/v1/live/metro-trip-updates"), (["PTV_TIMETABLE_API_KEY"], (True, False), "/v1/notices"),
+])
+def test_without_a_key(live, missing, offer, gone):
+    for name in missing:
+        del live.env[name]
+    host = Host(live)
+    key = host.join()
+    page = json.loads(host.get("/v1/server", key)[2])
+    assert (page["live"], page["notices"]) == offer and host.ask("GET", gone, key)[0] == 404
+    assert missing[0] in host.printed()
+    host.stop()
+
+
+def test_the_timetable(host):
+    key = host.join()
+    number = json.loads(host.get("/v1/server", key)[2])["format"]
+    status, headers, body = host.ask("GET", f"/v1/timetable/{number}", key)
+    assert status == 200 and headers["Content-Encoding"] == "gzip" and gzip.decompress(body) == (host.ptv.data / "victoria.pack").read_bytes()
+    assert headers["ETag"] == '"feed-1"'
+    for tag in ('"feed-1"', 'W/"feed-1"'):
+        assert host.ask("GET", f"/v1/timetable/{number}", key, **{"If-None-Match": tag})[::2] == (304, b"")
+    assert host.ask("GET", f"/v1/timetable/{number}", key, **{"If-None-Match": '"feed-0"'})[0] == 200
+    assert host.ask("GET", f"/v1/timetable/{number + 1}", key)[0] == 404
+
+
+def test_the_server_makes_its_own_timetable(bare):
+    host = Host(bare.sign_in())
+    key = host.join()
+    until(lambda: "the timetable is ready" in host.printed(), 30)
+    assert host.ask("GET", "/v1/timetable/7", key)[0] == 200
+    host.stop()
+    # PTV's next one replaces it, and the old one is there until then.
+    bare.site.published = {"ETag": '"feed-2"', "Last-Modified": "Thu, 24 Dec 2026 04:22:45 GMT"}
+    bare.at(8, 2, bare.now.date().replace(day=25))
+    host = Host(bare)
+    until(lambda: host.ask("GET", "/v1/timetable/7", key)[1]["ETag"] == '"feed-2"', 30)
+    host.stop()
+
+
+def test_many_at_once_and_none_that_hang(host):
+    """Idle connections and broken questions don't keep anybody else waiting."""
+    key = host.join()
+    idle = [socket.create_connection(("127.0.0.1", host.port)) for _ in range(400)]
+    for n, s in enumerate(idle):
+        s.sendall((b"", b"GET /v1/server HTTP/1.1\r\n", b"\x00\xff\x16\x03", b"GET " + b"/" * 9000)[n % 4])
+    for _ in range(200):
+        assert host.ask("GET", "/v1/server", key)[0] == 200
+    for s in idle:
+        s.close()
+    assert host.ask("GET", "/v1/server", key)[0] == 200
+
+
+@pytest.mark.parametrize("settings, why", [
+    ({"PUBLIC_URL": ""}, "set PUBLIC_URL"), ({"PUBLIC_URL": "http://ptv.example.com"}, "must use https"), ({"PUBLIC_URL": "https://example.com/ptv"}, "only https:// and a name"),
+    ({"PORT": "0"}, "PORT must be"), ({"PORT": "x"}, "PORT must be"), ({"PORT": "70000"}, "PORT must be"),
+])
+def test_settings_that_wont_work(live, settings, why):
+    live.env |= {"PUBLIC_URL": PUBLIC, **settings}
+    assert why in live("server", "run", code=1).err
+
+
+def test_no_server_here(live):
+    for command in (["invite"], ["phones"], ["remove", "1"]):
+        assert "isn't running here" in live("server", *command, code=1).err
+
+
+def test_a_damaged_list_of_phones(live):
+    (live.data / "phones.json").write_text("{")
+    live.env["PUBLIC_URL"] = PUBLIC
+    assert "phones.json is damaged" in live("server", "run", code=1).err

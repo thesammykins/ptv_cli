@@ -13,7 +13,7 @@ cd tests && uv run --locked pytest -n auto --maxschedchunk 1
 ```
 
 You need Blood (`tools/install-blood.sh`), `faketime` and `uv`. The run takes
-about 90 seconds, and all but 10 seconds of it is `test_planner.py`.
+about 90 seconds, most of it in `test_planner.py`.
 
 | File | What it covers |
 | --- | --- |
@@ -28,6 +28,7 @@ about 90 seconds, and all but 10 seconds of it is `test_planner.py`.
 | `test_planner.py` | The planner against a search that tries every trip |
 | `test_nearby.py` | The lines near a point, a ride on a map, and other ways to go when a trip under way breaks, for the Android app |
 | `test_pieces.py` | Fetching only the parts of the published feed that a phone needs, for the Android app |
+| `test_server.py` | `ptv server`: who may join, what phones get, and how often PTV is asked |
 | `test_real.py` | The timetable published today, only with `--real` |
 
 `world.py` holds the invented timetable, live feeds and API. Its services are

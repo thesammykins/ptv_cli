@@ -24,6 +24,9 @@ pub struct UpdateArgs {
     /// Another command started this update, so nobody is reading its output.
     @cli.Command(hidden: true)
     background_worker: bool
+    /// Do nothing unless PTV has a newer timetable, or there's none here that this version can read.
+    @cli.Command(hidden: true)
+    only_newer: bool
 }
 
 @derive(std.Json)
@@ -174,6 +177,10 @@ fn gtfs_update(o: Options, how: UpdateArgs) needs { std.sys.Stdio, std.sys.Fs, s
     let dir = s.data_dir()?
     let url = s.feed_url()?
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } }
+    if how.only_newer && (try read_network(dir)) is .Ok(net) {
+        let r = check_feed(dir, url, net, .WhenDue(30))?
+        if !r.update_available || !r.update_error.is_empty() { return () }
+    }
     std.sys.Fs.with_lock(std.path.join(dir, ".update.lock"), .ExclusiveNonBlocking, { =>
         try {
             build_timetable(o, dir, url, how)?

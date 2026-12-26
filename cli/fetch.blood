@@ -22,6 +22,7 @@ struct Ask {
     url: str
     headers: Vec<str>
     seconds: u64
+    method: str = "GET"
 }
 
 fn fetch(ask: Ask) -> Answer needs { std.sys.Process } fails { Failed } {
@@ -50,6 +51,7 @@ fn fetched(asks: [Ask], ran: [Result<Ran, NoRun>]) -> Vec<Result<Answer, Failed>
 fn Ask.job(a: Ask) -> Job {
     let config = request(a.url, a.seconds)
     for h in a.headers { config.push("header = ${quoted(h)}\n") }
+    if a.method != "GET" { config.push("request = \"${a.method}\"\n") }
     config.push("compressed\nmax-filesize = ${64 * MEGABYTE}\nwrite-out = \"%{http_code}\"\n")
     curl_job(config, a.seconds)
 }

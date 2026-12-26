@@ -95,6 +95,10 @@ live feed calls by another name keeps the timetable's `trip_id`.
 | `gtfs check` | source-keyed freshness report; `--force` bypasses success throttling or failure backoff |
 | `gtfs realtime` | local `feeds[]` catalog, or fetched `feeds[]` status records with feed timestamp, entity-kind counts, and optional `sample_public_label` / `sample_static_gtfs_trip_id` evidence |
 | `gtfs validate-realtime` | how many live trips match the timetable: `total_updates`, `joinable_updates`, `matched_updates`, `match_rate`, `matched_trip_ids[]`, `unmatched_trip_ids[]` |
+| `server run` | with no phone yet, the first invitation: `link` and `qr`, the squares of its QR code row by row with `1` for dark; otherwise nothing |
+| `server invite` | `link`, `qr`, and `seconds` until it ends |
+| `server phones` | `phones[]` with `number`, `name`, and the Melbourne dates `joined` and `last_seen` |
+| `server remove` | `removed`, the phone's number |
 
 Map keys inherited from a PTV expansion are lookup keys only; consumers should
 use the explicit identifier inside each mapped value as identity.

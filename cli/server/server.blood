@@ -1,0 +1,396 @@
+namespace ptvcli
+
+@derive(cli.Command, Copy)
+pub enum ServerCommand {
+    @cli.Command(help: "Share live times, notices and the timetable with the phones you invite")
+    Run
+    @cli.Command(help: "Let one more phone join")
+    Invite
+    @cli.Command(help: "List the phones that have joined")
+    Phones
+    @cli.Command(help: "Stop a phone from using this server")
+    Remove {
+        @cli.Command(positional: true, value_name: "NUMBER")
+        number: u64
+    }
+}
+
+fn server(o: Options, what: ServerCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random } fails { Failed } {
+    match what {
+        .Run => server_run(o)?
+        .Invite => server_invite(o)?
+        .Phones => server_phones(o)?
+        .Remove { number } => server_remove(o, number)?
+    }
+}
+
+/// What a phone hears when it joins or looks at the server in Settings.
+@derive(std.Json, Copy)
+struct Offer {
+    /// Whether the host has a key for live times.
+    live: bool
+    /// Whether the host has a key for notices about buses and V/Line.
+    notices: bool
+    /// The format of the timetable here. A phone whose own is another makes its own timetable.
+    format: u64
+}
+
+/// An invitation, as a link and as a QR code of it.
+@derive(std.Json)
+struct Invited {
+    link: str
+    /// The squares of the code, row by row, with 1 for dark. Empty when the link is too long for one.
+    qr: str
+    @std.Json(omit_empty: true)
+    seconds: Option<i64>
+}
+
+@derive(std.Json)
+struct Joining {
+    code: str
+    name: str = ""
+}
+
+@derive(std.Json)
+struct Joined { key: str }
+
+@derive(std.Json)
+struct Guest {
+    number: u64
+    name: str
+    joined: str
+    last_seen: str
+}
+
+@derive(std.Json)
+struct Guests { phones: Vec<Guest> }
+
+/// The server's whole state. Phones ask it things, and `turn` does everything that takes time.
+struct Desk {
+    url: str
+    door: Door
+    relays: Vec<Relay>
+    offer: Offer
+    /// The timetable that `ptv gtfs update` wrote, zipped to a quarter of its size. Empty until there is one.
+    pack: Vec<u8>
+    /// PTV's name for the file that the timetable came from.
+    pack_tag: str
+    pack_built: i64
+    /// The update that is running, if any, and when to start the next.
+    updating: Vec<std.sys.IoChild>
+    update_at: u64
+    /// The time by the clock that nobody can set back, in milliseconds.
+    now: u64
+    /// The time by the one on the wall, in seconds, and the day in Melbourne.
+    at: i64
+    today: str
+}
+
+struct Reply {
+    status: u16
+    kind: str
+    /// More header lines, each with its line ending.
+    headers: str
+    body: Vec<u8>
+}
+
+const UPDATE_EVERY: u64 = 3_600_000
+const RETRY_FIRST: u64 = 300_000
+/// How often to look around when nothing is on its way.
+const IDLE: u64 = 1_000
+/// How often to take in what PTV is sending.
+const BUSY: u64 = 5
+
+fn empty(status: u16) -> Reply { Reply { status, kind: "text/plain; charset=utf-8", headers: "", body: [] } }
+
+fn json<T: std.Json>(x: T) -> Reply { Reply { status: 200, kind: "application/json", headers: "", body: std.bytes.of_str(std.json.encode(x)) } }
+
+fn server_run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random } fails { Failed } {
+    let s = Settings.load(o)?
+    let dir = s.data_dir()?
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } }
+    let url = s.server_url()?
+    let port = std.num.parse_u64(s.get(["PORT"]) ?? "8080") ?? 0
+    if port == 0 || port > 65535 { fail Failed { why: "PORT must be a number from 1 to 65535" } }
+    let zone = melbourne()?
+    let key = s.open_data()
+    let api = s.api_if_set()?
+    let door = Door.open(dir, port.to_u16())?
+    let relays: Vec<Relay> = []
+    if key is .Some(k) { for f in ptv.realtime.FEEDS { relays.push(Relay.of(f.id, Ask { seconds: NEWS_SECONDS, ..live_question(k, f) }, LIVE_EVERY)) } }
+    if api is .Some(a) { relays.push(Relay.of("notices", Ask { seconds: NEWS_SECONDS, ..a.question("/v3/disruptions", mode_query([2, 3])) }, NOTICES_EVERY)) }
+    let desk = Desk {
+        url, door, relays: move relays, offer: Offer { live: key is .Some(_), notices: api is .Some(_), format: ptv.pack.FORMAT.to_u64() }
+        pack: [], pack_tag: "", pack_built: 0, updating: [], update_at: 0, now: 0, at: now(), today: ""
+    }
+    defer { desk.close() }
+    let _ = desk.load_pack(dir)
+    let first = if desk.door.phones.all.is_empty() { desk.invitation(true) } else { Option.None<Invited> }
+    let listener = http.listen_on(http.ANY_ADDR, port.to_u16()) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't listen on port $port; is something else using it?" } }
+    defer { std.sys.Net.close(move listener) ?? () }
+    welcome(o, desk, first)?
+    desk.serve(dir, zone, listener) catch { std.sys.IoError { .. } => fail Failed { why: "the server stopped, because the network did" } }
+}
+
+fn welcome(o: Options, d: Desk, first: Option<Invited>) needs { std.sys.Stdio } fails { Failed } {
+    if first is .Some(i) {
+        if o.json { return print_json(i)? }
+        print("ptv server is ready at ${d.url}\nScan this to add your first phone:\n\n${picture(i.qr)}\nOr open ${i.link}\n")?
+    } else if !o.json {
+        print("ptv server is ready at ${d.url}\n")?
+    }
+    if !d.offer.live { note("no live times: set PTV_OPENDATA_KEY_ID to share them") }
+    if !d.offer.notices { note("no bus and V/Line notices: set PTV_TIMETABLE_DEV_ID and PTV_TIMETABLE_API_KEY to share them") }
+    if d.pack.is_empty() { note("fetching the timetable, which takes a few minutes the first time") }
+}
+
+/// Where phones reach this server from outside.
+fn Settings.server_url(s: Settings) -> str needs { std.sys.Env } fails { Failed } {
+    if s.get(["PUBLIC_URL"]) is .None { fail Failed { why: "set PUBLIC_URL to the address that phones will use, such as https://ptv.example.com" } }
+    let url = std.text.trim_matches(s.address("PUBLIC_URL", "")?, "/")
+    let host = url.replace("https://", "").replace("http://", "")
+    if host.is_empty() || !is_host(host) {
+        fail Failed { why: "PUBLIC_URL must be only https:// and a name, such as https://ptv.example.com" }
+    }
+    url
+}
+
+/// Whether this is a name or a number and perhaps a port, with no path after it.
+fn is_host(text: str) -> bool {
+    for c in text.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']') { return false } }
+    true
+}
+
+/// Answers phones until the computer says to stop.
+fn Desk.serve(mut d: Desk, dir: str, zone: time.TimeZone, listener: std.os.Fd) needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    // Behind a proxy a connection can sit unused, and the largest answer takes a slow phone minutes.
+    let config = http.Config { max_body: 4_096, idle_ms: 20_000, read_progress_ms: 5_000, write_ms: 300_000, queue_at_cap: true }
+    let (cycle, reactor, transport) = http.SignalCycle.open(listener, signals, http.ServeOptions { config, max_conns: 1_000, tick_ms: .Some(IDLE), drain_ms: 2_000 })?
+    defer { cycle.close(mut reactor); reactor.close_sockets(transport) }
+    while !reactor.is_drained() {
+        let at = cycle.begin(mut reactor, mut transport, signals)?
+        d.now = at.ms
+        d.at = now()
+        d.today = dashed(ptv.clock.day_of(zone, d.at))
+        http.Reactor.dispatch_with_sockets(mut reactor, transport, mut d, at)?
+        cycle.next_tick_ms = at.ms + d.turn(dir)
+    }
+}
+
+/// Does what's due, and says how long the next turn can wait.
+fn Desk.turn(mut d: Desk, dir: str) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    d.door.turn()
+    for r in mut d.relays { r.turn(d.now) }
+    d.update(dir)
+    if d.relays.any({ r => !r.asking.is_empty() }) { BUSY } else { IDLE }
+}
+
+/// Keeps the timetable new. Another `ptv` does the work, so phones never wait for it.
+fn Desk.update(mut d: Desk, dir: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    if !d.updating.is_empty() {
+        let ended = d.updating[0].try_wait() catch { std.sys.IoError { .. } => .None }
+        if ended is .None { return () }
+        let child = d.updating.pop() catch { std.NotFound { .. } => return () }
+        let _ = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => return () }
+        if d.load_pack(dir) { note("the timetable is ready") }
+        d.update_at = d.now + if d.pack.is_empty() { RETRY_FIRST } else { UPDATE_EVERY }
+        return ()
+    }
+    if d.now < d.update_at { return () }
+    d.update_at = d.now + RETRY_FIRST
+    try {
+        let cmd = std.sys.command(std.sys.Process.self_path()?)
+        cmd.args = ["gtfs", "update", "--background-worker", "--only-newer"]
+        d.updating.push(std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true })?)
+    } catch { std.sys.IoError { .. } => note("couldn't start an update of the timetable") }
+}
+
+/// Takes in the timetable on the disk when it's another one, and says whether it was.
+fn Desk.load_pack(mut d: Desk, dir: str) -> bool needs { std.sys.Fs } {
+    let net = read_network(dir) catch { Failed { .. } => return false }
+    if !d.pack.is_empty() && net.feed.etag == d.pack_tag && net.feed.built_at == d.pack_built { return false }
+    let bytes = std.sys.Fs.read(pack_path(dir)) catch { std.sys.IoError { .. } => return false }
+    d.pack = std.compress.gzip.compress(bytes)
+    d.pack_tag = net.feed.etag.clone()
+    d.pack_built = net.feed.built_at
+    true
+}
+
+fn Desk.close(move d: Desk) needs { std.sys.Process } {
+    let Desk { relays, updating, .. } = move d
+    for r in move relays { Relay.close(move r) }
+    for child in move updating { std.sys.IoChild.abort(move child) }
+}
+
+fn Desk.invitation(mut d: Desk, first: bool) -> Option<Invited> {
+    let .Some(code) = d.door.invite(d.at, first) else { return .None }
+    let link = "${d.url}/join#$code"
+    let qr = ""
+    if ptv.qr.encode(link) is .Some(c) { for dark in c.dark { qr.push(if dark { "1" } else { "0" }) } }
+    .Some(Invited { link, qr, seconds: if first { .None } else { .Some(INVITATION_SECONDS) } })
+}
+
+impl http.Handler for Desk {
+    /// Turns strangers away before their question's body arrives.
+    fn check_head(mut d: Self, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        let (path, _) = asked(head, rx)
+        if is_open_to_all(head.method, path) || visitor(d.door, head, rx) is .Some(_) { return true }
+        write(mut tx, empty(401), date, true)
+        false
+    }
+
+    fn handle(mut d: Self, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let (path, query) = asked(req.head, rx)
+        let from = req.body.off.to_u64()
+        let body = rx[from..from + req.body.len.to_u64()]
+        let zips = (header(req.head, rx, "Accept-Encoding") ?? "").contains("gzip")
+        let r = d.reply(req.head.method, path, query, visitor(d.door, req.head, rx), header(req.head, rx, "If-None-Match") ?? "", body)
+        if zips && r.body.len() > 1_000 && r.headers.is_empty() {
+            r.body = std.compress.gzip.compress(r.body)
+            r.headers.push("Content-Encoding: gzip\r\n")
+        }
+        write(mut tx, r, date, close)
+    }
+}
+
+fn is_open_to_all(method: http.Method, path: str) -> bool {
+    match method { .Get => path == "/join" || path == "/health", .Post => path == "/v1/phones", _ => false }
+}
+
+/// The path and the query that somebody asked for.
+fn asked(head: http.RequestHead, rx: [u8]) -> (str, str) {
+    let from = head.target.off.to_u64()
+    let target = std.text.from_utf8_lossy(rx[from..from + head.target.len.to_u64()])
+    let at = target.find("?") catch { std.NotFound { .. } => return (target, "") }
+    ("${target[..at]}", "${target[at + 1..]}")
+}
+
+fn header(head: http.RequestHead, rx: [u8], name: str) -> Option<str> {
+    let at = http.header_in(rx, head.headers, name) catch { std.NotFound { .. } => return .None }
+    .Some(std.text.from_utf8_lossy(rx[at.off.to_u64()..at.off.to_u64() + at.len.to_u64()]))
+}
+
+fn visitor(d: Door, head: http.RequestHead, rx: [u8]) -> Option<Visitor> {
+    let .Some(said) = header(head, rx, "Authorization") else { return .None }
+    if !said.starts_with("Bearer ") { return .None }
+    d.visitor(said["Bearer ".len()..])
+}
+
+fn write(mut tx: std.bytes.Bytes, r: Reply, date: [u8], close: bool) {
+    let w = http.begin_response(mut tx, r.status, date)
+    if r.status != 204 && r.status != 304 { tx.push_str("Content-Type: ${r.kind}\r\nContent-Length: ${r.body.len()}\r\n") }
+    tx.push_str("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
+    tx.push_str(r.headers)
+    if close { tx.push_str("Connection: close\r\n") }
+    http.finish_headers(mut tx, move w)
+    tx.push_bytes(r.body)
+}
+
+fn Desk.reply(mut d: Desk, method: http.Method, path: str, query: str, who: Option<Visitor>, have: str, body: [u8]) -> Reply {
+    match method {
+        .Get if path == "/health" => return Reply { body: std.bytes.of_str("ok\n"), ..empty(200) }
+        .Get if path == "/join" => return Reply { kind: "text/html; charset=utf-8", headers: JOIN_HEADERS, body: std.bytes.of_str(std.text.join(JOIN_PAGE[..].to_vec(), "\n")), ..empty(200) }
+        .Post if path == "/v1/phones" => return d.join(body)
+        _ => {}
+    }
+    let .Some(v) = who else { return empty(401) }
+    if v is .Phone(i) { d.door.see(i, d.today) }
+    let timetable = "/v1/timetable/${ptv.pack.FORMAT}"
+    match method {
+        .Get if path == "/v1/server" => json(d.offer)
+        .Get if path == timetable => d.timetable(have)
+        .Get if path == "/v1/notices" => d.relay("notices", "application/json", "")
+        .Get if path.starts_with("/v1/live/") => d.relay(path["/v1/live/".len()..], "application/x-protobuf", query)
+        .Post if path == "/v1/invitations" => if d.invitation(false) is .Some(i) { json(i) } else { empty(503) }
+        .Delete if path == "/v1/phones/me" => {
+            let .Phone(i) = v else { return empty(404) }
+            d.door.leave(i)
+            empty(204)
+        }
+        .Get if path == "/v1/phones" && v == .Host => json(Guests { phones: [Guest { number: p.number, name: p.name.clone(), joined: p.joined.clone(), last_seen: p.last_seen.clone() } for p in d.door.phones.all] })
+        .Delete if path.starts_with("/v1/phones/") && v == .Host => {
+            let number = std.num.parse_u64(path["/v1/phones/".len()..]) ?? 0
+            let .Some(i) = d.door.phones.all.find_index({ p => p.number == number }) else { return empty(404) }
+            d.door.leave(i)
+            empty(204)
+        }
+        _ => empty(404)
+    }
+}
+
+fn Desk.join(mut d: Desk, body: [u8]) -> Reply {
+    let j = std.json.decode_bytes<Joining>(body) catch { std.json.Bad { .. } => return empty(400) }
+    match d.door.join(j.code, j.name, d.at, d.today) { .Ok(key) => json(Joined { key }), .Err(status) => empty(status) }
+}
+
+/// The timetable, unless the phone has one from the same file of PTV's. A proxy can add `W/` to the tag.
+fn Desk.timetable(d: Desk, have: str) -> Reply {
+    if d.pack.is_empty() { return empty(503) }
+    let tag = "ETag: ${d.pack_tag}\r\n"
+    if !d.pack_tag.is_empty() && have.replace("W/", "") == d.pack_tag { return Reply { headers: tag, ..empty(304) } }
+    Reply { kind: "application/octet-stream", headers: "${tag}Content-Encoding: gzip\r\n", body: d.pack.clone(), ..empty(200) }
+}
+
+/// What PTV said about one thing. 202 means that the server is asking, so ask again in a moment.
+fn Desk.relay(mut d: Desk, name: str, move kind: str, query: str) -> Reply {
+    let .Some(i) = d.relays.find_index({ r => r.name == name }) else { return empty(404) }
+    match d.relays[i].want(d.now) { .Soon => return empty(202), .Failed => return empty(502), .Ready => {} }
+    let body = d.relays[i].body.view_of()
+    let lines = std.url.query_param(query, "lines") ?? ""
+    if lines.is_empty() || !name.starts_with("bus-") { return Reply { kind, body: body.to_vec(), ..empty(200) } }
+    Reply { kind, body: ptv.realtime.only(body, lines.split(",")) catch { ptv.realtime.Broken {} => return empty(502) }, ..empty(200) }
+}
+
+/// A QR code for a terminal, two rows to a line. A terminal is usually dark, so it draws the light squares.
+fn picture(qr: str) -> str {
+    let side = qr.len().isqrt()
+    if side == 0 { return "" }
+    let out = ""
+    for row in 0..(side + 9) / 2 {
+        for x in 0..side + 8 { out.push(match (is_light(qr, side, x, 2 * row), 2 * row + 1 < side + 8 && is_light(qr, side, x, 2 * row + 1)) { (true, true) => "█", (true, false) => "▀", (false, true) => "▄", (false, false) => " " }) }
+        out.push("\n")
+    }
+    out
+}
+
+/// Whether a square is light, counting from the corner of the light edge around the code.
+fn is_light(qr: str, side: u64, x: u64, y: u64) -> bool { x < 4 || y < 4 || x >= side + 4 || y >= side + 4 || qr.byte((y - 4) * side + x - 4) == '0' }
+
+/// Asks the server on this computer.
+fn local(o: Options, method: str, path: str) -> Answer needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let file = host_key_path(Settings.load(o)?.data_dir()?)
+    let said = (std.sys.Fs.read_text(file) ?? "").split(" ")
+    if said.len() != 2 { fail Failed { why: "the server isn't running here; start it with 'ptv server run'" } }
+    let a = fetch(Ask { url: "http://127.0.0.1:${said[0]}$path", headers: ["Authorization: Bearer ${said[1]}"], seconds: 10, method: method.clone() }) catch {
+        Failed { .. } => fail Failed { why: "the server isn't running here; start it with 'ptv server run'" }
+    }
+    if a.status == 401 { fail Failed { why: "the server isn't running here; start it with 'ptv server run'" } }
+    a
+}
+
+fn server_invite(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let a = local(o, "POST", "/v1/invitations")?
+    if a.status != 200 { fail Failed { why: "there are too many unused invitations; try again in 10 minutes" } }
+    let i = read_answer<Invited>(a)?
+    if o.json { return print_json(i)? }
+    print("Scan this with the phone within 10 minutes:\n\n${picture(i.qr)}\nOr open ${i.link}\n")?
+}
+
+fn server_phones(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    let g = read_answer<Guests>(local(o, "GET", "/v1/phones")?)?
+    if o.json { return print_json(g)? }
+    if g.phones.is_empty() { return print("No phones have joined. Run 'ptv server invite' to add one.\n")? }
+    let t = Table.of(["NUMBER", "PHONE", "JOINED", "LAST SEEN"])
+    for p in g.phones { t.row(["${p.number}", p.name.clone(), p.joined.clone(), p.last_seen.clone()]) }
+    print(t.show())?
+}
+
+fn server_remove(o: Options, number: u64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Failed } {
+    if local(o, "DELETE", "/v1/phones/$number")?.status != 204 { fail Failed { why: "no phone has the number $number; 'ptv server phones' lists them" } }
+    if o.json { print_json(Removal { removed: number })? } else { print("Removed. That phone can't use this server any more.\n")? }
+}
+
+@derive(std.Json, Copy)
+struct Removal { removed: u64 }

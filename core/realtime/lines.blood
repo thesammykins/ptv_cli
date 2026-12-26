@@ -1,0 +1,55 @@
+namespace ptv.realtime
+
+// PTV's bus feeds leave out the route, or give one that the timetable hasn't got. Both name the
+// line inside the trip's ID, between the depot and two hyphens.
+
+/// The line in the name of a bus trip, such as `736` in `21-736--1-MF1-79` and in
+/// `vic:19736:_:R:aus._736_21-736--1-Sun1-16356_20261226`.
+pub fn line_of_trip(id: str) -> Option<str> {
+    let own = if id.starts_with("vic:") {
+        let at = id.find("._") catch { std.NotFound { .. } => return .None }
+        let after = id.find_from("_", at + 2) catch { std.NotFound { .. } => return .None }
+        id[after + 1..]
+    } else { id[0..] }
+    let end = own.find("--") catch { std.NotFound { .. } => return .None }
+    let depot = own.find("-") catch { std.NotFound { .. } => return .None }
+    if depot + 1 < end { .Some("${own[depot + 1..end]}") } else { .None }
+}
+
+/// The same line in the ID of its route, such as `736` in `21-736-aus-1`.
+pub fn line_of_route(id: str) -> Option<str> {
+    let parts = id.split("-")
+    if parts.len() < 4 { return .None }
+    .Some(std.text.join(parts[1..parts.len() - 2].to_vec(), "-"))
+}
+
+/// A bus feed with only the trips and vehicles on these lines. Those that don't say their line stay.
+pub fn only(feed: [u8], lines: [str]) -> Vec<u8> fails { Broken } {
+    let out: Vec<u8> = []
+    let r = std.bytes.Reader.new(feed)
+    while true {
+        let from = feed.len() - r.remaining()
+        let .Some(f) = next_field(mut r)? else { return out }
+        if f.number != 2 || is_on(f.value.inside()?, lines)? { out.push_bytes(feed[from..feed.len() - r.remaining()]) }
+    }
+    out
+}
+
+fn is_on(entity: std.bytes.Reader, lines: [str]) -> bool fails { Broken } {
+    let rest = entity
+    while next_field(mut rest)? is .Some(f) {
+        // A trip update and a vehicle both start with their trip, and a trip with its ID.
+        if f.number != 3 && f.number != 4 { continue }
+        let about = f.value.inside()?
+        while next_field(mut about)? is .Some(g) {
+            if g.number != 1 { continue }
+            let trip = g.value.inside()?
+            while next_field(mut trip)? is .Some(h) {
+                if h.number != 1 { continue }
+                let .Some(line) = line_of_trip(h.value.text()?) else { return true }
+                return lines.any({ l => l == line })
+            }
+        }
+    }
+    true
+}
