@@ -1,6 +1,6 @@
 name: Publish the timetable
 
-# Phones can't download and pack PTV's 275 MB timetable, so this does it for them. PTV publishes one
+# The Android app up to version 0.7 can't pack PTV's timetable, so this does. PTV publishes one
 # about once a week, on no fixed day, so this looks every day and stops when there's nothing new.
 # The files go on the release called timetable, always under the same address.
 on:
