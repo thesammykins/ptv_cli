@@ -36,14 +36,15 @@ struct Ending {
 /// find a place to start before the tables it wants, and read on from there to the end.
 pub fn wanted(file: std.os.Fd, whole: u64, have: [Span]) -> Vec<Span> needs { std.sys.Fs } fails { Refused } {
     let last = Span { from: whole - std.num.min(whole, DIRECTORY), to: whole }
-    if !holds(have, last) { return [last] }
+    if !holds(have, last) { return without(have, last) }
     let out: Vec<Span> = []
     for z in listed(file, whole)? {
         if !(MODES.any({ m => is_folder(z.path, m) })) { continue }
         let near = std.num.min(whole, z.at + z.start() + 1_024 + z.packed)
         let first = Span { from: z.at, to: std.num.min(near, z.at + FIRST_LOOK) }
         let more: Vec<Span> = if holds(have, first) { missing(file, z, have)? } else { [first, Span { from: std.num.max(first.to, near - std.num.min(near, LAST_LOOK)), to: near }] }
-        for s in more { if s.from < s.to { out.push(s) } }
+        // A download that stopped can have some of these already.
+        for s in more { out.append_move(without(have, s)) }
     }
     out
 }
@@ -55,7 +56,8 @@ fn missing(file: std.os.Fd, listing: Zipped, have: [Span]) -> Vec<Span> needs { 
     let (to, from) = (reached(have, z.at), reached_back(have, end))
     if to >= end { return [] }
     let rest = Span { from: to, to: std.num.max(to, std.num.min(from, end)) }
-    if !z.deflated || from >= end { return [rest] }
+    if !z.deflated { return [rest] }
+    if from >= end { return [Span { from: std.num.max(to, end - std.num.min(end, LAST_LOOK)), to: end }] }
     let .Some(e) = ending(file, z, from) else {
         // There's nowhere to start in what's here.
         let further = std.num.min(end - to, 4 * (end - from))
@@ -85,6 +87,19 @@ fn gap(inside: [Zipped], size: u64) -> Option<(u64, u64)> {
     for z in inside { if z.at > inside[i].at { after = std.num.min(after, z.at) } }
     // The zip's own directory comes last, and `ending` has read that already.
     .Some((inside[i].at, after))
+}
+
+/// The parts of `s` that aren't here.
+fn without(have: [Span], s: Span) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let at = reached(have, s.from)
+    while at < s.to {
+        let to = s.to
+        for h in have { if h.from > at { to = std.num.min(to, h.from) } }
+        out.push(Span { from: at, to })
+        at = reached(have, to)
+    }
+    out
 }
 
 fn holds(have: [Span], s: Span) -> bool { reached(have, s.from) >= s.to }

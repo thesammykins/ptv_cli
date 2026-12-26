@@ -19,14 +19,14 @@ CHECKED = zipfile.ZIP_DEFLATED
 def fetch(tmp_path):
     """Fetches a feed in pieces: how much that took, and what came of the pieces and of the whole."""
 
-    def fetch(feed):
+    def fetch(feed, stop=1 << 40):
         (tmp_path / "feed.zip").write_bytes(feed)
         (tmp_path / "part").write_bytes(b"")
         program = pathlib.Path(os.environ.get("PLANCHECK", pathlib.Path(__file__).parent.parent / "build/plancheck"))
-        ran = subprocess.run([program, "pieces", tmp_path / "feed.zip", tmp_path / "part"], capture_output=True, text=True, timeout=120)
+        ran = subprocess.run([program, "pieces", tmp_path / "feed.zip", tmp_path / "part", str(stop)], capture_output=True, text=True, timeout=120)
         assert ran.returncode == 0, ran.stderr
         (_, got, whole, rounds), pieces, all_of_it = [line.split(" ") for line in ran.stdout.splitlines()]
-        assert int(whole) == len(feed) and int(rounds) < 12
+        assert int(whole) == len(feed) and int(rounds) < 12 + 2 * len(feed) / stop
         return int(got), " ".join(pieces[1:]), " ".join(all_of_it[1:])
 
     return fetch
@@ -78,6 +78,16 @@ def test_the_lines_on_a_map_stay_behind(fetch):
 
 def backwards(names):
     return sorted(names, reverse=True)
+
+
+@pytest.mark.parametrize("stop", [700_001, 1_500_000])
+@pytest.mark.parametrize("how", [{}, {"order": backwards}, {"inner": zipfile.ZIP_STORED, "repeats": 200}], ids=["", "backwards", "repeats"])
+def test_a_download_that_stops_carries_on(fetch, how, stop):
+    """Where it stopped can change what it asks for next, but only a little."""
+    feed = published(**how)
+    got, pieces, _ = fetch(feed)
+    again, same, _ = fetch(feed, stop)
+    assert same == pieces and again < got * 1.1
 
 
 def lines_first(names):
