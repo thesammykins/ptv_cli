@@ -16,7 +16,7 @@ import pytest
 from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 import world
-from server import DEV_ID, DEV_KEY, LIVE_KEY, SECRETS, Site
+from server import DEV_ID, DEV_KEY, LIVE_KEY, PUBLISHED, SECRETS, Site
 
 HERE = pathlib.Path(__file__).parent
 TODAY = dt.date(2026, 12, 24)
@@ -177,6 +177,8 @@ def site():
 @pytest.fixture(scope="session")
 def pack(program, fake_clock, site, tmp_path_factory):
     """The invented timetable, built once by the program itself."""
+    # An earlier test can have left another one here, and this runs before `bare` clears it away.
+    site.feed, site.published, site.answer = world.timetable(), dict(PUBLISHED), None
     ptv = Ptv(program, fake_clock, site, tmp_path_factory.mktemp("built")).at(7, 0)
     ptv("gtfs", "update")
     return ptv.data / "victoria.pack"
@@ -185,7 +187,7 @@ def pack(program, fake_clock, site, tmp_path_factory):
 @pytest.fixture
 def bare(program, fake_clock, site, tmp_path):
     """A computer that has never run ptv."""
-    site.feed, site.published, site.answer = world.timetable(), {"ETag": '"feed-1"', "Last-Modified": "Thu, 17 Dec 2026 04:22:45 GMT"}, None
+    site.feed, site.published, site.answer = world.timetable(), dict(PUBLISHED), None
     site.addresses, site.asked = {}, []
     return Ptv(program, fake_clock, site, tmp_path)
 
