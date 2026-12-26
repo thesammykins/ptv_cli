@@ -1,7 +1,7 @@
 namespace ptvcli
 
 // The release workflow fills these in. `VERSION` has to match the `VERSION` file.
-const VERSION: str = "1.1.0-dev"
+const VERSION: str = "1.1.1-dev"
 const COMMIT: str = "none"
 const BUILT: str = "unknown"
 
