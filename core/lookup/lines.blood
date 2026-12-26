@@ -131,6 +131,28 @@ pub fn trains_of(t: ptv.pack.Network, bus: ptv.pack.Route) -> Vec<u64> {
     [r for r in 0..t.routes.len() if t.routes[r].mode == bus.mode && !is_replacement(t.routes[r]) && line_name(t.routes[r]) == line_name(bus)]
 }
 
+/// The routes that riders know as one line, with the buses that stand in for its trains. They share a
+/// name and a stop, because regional towns each have a route 1.
+pub fn line_routes(t: ptv.pack.Timetable, route: u64) -> Vec<u64> {
+    let same = [r for r in 0..t.net.routes.len() if t.net.routes[r].mode == t.net.routes[route].mode && line_name(t.net.routes[r]) == line_name(t.net.routes[route])]
+    if same.len() == 1 { return same }
+    let stops: Set<u64> = Set.new()
+    let out: Vec<u64> = [route]
+    let seen = std.u64.MAX
+    // One that shares a stop can bring in another.
+    while seen != stops.len() {
+        seen = stops.len()
+        for p in 0..t.pattern_route.len() {
+            let r = t.pattern_route[p].to_u64()
+            if !same.contains(r) { continue }
+            let calls = [listed(t.net, (c >> 4).to_u64()) for c in t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()]]
+            if !out.contains(r) { if !calls.any({ s => stops.contains(s) }) { continue }; out.push(r) }
+            for s in calls { stops.insert(s) }
+        }
+    }
+    out
+}
+
 /// For each call of a replacement bus, the stations just before it where the trains stop and this bus doesn't.
 pub fn left_out(t: ptv.pack.Timetable, trip: u64) -> Vec<Vec<u64>> {
     let line: Vec<Direction> = []

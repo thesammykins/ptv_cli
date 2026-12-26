@@ -1,0 +1,87 @@
+namespace ptv.nearby
+
+/// The buses that the timetable has in place of a line's trains on one day.
+@derive(Copy)
+pub struct Works {
+    pub day: ptv.clock.Day
+    /// When the first of them leaves and the last gets in, in Unix time.
+    pub from: i64
+    pub until: i64
+    /// The stations at the ends of the part that they cover, when it's all on this line.
+    pub ends: Option<(u64, u64)>
+}
+
+/// Replacement buses from one station to another on one day. Times are seconds after `ptv.clock.service_start`.
+@derive(Copy)
+struct Buses {
+    ends: (u64, u64)
+    ours: bool
+    from: u32
+    until: u32
+}
+
+/// The days from `first` on when buses replace trains on part of this line, as far ahead as the
+/// timetable goes. PTV files the buses under one line, even when they replace the trains of
+/// others that share the track. So another line's buses count too, when they go between two
+/// stations of this line and none of its trains go that way in those hours.
+pub fn works(t: ptv.pack.Timetable, zone: time.TimeZone, line: u64, first: ptv.clock.Day) -> Vec<Works> {
+    let ours = ptv.lookup.line_routes(t, line)
+    let trains = [r for r in ours if !ptv.lookup.is_replacement(t.net.routes[r])]
+    // Away from the city, so the ends come in that order.
+    let stations: Vec<u64> = []
+    for r in trains { for way in ptv.lookup.directions(t, r) { for s in way.stops { if !stations.contains(s) { stations.push(s) } } } }
+
+    // The patterns that count, with where each starts and ends.
+    let patterns: Vec<(u64, (u64, u64), bool)> = []
+    for p in 0..t.pattern_route.len() {
+        let route = t.pattern_route[p].to_u64()
+        if t.net.routes[route].mode != t.net.routes[line].mode || !ptv.lookup.is_replacement(t.net.routes[route]) { continue }
+        let ends = (ptv.lookup.listed(t.net, (t.calls[t.calls_from[p].to_u64()] >> 4).to_u64()), ptv.lookup.listed(t.net, (t.calls[t.calls_from[p + 1].to_u64() - 1] >> 4).to_u64()))
+        let own = ours.contains(route)
+        if own || (stations.contains(ends.0) && stations.contains(ends.1)) { patterns.push((p, ends, own)) }
+    }
+
+    let out: Vec<Works> = []
+    for d in std.num.max(first.n - t.net.first_day, 0).to_u64()..t.net.days {
+        let found: Vec<Buses> = []
+        for (p, ends, own) in patterns {
+            for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+                if !t.runs(t.trip_service[x].to_u64(), d) { continue }
+                let (from, until) = (ptv.lookup.call(t, p, x, 0).departs, ptv.lookup.call(t, p, x, (t.calls_from[p + 1] - t.calls_from[p]).to_u64() - 1).arrives)
+                let .Some(i) = found.find_index({ b => b.ends == ends && b.ours == own }) else { found.push(Buses { ends, ours: own, from, until }); continue }
+                found[i].from = std.num.min(found[i].from, from)
+                found[i].until = std.num.max(found[i].until, until)
+            }
+        }
+        found.retain { b => b.ours || !still_run(t, trains, d, b) }
+        if found.is_empty() { continue }
+        let (from, until) = (std.u32.MAX, 0u32)
+        let places: Vec<u64> = []
+        for b in found {
+            from = std.num.min(from, b.from)
+            until = std.num.max(until, b.until)
+            for s in [b.ends.0, b.ends.1] { if stations.find_index({ x => x == s }) is .Some(i) { places.push(i) } }
+        }
+        places.sort()
+        let day = ptv.clock.Day { n: t.net.first_day + d.to_i64() }
+        let start = ptv.clock.service_start(zone, day)
+        let ends: Option<(u64, u64)> = if places.is_empty() || places[0] == places[places.len() - 1] { .None } else { .Some((stations[places[0]], stations[places[places.len() - 1]])) }
+        out.push(Works { day, from: start + from.to_i64(), until: start + until.to_i64(), ends })
+    }
+    out
+}
+
+/// Whether any of these trains goes the same way as the buses while they run.
+fn still_run(t: ptv.pack.Timetable, trains: [u64], day: u64, b: Buses) -> bool {
+    for p in 0..t.pattern_route.len() {
+        if !trains.any({ r => r == t.pattern_route[p].to_u64() }) { continue }
+        let stops = [ptv.lookup.listed(t.net, (c >> 4).to_u64()) for c in t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()]]
+        let .Some(on) = stops.find_index({ s => s == b.ends.0 }) else { continue }
+        let .Some(off) = stops.find_index({ s => s == b.ends.1 }) else { continue }
+        if on > off { continue }
+        for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
+            if t.runs(t.trip_service[x].to_u64(), day) && ptv.lookup.call(t, p, x, on).departs < b.until && ptv.lookup.call(t, p, x, off).arrives > b.from { return true }
+        }
+    }
+    false
+}

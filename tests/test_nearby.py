@@ -38,9 +38,9 @@ def ask(tmp_path):
 def near(ask):
     """Each way as its route, direction, closest stop and distance, with what is due as `(trip, minutes, late, state)`."""
 
-    def near(at, metres, now=NOW, **more):
-        ways, near.buses, near.notices, near.street, near.misses = [], {}, [], None, {}
-        for kind, *rest in (line.split(" ") for line in ask("near", f"near {at[0]} {at[1]} {metres} {{now}} {{folder}}", now, **more)):
+    def near(at, metres, now=NOW, only="", **more):
+        ways, near.buses, near.notices, near.street, near.misses, near.entities, near.lifts = [], {}, [], None, {}, set(), []
+        for kind, *rest in (line.split(" ") for line in ask("near", f"near {at[0]} {at[1]} {metres} {{now}} {{folder}} {only}".strip(), now, **more)):
             if kind == "way":
                 ways.append((rest[0], int(rest[1]), rest[2], int(rest[3]), []))
             elif kind == "bus":
@@ -50,7 +50,9 @@ def near(ask):
             elif kind == "misses":
                 near.misses.setdefault(ways[-1][4][-1][0], []).append(rest[0])
             elif kind == "notice":
-                near.notices.append((rest[0], rest[1] == "true", " ".join(rest[2:])))
+                near.notices.append((rest[0], rest[1] == "true", " ".join(rest[4:])))
+                near.entities.add(rest[2])
+                near.lifts += [near.notices[-1][2]] if rest[3] == "true" else []
             else:
                 ways[-1][4].append((rest[0], (int(rest[1]) - now.timestamp()) / 60, None if rest[2] == "-" else int(rest[2]), rest[3]))
         return ways
@@ -92,6 +94,33 @@ def test_after_midnight_yesterdays_trains_still_run(near):
 
 def test_nothing_close_by(near):
     assert near((-38.5, 146.5), 700) == []
+
+
+def test_one_line_from_anywhere(near):
+    """Someone in Brighton follows the 78. Its closest stop is 9 km away, and the 600 at their corner doesn't count."""
+    assert [w[:3] + (w[4][0][1],) for w in near((-37.9050, 144.9990), 20_000, only="3:vic-03-78")] == [("3:vic-03-78", 0, "3:2321", 10)]
+
+
+def test_a_line_with_several_routes(near):
+    """Two operators share the 753. Another town has a 753 of its own."""
+    def more(mode, files):
+        if mode == world.BUS:
+            files["routes.txt"] += "shares,,753,Glen Waverley - Bayswater,701,,\r\nelsewhere,,753,Showgrounds,701,,\r\n"
+            files["trips.txt"] += "shares,daily,s,,Bayswater Station,0,,1\r\nelsewhere,daily,e,,Showgrounds,0,,1\r\n"
+            files["stop_times.txt"] += "".join(f"{t},{at},{at},{stop},{n},,0,0,\r\n" for t, stops in (("s", ("5001", "5002")), ("e", ("5004", "5005"))) for n, (stop, at) in enumerate(zip(stops, ("08:05:00", "08:20:00")), 1))
+
+    for route in ("4:vic-04-753", "4:shares"):
+        assert [d[:2] for w in near((-37.9050, 144.9990), 99_000, only=route, change=more) for d in w[4]] == [("s", 3), ("21-753--1-E-0819", 17)]
+    assert [d[:2] for w in near((-37.8793, 145.1626), 99_000, only="4:elsewhere", change=more) for d in w[4]] == [("e", 3)]
+
+
+def test_notices_keep_their_names(near):
+    """PTV changes what a notice says, and its entity stays the same. A lift matters only to some riders."""
+    live = world.Live(int(NOW.timestamp()))
+    live.alert("metro", "Travel Alert", routes=["vic-02-BEG"], text="Lifts are out of order at Belgrave Station.")
+    live.alert("metro", "Diversion", routes=["vic-02-BEG"], text="Trains aren't using the ramp at Belgrave Station.")
+    near(SWAN_ST, 700, live=live)
+    assert near.entities == {"metro-0", "metro-1"} and near.lifts == ["Lifts are out of order at Belgrave Station"]
 
 
 FAULT = "Buses replacing trains between Glen Waverley and East Malvern due to a fault. Allow extra travel time of up to 30 minutes."
@@ -164,6 +193,54 @@ def test_planned_buses_come_after_their_train(near):
 def test_where_a_replacement_bus_leaves_and_what_it_misses(near, around, street):
     near(SWAN_ST, 700, change=works([("a", "08:10:00", "East Malvern", "11401"), ("b", "08:10:00", "Glen Waverley", "11501")], "vic:rail:RMD", around))
     assert near.street == street and near.misses == {"b": ["2:vic:rail:EML"]}
+
+
+@pytest.fixture
+def when(ask):
+    """The days when buses replace a line's trains, as `(day, from, until, ends)`."""
+
+    def when(line, change, first="20261224"):
+        clock = lambda s: dt.datetime.fromtimestamp(int(s), world.MELBOURNE).strftime("%d %H:%M")
+        return [(f[1], clock(f[2]), clock(f[3]), " ".join(x.split(":")[-1] for x in f[4:])) for f in (line.split(" ") for line in ask("works", f"works 2:vic-02-{line} {first}", NOW, change=change))]
+
+    return when
+
+
+def closed(days, trips, trains=()):
+    """Buses filed under Glen Waverley's line on some days, as `(leaves, arrives, first stop, last stop)`, without the `trains` with these IDs."""
+    def closed(mode, files):
+        if mode == world.METRO:
+            files["calendar_dates.txt"] += "".join(f"works,{day},1\r\n" for day in days)
+            files["trips.txt"] = "".join(row for row in files["trips.txt"].splitlines(True) if not any(t in row for t in trains))
+            files["trips.txt"] += "".join(f"vic-02-GWY-R,works,w{n},,Bus,0,,1\r\n" for n, _ in enumerate(trips))
+            files["stop_times.txt"] = "".join(row for row in files["stop_times.txt"].splitlines(True) if not any(t in row for t in trains))
+            files["stop_times.txt"] += "".join(f"w{n},{a},{a},{on},1,,0,0,\r\nw{n},{b},{b},{off},2,,0,0,\r\n" for n, (a, b, on, off) in enumerate(trips))
+            files.pop("transfers.txt")
+    return closed
+
+
+def test_when_buses_replace_trains(when):
+    """The last bus of a day gets in the next morning. Between them the buses cover the line from Richmond out, whichever way they go."""
+    works = closed(["20270104", "20270106"], [("20:50:00", "21:20:00", "11501", "11401"), ("25:10:00", "25:40:00", "11301", "11401")])
+    assert when("GWY", works) == [("20270104", "04 20:50", "05 01:40", "RMD GWY"), ("20270106", "06 20:50", "07 01:40", "RMD GWY")]
+    assert when("GWY", works, "20270105") == [("20270106", "06 20:50", "07 01:40", "RMD GWY")]
+    # Belgrave's trains don't go that way, and a bus to Belgrave's end of the line says nothing about where on this one.
+    assert when("BEG", works) == [] and when("GWY", closed(["20270104"], [("20:50:00", "21:20:00", "11601", "11401")])) == [("20270104", "04 20:50", "04 21:20", "-")]
+    assert when("GWY", lambda mode, files: None) == [] and when("GWY", works, "20280101") == []
+
+
+def test_buses_that_replace_another_lines_trains_too(when):
+    """Both lines share the track from Flinders Street to Richmond, and PTV files the buses under one of them."""
+    there, back = ("08:00:00", "08:20:00", "11212", "11301"), ("09:00:00", "09:20:00", "11301", "11212")
+    for trains, days in {
+        # Belgrave's 08:15 still leaves Flinders Street. None of its trains comes back between 09:00 and 09:20.
+        (): [("20270104", "04 09:00", "04 09:20", "FSS RMD")],
+        # Without the 08:15, the 07:45 is there by 07:49 and the 08:45 leaves after the last bus gets in.
+        ("02-BEG--1-D-0815",): [("20270104", "04 08:00", "04 09:20", "FSS RMD")],
+    }.items():
+        assert when("BEG", closed(["20270104"], [there, back], trains)) == days
+        assert when("GWY", closed(["20270104"], [there, back], trains)) == [("20270104", "04 08:00", "04 09:20", "FSS RMD")]
+    assert when("BEG", closed(["20270104"], [there])) == []
 
 
 @pytest.fixture

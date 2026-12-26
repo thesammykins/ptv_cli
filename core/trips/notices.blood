@@ -6,6 +6,8 @@ const DAY: i64 = 86_400
 pub struct Notified {
     /// The Timetable API's number for it. The live feeds have none.
     pub id: i64
+    /// The live feed's name for it, which stays the same while PTV changes the rest. The Timetable API's have none.
+    pub entity: str
     pub title: str
     /// PTV's longer explanation.
     pub text: str
@@ -89,6 +91,7 @@ pub fn Notified.heard(t: ptv.pack.Timetable, mode: u64, x: ptv.realtime.Alert, n
     let planned = head.starts_with("Planned")
     let title = if planned && head.contains(": ") { head[(head.find(": ") catch { std.NotFound { .. } => 0 }) + 2..].clone() } else { first_words(text) }
     let n = Notified.read(if title.is_empty() { head.clone() } else { title }, text, if planned { "Planned Works" } else { head }, routes, from, until)
+    n.entity = x.entity.clone()
     n.url = x.url.clone()
     n.find_section(t)
     .Some(n)
@@ -112,7 +115,7 @@ fn Notified.read(title: str, text: str, kind: str, routes: Vec<ptv.api.Route>, f
     let planned = std.text.lower(kind).starts_with("planned")
     let trains = lower.contains("replace trains") || lower.contains("replace evening trains") || lower.contains("replacing trains") || (suspended && more.contains("buses") && more.contains("replac"))
     Notified {
-        id: 0, status: "", url: "", stops: [], nightly: .None, from, until, extra: extra_minutes(more), section: .None, planned, sudden: trains && suspended
+        id: 0, entity: "", status: "", url: "", stops: [], nightly: .None, from, until, extra: extra_minutes(more), section: .None, planned, sudden: trains && suspended
         service: named_service(title), service_change: changes_service(lower, std.text.lower(kind))
         swap: if trains { .Some(Swap { coaches: lower.contains("coaches replac"), partly: lower.contains("part of the"), timetabled: false }) } else { .None }
         title: title.clone(), text: text.clone(), kind: kind.clone(), routes: routes.clone()
@@ -214,15 +217,23 @@ const AROUND_STATIONS: [str; 18] = [
     "topping up", "myki", "public exits"
 ]
 
+/// What PTV calls notices that always change a service.
+const CHANGES: [str; 6] = ["cancellation", "incomplete trip", "diversion", "planned diversion", "planned works", "timetable/route changes"]
+
 /// Whether a notice changes a trip, rather than a station's car park or toilets. Without a lift
 /// some riders can't make the trip, so those always count. So does anything not recognised.
 fn changes_service(title: str, kind: str) -> bool {
-    if WAYS_UP.any({ w => title.contains(w) }) { return true }
+    if CHANGES.any({ k => k == kind }) || WAYS_UP.any({ w => title.contains(w) }) { return true }
     match kind {
-        "cancellation" | "incomplete trip" | "diversion" | "planned diversion" | "planned works" | "timetable/route changes" => true
         "power outage" | "station detour" => false
         _ => !AROUND_STATIONS.any({ w => title.contains(w) })
     }
+}
+
+/// Whether a notice matters only to riders who need a lift or a ramp.
+pub fn Notified.is_step_free(n: Notified) -> bool {
+    let title = std.text.lower(n.title)
+    !CHANGES.any({ k => std.text.eq_fold(k, n.kind) }) && WAYS_UP.any({ w => title.contains(w) })
 }
 
 /// Whether a notice applies while someone is on board.

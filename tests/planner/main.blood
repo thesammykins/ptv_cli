@@ -15,7 +15,10 @@ namespace plancheck
 // Lines before the questions say how services are running: `running`, a trip, a day as YYYYMMDD, and
 // each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them.
 //
-// `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there.
+// `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there,
+// or only for the line of the route that comes after those.
+//
+// `works`, a route and a day as YYYYMMDD asks when buses replace trains on its line from then on.
 //
 // `track`, a trip, the calls where someone gets on and off and a folder of live feeds asks where that
 // goes on a map.
@@ -58,12 +61,13 @@ fn hear(folder: str, f: ptv.realtime.Feed) -> Option<ptv.realtime.Snapshot> need
 }
 
 /// A line for each way, then one for each departure it has.
-fn near(mut t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
+fn near(mut t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs { std.sys.Fs } fails { std.Malformed, std.Overflow, NotFound } {
     let at = ptv.pack.Point { lat: std.num.parse_f64(f[1])?, lon: std.num.parse_f64(f[2])? }
     let out = "near\n"
     let notices = ptv.trips.alerts(t, [2, 3], std.num.parse_i64(f[4])?, { x => hear(f[5], x) })
-    for l in ptv.nearby.lines(mut t, zone, at, std.num.parse_f64(f[3])?, std.num.parse_i64(f[4])?, 3_600, 2, notices, { x => hear(f[5], x) }) {
-        for n in l.notices { out.push("notice ${t.net.routes[l.route].id} ${notices[n].planned} ${notices[n].title}\n") }
+    let only: Vec<u64> = if f.len() > 6 { ptv.lookup.line_routes(t, route(t, f[6])?) } else { [] }
+    for l in ptv.nearby.lines(mut t, zone, at, std.num.parse_f64(f[3])?, only, std.num.parse_i64(f[4])?, 3_600, 2, notices, { x => hear(f[5], x) }) {
+        for n in l.notices { out.push("notice ${t.net.routes[l.route].id} ${notices[n].planned} ${notices[n].entity} ${notices[n].is_step_free()} ${notices[n].title}\n") }
         for w in l.ways {
             out.push("way ${t.net.routes[l.route].id} ${w.direction} ${t.net.stops[w.stop].id} ${w.metres.round().to_u64()}\n")
             if w.bus is .Some(b) { out.push("bus ${t.net.stops[b.toward].id} ${notices[b.notice].title}\n") }
@@ -76,6 +80,19 @@ fn near(mut t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str needs {
             }
         }
     }
+    out
+}
+
+fn route(t: ptv.pack.Timetable, id: str) -> u64 fails { NotFound } {
+    let .Some(r) = t.net.routes.find_index({ r => r.id == id }) else { fail NotFound {} }
+    r
+}
+
+/// A line for each day.
+fn works(t: ptv.pack.Timetable, zone: time.TimeZone, f: [str]) -> str fails { NotFound } {
+    let .Some(day) = ptv.clock.Day.parse(f[2]) else { fail NotFound {} }
+    let out = "works\n"
+    for w in ptv.nearby.works(t, zone, route(t, f[1])?, day) { out.push("day ${w.day.compact()} ${w.from} ${w.until} ${if w.ends is .Some(e) { "${t.net.stops[e.0].id} ${t.net.stops[e.1].id}" } else { "-" }}\n") }
     out
 }
 
@@ -192,6 +209,7 @@ pub fn main() -> u8 {
                 let f = line.split(" ")
                 if f[0] == "running" { live.push(running(trips, f)?); continue }
                 if f[0] == "near" { out.push(near(mut t, zone, f)?); continue }
+                if f[0] == "works" { out.push(works(t, zone, f)?); continue }
                 if f[0] == "track" { out.push(track(mut t, zone, f)?); continue }
                 if f[0] == "rescue" { out.push(rescue(mut t, zone, ids, trips, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
