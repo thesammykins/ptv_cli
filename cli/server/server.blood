@@ -338,9 +338,11 @@ fn Desk.relay(mut d: Desk, name: str, move kind: str, query: str) -> Reply {
     let .Some(i) = d.relays.find_index({ r => r.name == name }) else { return empty(404) }
     match d.relays[i].want(d.now) { .Soon => return empty(202), .Failed => return empty(502), .Ready => {} }
     let body = d.relays[i].body.view_of()
-    let lines = std.url.query_param(query, "lines") ?? ""
-    if lines.is_empty() || !name.starts_with("bus-") { return Reply { kind, body: body.to_vec(), ..empty(200) } }
-    Reply { kind, body: ptv.realtime.only(body, lines.split(",")) catch { ptv.realtime.Broken {} => return empty(502) }, ..empty(200) }
+    let all = Reply { kind, body: body.to_vec(), ..empty(200) }
+    if !name.starts_with("bus-") { return all }
+    // Asking for no lines isn't the same as asking for them all.
+    let lines = std.url.query_param(query, "lines") catch { std.NotFound { .. } => return all, std.Malformed { .. } => return empty(400) }
+    Reply { body: ptv.realtime.only(body, lines.split(",")) catch { ptv.realtime.Broken {} => return empty(502) }, ..all }
 }
 
 /// A QR code for a terminal, two rows to a line. A terminal is usually dark, so it draws the light squares.

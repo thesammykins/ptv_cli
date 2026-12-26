@@ -59,7 +59,7 @@ Every question needs `Authorization: Bearer KEY`, except the first three.
 | `GET /join` | The page behind an invitation |
 | `POST /v1/phones` with `{"code", "name"}` | `{"key"}`, or 410 when the invitation is spent |
 | `GET /v1/server` | `{"live", "notices", "format"}`: what this server has, and its timetable's format |
-| `GET /v1/live/FEED` | A live feed as PTV sent it, such as `metro-trip-updates`. `?lines=736,901` keeps only those lines of a bus feed |
+| `GET /v1/live/FEED` | A live feed as PTV sent it, such as `metro-trip-updates`. `?lines=736,901` keeps only those lines of a bus feed, and every trip that doesn't say its line |
 | `GET /v1/notices` | PTV's notices about buses and V/Line |
 | `GET /v1/timetable/FORMAT` | The timetable, zipped. Its `ETag` is PTV's own for the file it came from |
 | `POST /v1/invitations` | `{"link", "qr", "seconds"}` |

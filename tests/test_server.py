@@ -207,7 +207,7 @@ NAMED = ["21-736--1-MF1-79", "vic:19736:_:R:aus._736_21-736--1-Sun1-16356_202612
 
 
 @pytest.mark.parametrize("lines, those", [
-    ("736", [0, 1, 5, 6, 7]), ("73", [2, 5, 6, 7]), ("B50,695-F", [3, 4, 5, 6, 7]), ("none", [5, 6, 7]), ("736,736", [0, 1, 5, 6, 7]), ("", range(8)), (None, range(8)),
+    ("736", [0, 1, 5, 6, 7]), ("73", [2, 5, 6, 7]), ("B50,695-F", [3, 4, 5, 6, 7]), ("none", [5, 6, 7]), ("736,736", [0, 1, 5, 6, 7]), ("", [5, 6, 7]), (None, range(8)),
 ])
 def test_only_the_lines_a_phone_asks_for(host, lines, those):
     # Trips that don't say their line stay, so that nobody misses one.
