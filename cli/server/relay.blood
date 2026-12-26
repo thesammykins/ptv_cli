@@ -14,8 +14,8 @@ struct Relay {
     came: Option<u64>
     /// When PTV was last asked.
     asked: Option<u64>
-    /// When a phone last wanted it.
-    wanted: Option<u64>
+    /// How long phones are likely to want it for.
+    until: u64
     /// Whether the last question got no answer.
     failed: bool
     /// The question that is on its way, if any, and what has come back.
@@ -28,6 +28,8 @@ const LIVE_EVERY: u64 = 30_000
 const NOTICES_EVERY: u64 = 300_000
 /// How long to keep asking after the last phone wanted something, so that the next answer is ready.
 const KEEP_ASKING: u64 = 120_000
+/// How long there is to ask ahead of time. It's too short to ask twice.
+const ASK_AHEAD: u64 = 15_000
 /// How much older than usual an answer can be. The new one takes a moment to arrive.
 const SLACK: u64 = 15_000
 /// The oldest live times to pass on when PTV has stopped answering.
@@ -38,15 +40,18 @@ const STILL_USEFUL: u64 = 90_000
 enum Standing { Ready, Soon, Failed }
 
 fn Relay.of(name: str, ask: Ask, every: u64) -> Relay {
-    Relay { name: name.clone(), ask: ask.clone(), every, body: std.bytes.Bytes.new(), came: .None, asked: .None, wanted: .None, failed: false, asking: [], heard: std.bytes.Bytes.new() }
+    Relay { name: name.clone(), ask: ask.clone(), every, body: std.bytes.Bytes.new(), came: .None, asked: .None, until: 0, failed: false, asking: [], heard: std.bytes.Bytes.new() }
 }
 
 /// Notes that a phone wants this, and says whether it's there.
 fn Relay.want(mut r: Relay, now: u64) -> Standing {
-    r.wanted = .Some(now)
+    r.until = now + KEEP_ASKING
     let age = if r.came is .Some(at) { now - at } else { std.u64.MAX }
     if age <= r.every + SLACK || (r.failed && age <= STILL_USEFUL) { .Ready } else if r.failed { .Failed } else { .Soon }
 }
+
+/// Asks PTV once for something that a phone hasn't wanted yet.
+fn Relay.ask_ahead(mut r: Relay, now: u64) { r.until = std.num.max(r.until, now + ASK_AHEAD) }
 
 /// Asks PTV when it's time, and takes in what has come back.
 fn Relay.turn(mut r: Relay, now: u64) needs { std.sys.Process, std.sys.Stdio } {
@@ -59,8 +64,7 @@ fn Relay.turn(mut r: Relay, now: u64) needs { std.sys.Process, std.sys.Stdio } {
 }
 
 fn Relay.is_due(r: Relay, now: u64) -> bool {
-    let .Some(wanted) = r.wanted else { return false }
-    now - wanted <= KEEP_ASKING && (r.asked is .None || (r.asked is .Some(at) && now - at >= r.every))
+    now < r.until && (r.asked is .None || (r.asked is .Some(at) && now - at >= r.every))
 }
 
 fn Relay.listen(mut r: Relay, now: u64) needs { std.sys.Process, std.sys.Stdio } {

@@ -238,6 +238,8 @@ def test_ptv_is_asked_once_for_everybody(host):
         time.sleep(0.2)
     assert asked(host, path) == 1
     until(lambda: asked(host, path) == 2, 5)
+    # Whatever the first screen asks for next is on its way before it asks, but only once, and the map's vehicles aren't.
+    assert [asked(host, p) for p in ("/realtime/v1/tram/trip-updates", "/realtime/v1/tram/service-alerts", "/v3/disruptions", "/realtime/v1/tram/vehicle-positions")] == [1, 1, 1, 0]
 
 
 def test_when_ptv_is_down(host):

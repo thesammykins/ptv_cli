@@ -336,7 +336,15 @@ fn Desk.timetable(d: Desk, have: str) -> Reply {
 /// What PTV said about one thing. 202 means that the server is asking, so ask again in a moment.
 fn Desk.relay(mut d: Desk, name: str, move kind: str, query: str) -> Reply {
     let .Some(i) = d.relays.find_index({ r => r.name == name }) else { return empty(404) }
-    match d.relays[i].want(d.now) { .Soon => return empty(202), .Failed => return empty(502), .Ready => {} }
+    match d.relays[i].want(d.now) {
+        .Soon => {
+            // Someone has just opened the app, and it asks for one thing after another. Only its map wants vehicles.
+            for r in mut d.relays { if !r.name.ends_with("vehicle-positions") { r.ask_ahead(d.now) } }
+            return empty(202)
+        }
+        .Failed => return empty(502)
+        .Ready => {}
+    }
     let body = d.relays[i].body.view_of()
     let all = Reply { kind, body: body.to_vec(), ..empty(200) }
     if !name.starts_with("bus-") { return all }
