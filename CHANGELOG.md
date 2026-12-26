@@ -10,6 +10,12 @@
   invite`, `phones` and `remove` say who can use it. [How to set it up](docs/server.md).
   There's a container for it too, `ghcr.io/thesammykins/ptv-server`, for Intel and ARM.
 
+### Fixed
+
+- A notice about one town's bus no longer shows up on another town's bus with the same
+  number. Shepparton's 5 had Bendigo's holiday timetable on it, for example. This was
+  in `plan`, `next`, `station` and `disruptions --route`.
+
 ## 1.1.1
 
 ### Fixed

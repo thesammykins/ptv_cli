@@ -1,0 +1,19 @@
+namespace ptv.api
+
+fn bus(mode: u64, id: str, number: str, name: str) -> ptv.pack.Route { ptv.pack.Route { id: "$mode:$id", mode, short_name: number.clone(), long_name: name.clone(), colour: .None } }
+
+fn said(id: str, number: str, name: str) -> Route { Route { route_type: 2, route_gtfs_id: id.clone(), route_number: number.clone(), route_name: name.clone(), ..Route {} } }
+
+test "a bus is the one in its own town, and not another with its number" {
+    let bendigo = said("4-B05", "5", "Huntly - Kangaroo Flat via Bendigo Station")
+    assert same_line(bendigo, bus(4, "61-B05-aus-1", "5", "Huntly - Kangaroo Flat via Bendigo Station"))
+    assert !same_line(bendigo, bus(4, "64-L05-aus-1", "5", "Traralgon - Churchill"))
+    assert !same_line(bendigo, bus(6, "6-Sh5-vpt-1", "5", "Shepparton - Archer (Route 5)"))
+    // The two don't write zeros alike.
+    assert same_line(said("6-073", "1", "Bairnsdale - West Bairnsdale"), bus(6, "6-73-vpt-1", "1", "Bairnsdale - West Bairnsdale (Route 1)"))
+    // One line can be under two codes.
+    assert same_line(said("4-453", "453", "Melton - Melton Station via Brookfield"), bus(4, "45-45X-aus-1", "453", "Melton - Melton Station via Brookfield"))
+    // Anything without a code goes by its number.
+    assert same_line(said("", "5", ""), bus(4, "64-L05-aus-1", "5", "Traralgon - Churchill"))
+    assert !same_line(bendigo, bus(4, "61-B05-aus-1", "50", "Bendigo Station - Epsom Station via Goynes Rd"))
+}
