@@ -1,0 +1,18 @@
+# Fill in the four settings, then run `docker compose up` and scan the code that it prints.
+services:
+  ptv-server:
+    image: ghcr.io/thesammykins/ptv-server:1
+    container_name: ptv-server
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    volumes: ["data:/data"]
+    environment:
+      PUBLIC_URL: https://ptv.example.com
+      PTV_OPENDATA_KEY_ID: ""
+      PTV_TIMETABLE_DEV_ID: ""
+      PTV_TIMETABLE_API_KEY: ""
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:

@@ -16,6 +16,19 @@ that adds HTTPS in front of it, such as Pangolin, Caddy or a Cloudflare tunnel. 
 any login page that the proxy puts in the way, because the app can't get past one.
 The server checks each phone itself.
 
+The quickest way is a container. Fill in the settings in
+[`compose.yaml`](../container/compose.yaml), then run `docker compose up`.
+
+On Unraid, save the template with this in its terminal, then go to Docker, choose Add
+Container, and pick `ptv-server` from the list of templates:
+
+```sh
+curl -fo /boot/config/plugins/dockerMan/templates-user/my-ptv-server.xml \
+  https://raw.githubusercontent.com/thesammykins/ptv_cli/main/container/unraid.xml
+```
+
+Or run it as it is:
+
 ```sh
 export PUBLIC_URL=https://ptv.example.com
 export PTV_OPENDATA_KEY_ID=your-key
@@ -24,8 +37,8 @@ export PTV_TIMETABLE_API_KEY=your-key
 ptv server run
 ```
 
-It prints a QR code. Scan it with the first phone, which can then add others from
-Settings. That first code lasts until somebody uses it.
+It prints a QR code, and a container has that in its log. Scan it with the first phone,
+which can then add others from Settings. That first code lasts until somebody uses it.
 
 | Setting | What it's for |
 | --- | --- |
@@ -46,7 +59,8 @@ ptv server phones     # who has joined, and the day each last asked for somethin
 ptv server remove 2   # that phone has to be invited again
 ```
 
-Run these on the same computer, with the same `PTV_DATA_DIR`. An invitation works once.
+Run these on the same computer, with the same `PTV_DATA_DIR`. In a container, put
+`docker exec ptv-server` in front of them. An invitation works once.
 Each phone then has a key of its own, and the server keeps only a hash of it.
 
 ## What a phone can ask

@@ -133,9 +133,68 @@ jobs:
           name: ${{ matrix.name }}
           path: dist/*
 
-  publish:
+  # The same Linux programs that people download, in an image for `ptv server run`.
+  container:
     needs: [tag, build]
     if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.build.result == 'success' || needs.tag.outputs.rehearsal != '') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/thesammykins/ptv-server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: Linux_*
+          merge-multiple: true
+          run-id: ${{ needs.tag.outputs.rehearsal || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Build
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          mkdir -p image/amd64 image/arm64
+          tar -xzf "dist/ptv_${version}_Linux_x86_64.tar.gz" -C image/amd64
+          tar -xzf "dist/ptv_${version}_Linux_arm64.tar.gz" -C image/arm64
+          cp NOTICE image/
+          docker buildx create --use
+          docker buildx build --load --tag "$IMAGE" --file container/Dockerfile image
+
+      - name: Start it as a host would
+        run: |
+          sed -i 's/ptv-server:1$/ptv-server/' container/compose.yaml
+          docker compose --file container/compose.yaml up --detach --pull never
+          for _ in $(seq 60); do
+            docker logs ptv-server 2>&1 | grep -q 'the timetable is ready' && break
+            sleep 5
+          done
+          docker logs ptv-server
+          docker logs ptv-server 2>&1 | grep -q 'the timetable is ready'
+          code=$(docker exec ptv-server ptv server invite --json | jq -r '.link | split("#")[1]')
+          key=$(curl -sf --data "{\"code\": \"$code\", \"name\": \"CI\"}" http://localhost:8080/v1/phones | jq -r .key)
+          curl -sf --header "Authorization: Bearer $key" http://localhost:8080/v1/server | jq -e .format
+
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --push --provenance=false --platform linux/amd64,linux/arm64 \
+            --tag "$IMAGE:$version" --tag "$IMAGE:${version%%.*}" --tag "$IMAGE:latest" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$version" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --file container/Dockerfile image
+
+  publish:
+    needs: [tag, build, container]
+    if: ${{ !cancelled() && needs.tag.result == 'success' && needs.container.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

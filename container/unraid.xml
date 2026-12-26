@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>ptv-server</Name>
+  <Repository>ghcr.io/thesammykins/ptv-server:1</Repository>
+  <Registry>https://github.com/thesammykins/ptv_cli/pkgs/container/ptv-server</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/thesammykins/ptv_cli/issues</Support>
+  <Project>https://github.com/thesammykins/ptv_cli/blob/main/docs/server.md</Project>
+  <Overview>Gives the PTV app on your household's phones live times, notices and the timetable for public transport in Victoria, with one set of keys. The first start prints a code in the log. Scan it with a phone to join.</Overview>
+  <Category>Tools:</Category>
+  <TemplateURL>https://raw.githubusercontent.com/thesammykins/ptv_cli/main/container/unraid.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/thesammykins/ptv_cli/main/container/icon.png</Icon>
+  <ExtraParams>--user=99:100 --restart=unless-stopped --read-only --cap-drop=ALL --security-opt=no-new-privileges</ExtraParams>
+  <Config Name="Address" Target="PUBLIC_URL" Default="" Mode="" Description="The address that phones use, such as https://ptv.example.com. Your proxy sends it to the port below." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Open Data key" Target="PTV_OPENDATA_KEY_ID" Default="" Mode="" Description="For live times. It's free from opendata.transport.vic.gov.au." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Timetable API ID" Target="PTV_TIMETABLE_DEV_ID" Default="" Mode="" Description="For notices about buses and V/Line. PTV emails it with the key below." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Timetable API key" Target="PTV_TIMETABLE_API_KEY" Default="" Mode="" Description="For notices about buses and V/Line." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Port" Target="8080" Default="8080" Mode="tcp" Description="Where your proxy finds the server." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/ptv-server" Mode="rw" Description="The timetable, and the phones that have joined." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/ptv-server</Config>
+</Container>

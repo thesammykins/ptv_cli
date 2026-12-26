@@ -1,0 +1,7 @@
+# Runs `ptv server` on an Amp Box. `docs/server.md` says what it needs.
+build: tools/install-blood.sh && PATH="$HOME/.blood/bin:$PATH" && blood pkg fetch && tools/build-release.sh x86_64-unknown-linux-musl build/box/ptv
+source: false
+artifacts: [build/box]
+services:
+  web:
+    command: sh -c 'PUBLIC_URL="$AMP_DEPLOYMENT_URL" PTV_DATA_DIR="$AMP_DEPLOYMENT_DATA_DIRECTORY" exec build/box/ptv server run'

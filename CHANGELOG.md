@@ -8,6 +8,7 @@
   invite, using your PTV keys. It's for people who host things at home and want the
   Android app to work for the household without a key on each phone. `ptv server
   invite`, `phones` and `remove` say who can use it. [How to set it up](docs/server.md).
+  There's a container for it too, `ghcr.io/thesammykins/ptv-server`, for Intel and ARM.
 
 ## 1.1.1
 

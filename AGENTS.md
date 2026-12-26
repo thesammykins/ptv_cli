@@ -106,6 +106,8 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `specs/`
 
 `VERSION` holds the release version. Before tagging, set it, set the `-dev` version in `cli/version.blood`, and rename the changelog's `Unreleased` section to the same version. `gh workflow run release.yml` rehearses a release without publishing. Tagging the merged commit `vX.Y.Z` runs `.github/workflows/release.yml`, which rejects a tag that doesn't match both. If a rehearsal started in the last 24 hours passed on that commit, it publishes the files that rehearsal tested; otherwise it builds and tests each download first. Either way it adds `checksums.txt`.
 
+Each release also publishes `ghcr.io/thesammykins/ptv-server`, which holds the same Linux downloads (`container/Dockerfile`), under its version, its first number and `latest`. A rehearsal builds it, starts it with `container/compose.yaml` and joins it, and publishes nothing. `container/unraid.xml` is the template for Unraid, which runs it as user 99, so nothing in the image can rely on its own user.
+
 `.github/workflows/retry.yml` reruns jobs that GitHub cancelled because no machine was free, up to three times. It leaves a run alone if anything really failed.
 
 Downloads cover Linux x86-64, Linux ARM64 and Apple silicon with macOS 15 or later. Blood 0.0.19 supports neither Intel Macs nor Windows.
