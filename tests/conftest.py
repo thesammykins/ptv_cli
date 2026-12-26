@@ -56,15 +56,18 @@ def fake_clock():
     """What makes a program believe the time it is told, on Linux or a Mac.
 
     Programs with a fake clock share a file, which the one that made it deletes as it exits. A program that it
-    left in the background crashes if it opens the file just then. So this one makes it, and runs to the end.
+    left in the background can't start if it opens the file just then, so they go without. The `faketime` command
+    always makes one, so this only looks for the library beside it.
     """
-    names = ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_FORCE_FLAT_NAMESPACE", "FAKETIME_SHARED")
-    show = f"import json, os, sys; print(json.dumps({{k: v for k, v in os.environ.items() if k in {names}}}), flush=True); sys.stdin.read()"
-    assert shutil.which("faketime"), "install faketime first"
-    with subprocess.Popen(["faketime", "-f", "+0", sys.executable, "-c", show], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
-        clock = json.loads(first.stdout.readline())
-        assert "FAKETIME_SHARED" in clock
-        yield clock
+    command = shutil.which("faketime")
+    assert command, "install faketime first"
+    root = pathlib.Path(command).resolve().parents[1]
+    if sys.platform == "darwin":
+        library = {"DYLD_INSERT_LIBRARIES": f"{root}/lib/faketime/libfaketime.1.dylib", "DYLD_FORCE_FLAT_NAMESPACE": "1"}
+    else:
+        # The system puts its own name for the folder in place of $LIB.
+        library = {"LD_PRELOAD": f"{root}/$LIB/faketime/libfaketime.so.1"}
+    return {**library, "FAKETIME_DISABLE_SHM": "1"}
 
 
 class Ran:
