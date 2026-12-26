@@ -116,6 +116,7 @@ class Ptv:
         return self
 
     def environment(self):
+        self.site.computer = self.env["HOME"]
         local = self.now.astimezone(zoneinfo.ZoneInfo(self.env["TZ"]))
         return {**self.env, "FAKETIME": local.strftime("%Y-%m-%d %H:%M:%S")}
 

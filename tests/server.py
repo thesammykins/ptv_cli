@@ -20,9 +20,14 @@ class Site:
         self.live = self.api = None
         self.addresses, self.asked = {}, []
         self.answer = None
+        # The one whose questions count. A server that has stopped can leave one on its way from an earlier test.
+        self.computer = ""
         site = self
 
         class Handler(BaseHTTPRequestHandler):
+            def parse_request(self):
+                return super().parse_request() and self.headers["From-Computer"] == site.computer
+
             def do_GET(self):
                 url = urllib.parse.urlsplit(self.path)
                 query = urllib.parse.parse_qs(url.query)

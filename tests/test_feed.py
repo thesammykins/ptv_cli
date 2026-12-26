@@ -208,10 +208,10 @@ def publish(ptv, tag, feed):
     ptv.site.feed = feed
 
 
-def wait_until(done):
+def wait_until(ptv, done):
     end = time.monotonic() + 20
     while not done():
-        assert time.monotonic() < end, "nothing happened in the background"
+        assert time.monotonic() < end, f"nothing happened in the background: {ptv.site.asked}, {(ptv.data / 'feed-check.json').read_text()}"
         time.sleep(.05)
 
 
@@ -221,7 +221,7 @@ def test_a_newer_timetable_arrives_in_the_background(ptv):
     before = pack.stat().st_ino
     r = ptv("timetable", BUS_STOP, "--route", "753", "--limit", "1", "--json")
     assert "fetching it in the background" in r.err and r.json["departures"][0]["headsign"] == "Bayswater Station"
-    wait_until(lambda: pack.stat().st_ino != before)
+    wait_until(ptv, lambda: pack.stat().st_ino != before)
     assert ptv("timetable", BUS_STOP, "--route", "753", "--limit", "1", "--json").json["departures"][0]["headsign"] == "Boronia Station"
 
 
@@ -231,7 +231,7 @@ def test_a_timetable_that_has_run_out_is_replaced(ptv):
     before = (ptv.data / "victoria.pack").stat().st_ino
     r = ptv("timetable", BUS_STOP, code=1)
     assert "covers 2026-09-01 to 2027-04-30, not 2027-05-03" in r.err and "fetching it in the background" in r.err
-    wait_until(lambda: (ptv.data / "victoria.pack").stat().st_ino != before)
+    wait_until(ptv, lambda: (ptv.data / "victoria.pack").stat().st_ino != before)
     assert ptv("timetable", BUS_STOP, "--json").json["departures"]
 
 
@@ -241,7 +241,7 @@ def test_a_newer_timetable_that_cannot_be_used_is_fetched_once_a_day(ptv):
     downloads = asked(ptv, "GET")
     failure = lambda: ptv("gtfs", "check", "--json").json.get("update_error")
     assert "fetching it in the background" in ptv("lines").err
-    wait_until(failure)
+    wait_until(ptv, failure)
     for _ in range(3):
         r = ptv("lines", "--json")
         assert "the update failed" in r.err and "gtfs.zip" in r.err and "run 'ptv gtfs update'" in r.err
@@ -250,7 +250,7 @@ def test_a_newer_timetable_that_cannot_be_used_is_fetched_once_a_day(ptv):
     # The next day it tries again by itself.
     ptv.at(8, 3, world.dt.date(2026, 12, 25))
     assert "fetching it in the background" in ptv("lines").err
-    wait_until(lambda: asked(ptv, "GET") == downloads + 2 and failure())
+    wait_until(ptv, lambda: asked(ptv, "GET") == downloads + 2 and failure())
     # Nobody has to wait for that, and once an update works the failure is forgotten.
     ptv.site.feed = good
     ptv("gtfs", "update")

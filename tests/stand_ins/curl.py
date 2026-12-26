@@ -14,6 +14,7 @@ if not config.startswith('url = "http://127.0.0.1:'):
     with open(os.environ["STAND_IN_ESCAPES"], "a") as f:
         print(config.split("\n")[0], file=f)
     sys.exit(6)
+config += f'header = "From-Computer: {os.environ["HOME"]}"\n'
 mine, curls = os.pipe()
 os.write(curls, config.encode())
 os.close(curls)
