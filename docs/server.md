@@ -21,13 +21,18 @@ The server checks each phone itself.
 The quickest way is a container. Fill in the settings in
 [`compose.yaml`](../container/compose.yaml), then run `docker compose up`.
 
-On Unraid, save the template with this in its terminal, then go to Docker, choose Add
-Container, and pick `ptv-server` from the list of templates:
+On Unraid, paste this into its terminal to save the template:
 
 ```sh
-curl -fo /boot/config/plugins/dockerMan/templates-user/my-ptv-server.xml \
+curl --create-dirs -fo /boot/config/plugins/dockerMan/templates-user/my-ptv-server.xml \
   https://raw.githubusercontent.com/thesammykins/ptv_cli/main/container/unraid.xml
 ```
+
+1. Go to Docker, choose Add Container, and pick `ptv-server` under "User templates".
+2. Fill in the address and your keys. If something else has port 8080, change Port to a
+   free one. Then choose Apply.
+3. Click the container's icon and choose Logs to see the code for your first phone. Your
+   proxy has to be ready before you scan it.
 
 Or run it as it is:
 
@@ -41,6 +46,23 @@ ptv server run
 
 It prints a QR code, and a container has that in its log. Scan it with the first phone,
 which can then add others from Settings. That first code lasts until somebody uses it.
+
+### Behind Pangolin
+
+This is for a Pangolin that reaches your computer through Newt.
+
+1. Go to Public Resources, choose Add Resource, and pick HTTP(S). Its domain has to be the
+   name in `PUBLIC_URL`.
+2. Add a target on the site that Newt connects: `http`, your computer's address on your
+   own network, such as `192.168.1.10`, and the port from above. `localhost` doesn't work
+   when Newt is in a container, because there it means Newt itself.
+3. Open the resource's Authentication tab, turn off Platform SSO, and save. It's on for
+   every new resource, and the app can't sign in to it.
+
+`curl -i https://ptv.example.com/health` says `200` when it's ready. If it sends you to a
+login page instead, Platform SSO is still on.
+
+### Settings
 
 | Setting | What it's for |
 | --- | --- |
