@@ -33,6 +33,8 @@ struct Offer {
     notices: bool
     /// The format of the timetable here. A phone whose own is another makes its own timetable.
     format: u64
+    /// Whether it can alert a phone that has a push app.
+    alerts: bool
 }
 
 /// An invitation, as a link and as a QR code of it.
@@ -70,7 +72,10 @@ struct Desk {
     url: str
     door: Door
     relays: Vec<Relay>
+    crier: Crier
     offer: Offer
+    /// The timetable's lines and nothing else, or none until there is a timetable.
+    routes: ptv.pack.Network
     /// The timetable that `ptv gtfs update` wrote, zipped to a quarter of its size. Empty until there is one.
     pack: Vec<u8>
     /// PTV's name for the file that the timetable came from.
@@ -120,7 +125,9 @@ fn server_run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sy
     if key is .Some(k) { for f in ptv.realtime.FEEDS { relays.push(Relay.of(f.id, Ask { seconds: NEWS_SECONDS, ..live_question(k, f) }, LIVE_EVERY)) } }
     if api is .Some(a) { relays.push(Relay.of("notices", Ask { seconds: NEWS_SECONDS, ..a.question("/v3/disruptions", mode_query([2, 3])) }, NOTICES_EVERY)) }
     let desk = Desk {
-        url, door, relays: move relays, offer: Offer { live: key is .Some(_), notices: api is .Some(_), format: ptv.pack.FORMAT.to_u64() }
+        url, door, relays: move relays, crier: Crier.new()
+        offer: Offer { live: key is .Some(_), notices: api is .Some(_), format: ptv.pack.FORMAT.to_u64(), alerts: key is .Some(_) || api is .Some(_) }
+        routes: ptv.pack.Network { feed: ptv.pack.Feed {}, first_day: 0, days: 0, stops: [], places: [], suburbs: [], routes: [] }
         pack: [], pack_tag: "", pack_built: 0, updating: [], update_at: 0, now: 0, at: now(), today: ""
     }
     defer { desk.close() }
@@ -175,16 +182,17 @@ fn Desk.serve(mut d: Desk, dir: str, zone: time.TimeZone, listener: std.os.Fd) n
         d.at = now()
         d.today = dashed(ptv.clock.day_of(zone, d.at))
         http.Reactor.dispatch_with_sockets(mut reactor, transport, mut d, at)?
-        cycle.next_tick_ms = at.ms + d.turn(dir)
+        cycle.next_tick_ms = at.ms + d.turn(dir, zone)
     }
 }
 
 /// Does what's due, and says how long the next turn can wait.
-fn Desk.turn(mut d: Desk, dir: str) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Random } {
+fn Desk.turn(mut d: Desk, dir: str, zone: time.TimeZone) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Random } {
     d.door.turn()
     for r in mut d.relays { r.turn(d.now) }
+    d.cry(dir, zone)
     d.update(dir)
-    if d.relays.any({ r => !r.asking.is_empty() }) { BUSY } else { IDLE }
+    if d.relays.any({ r => r.errand.is_out() }) || d.crier.is_busy() { BUSY } else { IDLE }
 }
 
 /// Keeps the timetable new. Another `ptv` does the work, so phones never wait for it.
@@ -215,11 +223,13 @@ fn Desk.load_pack(mut d: Desk, dir: str) -> bool needs { std.sys.Fs } {
     d.pack = std.compress.gzip.compress(bytes)
     d.pack_tag = net.feed.etag.clone()
     d.pack_built = net.feed.built_at
+    d.routes = ptv.pack.Network { stops: [], places: [], suburbs: [], ..net }
     true
 }
 
-fn Desk.close(move d: Desk) needs { std.sys.Process } {
-    let Desk { relays, updating, .. } = move d
+fn Desk.close(move d: Desk) needs { std.sys.Fs, std.sys.Process } {
+    let Desk { relays, crier, updating, .. } = move d
+    Crier.close(move crier)
     for r in move relays { Relay.close(move r) }
     for child in move updating { std.sys.IoChild.abort(move child) }
 }
@@ -309,6 +319,15 @@ fn Desk.reply(mut d: Desk, method: http.Method, path: str, query: str, who: Opti
             d.door.leave(i)
             empty(204)
         }
+        .Put if path == "/v1/phones/me/alerts" => {
+            let .Phone(i) = v else { return empty(404) }
+            d.alert(i, body)
+        }
+        .Delete if path == "/v1/phones/me/alerts" => {
+            let .Phone(i) = v else { return empty(404) }
+            d.door.hush(d.door.phones.all[i].number)
+            empty(204)
+        }
         .Get if path == "/v1/phones" && v == .Host => json(Guests { phones: [Guest { number: p.number, name: p.name.clone(), joined: p.joined.clone(), last_seen: p.last_seen.clone() } for p in d.door.phones.all] })
         .Delete if path.starts_with("/v1/phones/") && v == .Host => {
             let number = std.num.parse_u64(path["/v1/phones/".len()..]) ?? 0
@@ -323,6 +342,16 @@ fn Desk.reply(mut d: Desk, method: http.Method, path: str, query: str, who: Opti
 fn Desk.join(mut d: Desk, body: [u8]) -> Reply {
     let j = std.json.decode_bytes<Joining>(body) catch { std.json.Bad { .. } => return empty(400) }
     match d.door.join(j.code, j.name, d.at, d.today) { .Ok(key) => json(Joined { key }), .Err(status) => empty(status) }
+}
+
+fn Desk.alert(mut d: Desk, i: u64, body: [u8]) -> Reply {
+    if !d.offer.alerts { return empty(404) }
+    let a = std.json.decode_bytes<Alerts>(body) catch { std.json.Bad { .. } => return empty(400) }
+    if !a.to.works() { return empty(400) }
+    let number = d.door.phones.all[i].number
+    d.crier.forget(number)
+    if d.door.alert(i, move a) && !d.crier.greet.contains(number) { d.crier.greet.push(number) }
+    empty(204)
 }
 
 /// The timetable, unless the phone has one from the same file of PTV's. A proxy can add `W/` to the tag.

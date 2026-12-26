@@ -1,0 +1,57 @@
+namespace ptvcli
+
+/// Where a phone's push app takes messages for it, and the keys that only the phone can open them with. All three are
+/// as Web Push has them, and both keys are in URL-safe base64.
+@derive(std.Json, Eq)
+struct Letterbox {
+    /// Whoever knows this can wake the phone, so it's kept like a key.
+    endpoint: str
+    p256dh: str
+    auth: str
+}
+
+const PUBLIC_BYTES: u64 = 65
+const AUTH_BYTES: u64 = 16
+
+/// Whether something can be sealed for it, and sent over HTTPS to a name.
+fn Letterbox.works(l: Letterbox) -> bool {
+    if !l.endpoint.starts_with("https://") || l.endpoint.len() > 1_000 || clean(l.endpoint) != l.endpoint { return false }
+    let host = site(l.endpoint)
+    if !is_host(host) || !host.contains(".") || l.endpoint.contains("@") { return false }
+    // One is as good a private key as any for finding out whether theirs is on the curve.
+    let one = [0u8; 32]
+    one[31] = 1
+    l.seal("", one, [0u8; 16]) is .Some(_)
+}
+
+/// Encrypts a message as RFC 8291 says, with a private key and a salt that are used once. `.None` when the phone's keys
+/// aren't keys.
+fn Letterbox.seal(l: Letterbox, text: [u8], mine: [u8; 32], salt: [u8]) -> Option<Vec<u8>> {
+    let phone = std.enc.base64_decode_vec(l.p256dh, .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    let secret = std.enc.base64_decode_vec(l.auth, .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    if phone.len() != PUBLIC_BYTES || secret.len() != AUTH_BYTES { return .None }
+    let public = [0u8; 65]
+    tls.p256_public_into(mine, mut public)
+    let shared = tls.p256_shared(mine, phone) catch { tls.BadKeyShare { .. } => return .None }
+    let first = std.crypto.hkdf_sha256_extract(secret, shared.expose())
+    shared.wipe()
+    let about = std.bytes.of_str("WebPush: info\0")
+    about.push_bytes(phone)
+    about.push_bytes(public)
+    try {
+        let main = std.crypto.hkdf_sha256_extract(salt, std.crypto.hkdf_sha256_expand(first, about, 32)?)
+        let key = std.crypto.hkdf_sha256_expand(main, "Content-Encoding: aes128gcm\0", 16)?
+        let nonce = std.crypto.hkdf_sha256_expand(main, "Content-Encoding: nonce\0", 12)?
+        // A 2 ends the last record.
+        let plain = text.to_vec()
+        plain.push(2)
+        let sealed = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_seal(key, nonce, "", plain, mut sealed)?
+        let out = salt.to_vec()
+        // The size of a record, 4,096, and then the size of the key.
+        out.push_bytes([0u8, 0, 16, 0, PUBLIC_BYTES.to_u8()])
+        out.push_bytes(public)
+        out.push_bytes(sealed.view_of())
+        Option.Some(out)
+    } catch { std.crypto.HkdfError.OutputTooLong | std.crypto.AeadError.InvalidKeyLength | std.crypto.AeadError.InvalidNonceLength | std.crypto.AeadError.InputTooLong | std.crypto.AeadError.BadTag => .None }
+}

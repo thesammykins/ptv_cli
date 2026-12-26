@@ -189,7 +189,7 @@ def pack(program, fake_clock, site, tmp_path_factory):
 def bare(program, fake_clock, site, tmp_path):
     """A computer that has never run ptv."""
     site.feed, site.published, site.answer = world.timetable(), dict(PUBLISHED), None
-    site.addresses, site.asked = {}, []
+    site.addresses, site.asked, site.pushed, site.push_answers = {}, [], [], []
     return Ptv(program, fake_clock, site, tmp_path)
 
 

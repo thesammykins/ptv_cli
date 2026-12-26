@@ -1,5 +1,6 @@
 """`ptv server`: who may join, what phones get, and how often PTV is asked."""
 
+import base64
 import datetime as dt
 import gzip
 import http.client
@@ -10,8 +11,11 @@ import socket
 import subprocess
 import time
 
+import http_ece
 import pytest
 import qrcode
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from google.transit import gtfs_realtime_pb2 as gtfs_rt
 from qrcode.util import MODE_8BIT_BYTE, QRData
 
@@ -108,7 +112,7 @@ def test_the_first_phone(live):
     # The first invitation outlives the time it takes to set up a proxy.
     host.later(3 * 86_400)
     key = host.join(link)
-    assert json.loads(host.get("/v1/server", key)[2]) == {"live": True, "notices": True, "format": 7}
+    assert json.loads(host.get("/v1/server", key)[2]) == {"live": True, "notices": True, "format": 7, "alerts": True}
     assert host.join(link) == 410
     host.stop()
     # A phone stays joined when the server starts again, and nobody new is let in.
@@ -172,7 +176,7 @@ def test_the_host_can_remove_a_phone(host):
 
 def test_strangers_get_nothing(host):
     key = host.join()
-    for method, path in [("GET", p) for p in ("/v1/server", "/v1/timetable/7", "/v1/notices", "/v1/live/metro-trip-updates", "/v1/phones", "/", "/nothing")] + [("POST", "/v1/invitations"), ("DELETE", "/v1/phones/me"), ("DELETE", "/v1/phones/1")]:
+    for method, path in [("GET", p) for p in ("/v1/server", "/v1/timetable/7", "/v1/notices", "/v1/live/metro-trip-updates", "/v1/phones", "/", "/nothing")] + [("POST", "/v1/invitations"), ("DELETE", "/v1/phones/me"), ("DELETE", "/v1/phones/1"), ("PUT", "/v1/phones/me/alerts"), ("DELETE", "/v1/phones/me/alerts")]:
         for wrong in (None, "", "x", key[:-1], key + "0", key.upper()):
             assert host.ask(method, path, wrong)[0] == 401, (method, path)
     # A phone can add another, but only the host can see or remove them.
@@ -262,7 +266,7 @@ def test_without_a_key(live, missing, offer, gone):
     host = Host(live)
     key = host.join()
     page = json.loads(host.get("/v1/server", key)[2])
-    assert (page["live"], page["notices"]) == offer and host.ask("GET", gone, key)[0] == 404
+    assert page["alerts"] and (page["live"], page["notices"]) == offer and host.ask("GET", gone, key)[0] == 404
     assert missing[0] in host.printed()
     host.stop()
 
@@ -291,6 +295,117 @@ def test_the_server_makes_its_own_timetable(bare):
     host = Host(bare)
     until(lambda: host.ask("GET", "/v1/timetable/7", key)[1]["ETag"] == '"feed-2"', 30)
     host.stop()
+
+
+def plain(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+class Phone:
+    """A phone with a push app, which is the only one that can open its messages."""
+
+    def __init__(self, host, name, *lines):
+        self.host, self.name, self.key = host, name, host.join(name=name)
+        self.private, self.secret = ec.generate_private_key(ec.SECP256R1()), name.encode().ljust(16, b"-")
+        self.box = {"endpoint": f"https://push.example.com/{name}?up=1", "p256dh": plain(self.private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)), "auth": plain(self.secret)}
+        self.status = self.follow(*lines)
+
+    def follow(self, *lines, **other):
+        return self.host.ask("PUT", "/v1/phones/me/alerts", self.key, {"to": {**self.box, **other}, "lines": lines})[0]
+
+    def heard(self):
+        out = []
+        for path, headers, body in self.host.ptv.site.pushed:
+            if path == f"/push/{self.name}?up=1":
+                assert headers["Content-Encoding"] == "aes128gcm" and headers["TTL"] == "900" and headers["Urgency"] == "high" and len(body) <= 4096
+                out.append(json.loads(http_ece.decrypt(body, private_key=self.private, auth_secret=self.secret))["troubles"])
+        return out
+
+
+def test_alerts(host):
+    """A phone hears about trouble on its own lines once, soon after PTV says it, and never about what was wrong already."""
+    site, long = host.ptv.site, "The driver’s radio failed. " * 300
+    site.live.alert("metro", "Minor Delays", ["vic-02-GWY"], text="Old trouble at Glen Waverley.")
+    site.api.notice(1, "metro_bus", "Old trouble on the 753", "Diversion", [13270])
+    first = Phone(host, "first", "2:vic-02-GWY", "3:vic-03-78", "4:vic-04-753", "2:gone")
+    until(lambda: asked(host, "/realtime/v1/metro/service-alerts") == asked(host, "/v3/disruptions") == 1)
+    time.sleep(0.5)
+    # These two follow once the server has looked through PTV's answer, and what comes in the next one is news to them too.
+    other, quiet = Phone(host, "other", "2:vic-02-BEG", "2:vic-02-GWY"), Phone(host, "quiet", "2:vic-02-BEG")
+    assert [p.status for p in (first, other, quiet)] == [204] * 3
+    # Each one first gets a message with nothing in it, which shows that they arrive.
+    until(lambda: [p.heard() for p in (first, other, quiet)] == [[[]]] * 3)
+    assert asked(host, "/realtime/v1/metro/service-alerts") == asked(host, "/v3/disruptions") == 1
+    site.live.alert("metro", "Minor Delays", ["vic-02-GWY"], text="Minor delays due to a trespasser near Kooyong. Allow extra travel time of up to 20 minutes.")
+    site.live.alert("metro", "Suspended", ["vic-02-GWY-R"], text=long)
+    site.live.alert("metro", "Planned Works: Buses replace trains", ["vic-02-GWY"])
+    site.live.alert("metro", "Lift out of service at Kooyong", ["vic-02-GWY"])
+    site.api.notice(2, "metro_bus", "Route 753 diverting around a fire", "Diversion", [13270])
+    site.api.notice(2, "regional_coach", "Route 753 diverting around a fire", "Diversion", [13270])
+    site.api.notice(3, "metro_bus", "Timetable for Christmas", "Service Information", [13270])
+    site.api.notice(4, "metro_bus", "Starts tomorrow", "Diversion", [13270], start=80_000)
+    until(lambda: all(sum(map(len, p.heard())) == 2 for p in (first, other)), 45)
+    delay = {"notice": {"id": "metro-1", "title": "Minor delays", "text": "Minor delays due to a trespasser near Kooyong. Allow extra travel time of up to 20 minutes.", "trouble": True, "extra": 20}, "lines": ["2:vic-02-GWY"]}
+    for phone in (first, other):
+        news = sorted((t for m in phone.heard() for t in m), key=lambda t: t["notice"]["id"])
+        assert len(phone.heard()) <= 3 and news[0] == delay and [t["notice"]["id"] for t in news] == ["metro-1", "metro-2"]
+        assert long.startswith(news[1]["notice"]["text"]) and len(news[1]["notice"]["text"]) > 2_000
+    until(lambda: any(t["notice"]["id"] == "2" for m in first.heard() for t in m), 40)
+    until(lambda: asked(host, "/realtime/v1/metro/service-alerts") == 3, 40)
+    time.sleep(1)
+    assert [t["notice"]["title"] for m in first.heard() for t in m][2:] == ["Route 753 diverting around a fire"]
+    assert sum(map(len, other.heard())) == 2 and quiet.heard() == [[]]
+    assert not [p.name for p in host.ptv.data.iterdir() if p.name.startswith("alert-")]
+    assert "/first" not in host.printed()
+
+
+def test_a_push_service_that_falters(host):
+    site = host.ptv.site
+    site.push_answers = [503, 503, 201, 410]
+    gone = Phone(host, "gone", "2:vic-02-GWY")
+    until(gone.heard)
+    phone = Phone(host, "slow", "2:vic-02-GWY")
+    until(phone.heard)
+    assert host.ask("DELETE", "/v1/phones/me/alerts", gone.key)[0] == 204
+    until(lambda: len(phone.heard()) == 2, 30)
+    kept = lambda: json.loads((host.ptv.data / "phones.json").read_text())["all"][1].get("alerts")
+    # The same address gets no second greeting when its rider follows another line, and a new one does.
+    assert phone.follow("2:vic-02-BEG") == 204 and kept
+    time.sleep(1.5)
+    assert len(phone.heard()) == 2 and kept()["lines"] == ["2:vic-02-BEG"]
+    assert (host.ptv.data / "phones.json").stat().st_mode & 0o077 == 0
+    # One that's gone isn't written to again.
+    assert phone.follow("2:vic-02-GWY", endpoint="https://push.example.com/new?up=1") == 204
+    until(lambda: kept() is None)
+    # Nor is one whose rider turned alerts off while a message was waiting to go again.
+    assert [p for p, *_ in site.pushed] == ["/push/gone?up=1"] + ["/push/slow?up=1"] * 2 + ["/push/new?up=1"]
+
+
+def test_alerts_outlast_a_restart(live):
+    host = Host(live)
+    phone = Phone(host, "phone", "2:vic-02-GWY")
+    until(lambda: phone.heard() == [[]])
+    host.stop()
+    live.site.live.alert("metro", "Minor Delays", ["vic-02-GWY"], text="It began while the server was off.")
+    before = len(live.site.asked)
+    host = phone.host = Host(live)
+    until(lambda: any(p == "/realtime/v1/metro/service-alerts" for _, p, _ in live.site.asked[before:]))
+    assert host.ask("DELETE", "/v1/phones/me/alerts", phone.key)[0] == 204
+    host.stop()
+    assert phone.heard() == [[]]
+    assert json.loads((live.data / "phones.json").read_text())["all"][0].get("alerts") is None
+
+
+def test_alerts_that_cannot_be_sent(host):
+    phone = Phone(host, "odd", "2:vic-02-GWY")
+    assert phone.status == 204
+    for wrong in ({"endpoint": "http://push.example.com/odd"}, {"endpoint": "https://localhost/odd"}, {"endpoint": "file:///etc/passwd"}, {"endpoint": ""}, {"endpoint": 5}, {"p256dh": ""}, {"p256dh": phone.box["p256dh"][:-2] + "AA"}, {"auth": "AAAA"}):
+        assert phone.follow("2:vic-02-GWY", **wrong) == 400, wrong
+    for body in (b"", b"{}", b"[]", b'{"to": null, "lines": []}'):
+        assert host.ask("PUT", "/v1/phones/me/alerts", phone.key, body)[0] == 400
+    # The host's own key isn't a phone's.
+    mine = (host.ptv.data / "server.key").read_text().split(" ")[1]
+    assert host.ask("PUT", "/v1/phones/me/alerts", mine, {"to": phone.box, "lines": []})[0] == 404
 
 
 def test_many_at_once_and_none_that_hang(host):

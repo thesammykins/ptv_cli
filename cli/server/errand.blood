@@ -1,0 +1,58 @@
+namespace ptvcli
+
+/// One question for a website that nobody waits for. `turn` looks at how it's going.
+struct Errand {
+    ask: Ask
+    /// When it last set out.
+    began: Option<u64>
+    /// The curl that is out, if any, and what has come back.
+    out: Vec<std.sys.IoChild>
+    heard: std.bytes.Bytes
+}
+
+fn Errand.of(ask: Ask) -> Errand { Errand { ask: ask.clone(), began: .None, out: [], heard: std.bytes.Bytes.new() } }
+
+fn Errand.is_out(e: Errand) -> bool { !e.out.is_empty() }
+
+/// Sets out, or says why it couldn't.
+fn Errand.begin(mut e: Errand, now: u64) -> Option<Failed> needs { std.sys.Process } {
+    e.began = .Some(now)
+    e.heard = std.bytes.Bytes.new()
+    match (try start(e.ask.job())) {
+        .Ok(child) => {
+            e.out.push(move child)
+            .None
+        }
+        .Err(why) => .Some(no_curl(e.ask.url, why))
+    }
+}
+
+/// How it went, or `.None` while it's still out.
+fn Errand.turn(mut e: Errand, now: u64) -> Option<Result<Answer, Failed>> needs { std.sys.Process } {
+    let over = try {
+        while e.out[0].read_stdout_within(mut e.heard, 0)? > 0 {}
+        true
+    } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { false } else { true } }
+    // curl gives up by itself, so this only ends one that has hung.
+    let hung = now - (e.began ?? now) > (e.ask.seconds + 5) * 1000
+    if !over && !hung { return .None }
+    let child = e.out.pop() catch { std.NotFound { .. } => return .None }
+    if !over {
+        std.sys.IoChild.abort(move child)
+        return .Some(.Err(no_curl(e.ask.url, .Broke)))
+    }
+    let heard = std.bytes.Bytes.new()
+    std.mem.swap(mut heard, mut e.heard)
+    .Some(try {
+        let .Code { code } = std.sys.IoChild.wait(move child)? else { fail no_curl(e.ask.url, .Broke) }
+        Result.Ok(answer(e.ask.url, Ran { code: code.to_i64(), out: move heard })?)
+    } catch {
+        std.sys.IoError { .. } => Result.Err(no_curl(e.ask.url, .Broke))
+        Failed { why } => Result.Err(Failed { why })
+    })
+}
+
+fn Errand.close(move e: Errand) needs { std.sys.Process } {
+    let Errand { out, .. } = move e
+    for child in move out { std.sys.IoChild.abort(move child) }
+}

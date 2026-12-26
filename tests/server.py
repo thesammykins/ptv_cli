@@ -13,7 +13,7 @@ PUBLISHED = {"ETag": '"feed-1"', "Last-Modified": "Thu, 17 Dec 2026 04:22:45 GMT
 
 
 class Site:
-    """`feed`, `live`, `api` and `addresses` say what to answer, and `asked` says what came in."""
+    """`feed`, `live`, `api` and `addresses` say what to answer, and `asked` and `pushed` say what came in."""
 
     def __init__(self, feed):
         self.feed, self.published = feed, dict(PUBLISHED)
@@ -22,6 +22,8 @@ class Site:
         self.answer = None
         # The one whose questions count. A server that has stopped can leave one on its way from an earlier test.
         self.computer = ""
+        # Messages that came for phones, and what to answer the next ones with. Once those run out it takes them all.
+        self.pushed, self.push_answers = [], []
         site = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -42,6 +44,12 @@ class Site:
                     self.wfile.write(body)
 
             do_HEAD = do_GET
+
+            def do_POST(self):
+                site.pushed.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(site.push_answers.pop(0) if site.push_answers else 201)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def log_message(self, *_):
                 pass

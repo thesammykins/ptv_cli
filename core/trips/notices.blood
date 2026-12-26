@@ -57,6 +57,13 @@ pub fn Swap.name(s: Swap) -> str { if s.coaches { "Coaches" } else { "Buses" } }
 
 /// Reads a notice from the Timetable API.
 pub fn Notified.of(t: ptv.pack.Timetable, zone: time.TimeZone, x: ptv.api.Disruption) -> Notified {
+    let n = Notified.told(zone, x)
+    n.find_section(t)
+    n
+}
+
+/// Reads a notice from the Timetable API without looking for the part of a line that it means.
+pub fn Notified.told(zone: time.TimeZone, x: ptv.api.Disruption) -> Notified {
     let title = ptv.feed.tidy(x.title)
     let from = ptv.clock.read_time(x.from_date) ?? std.i64.MIN
     let until = ptv.clock.read_time(x.to_date) ?? last_service(zone, title) ?? std.i64.MAX
@@ -69,12 +76,12 @@ pub fn Notified.of(t: ptv.pack.Timetable, zone: time.TimeZone, x: ptv.api.Disrup
     n.stops = [s.stop_id for s in x.stops]
     let lower = std.text.lower(title)
     if (lower.contains("each night") || lower.contains("evening")) && from > std.i64.MIN && until < std.i64.MAX { n.nightly = .Some((ptv.clock.time_of_day(zone, from), ptv.clock.time_of_day(zone, until))) }
-    n.find_section(t)
     n
 }
 
-/// Reads an alert from the live feed about this mode's lines, at a moment in Unix time. `.None` once it's over.
-pub fn Notified.heard(t: ptv.pack.Timetable, mode: u64, x: ptv.realtime.Alert, now: i64) -> Option<Notified> {
+/// Reads an alert from the live feed about this mode's lines, at a moment in Unix time, without looking for the part of a
+/// line that it means. `.None` once it's over.
+pub fn Notified.heard(t: ptv.pack.Network, mode: u64, x: ptv.realtime.Alert, now: i64) -> Option<Notified> {
     let (from, until) = if x.periods.is_empty() { (std.i64.MIN, std.i64.MAX) } else {
         let .Some(i) = x.periods.find_index({ p => (p.end ?? std.i64.MAX) > now }) else { return .None }
         (x.periods[i].start ?? std.i64.MIN, x.periods[i].end ?? std.i64.MAX)
@@ -82,8 +89,8 @@ pub fn Notified.heard(t: ptv.pack.Timetable, mode: u64, x: ptv.realtime.Alert, n
     let (head, text) = (ptv.feed.tidy(x.title), ptv.feed.tidy(x.description))
     let routes: Vec<ptv.api.Route> = []
     for who in x.affects {
-        let .Some(r) = t.net.routes.find_index({ r => r.mode == mode && ptv.pack.own_id(r.id) == who.route }) else { continue }
-        let name = ptv.lookup.line_name(t.net.routes[r])
+        let .Some(r) = t.routes.find_index({ r => r.mode == mode && ptv.pack.own_id(r.id) == who.route }) else { continue }
+        let name = ptv.lookup.line_name(t.routes[r])
         if routes.any({ y => y.route_name == name }) { continue }
         routes.push(ptv.api.Route { route_type: ptv.lookup.route_type(mode).to_i64(), route_name: name })
     }
@@ -93,7 +100,6 @@ pub fn Notified.heard(t: ptv.pack.Timetable, mode: u64, x: ptv.realtime.Alert, n
     let n = Notified.read(if title.is_empty() { head.clone() } else { title }, text, if planned { "Planned Works" } else { head }, routes, from, until)
     n.entity = x.entity.clone()
     n.url = x.url.clone()
-    n.find_section(t)
     .Some(n)
 }
 
@@ -103,7 +109,11 @@ pub fn alerts(t: ptv.pack.Timetable, modes: [u64], now: i64, hear: ptv.realtime.
     for m in modes {
         let .Some(f) = ptv.realtime.feed_for(m, .ServiceAlerts) else { continue }
         let .Some(said) = hear(f) else { continue }
-        for a in said.alerts { if Notified.heard(t, m, a, now) is .Some(n) { out.push(n) } }
+        for a in said.alerts {
+            let .Some(n) = Notified.heard(t.net, m, a, now) else { continue }
+            n.find_section(t)
+            out.push(n)
+        }
     }
     out
 }

@@ -6,7 +6,9 @@ V/Line, and a timetable that's ready to use. The app doesn't need a server: with
 each phone asks PTV itself.
 
 Whoever runs a server can see which lines each phone looks up, so roughly where people
-go. It never gets anyone's location, and it doesn't write down what anybody asked.
+go. It never gets anyone's location, and it doesn't write down what anybody asked. A
+phone that wants sooner alerts also tells it the lines that its rider follows, and the
+server keeps those until alerts are turned off.
 
 ## Setting it up
 
@@ -63,6 +65,19 @@ Run these on the same computer, with the same `PTV_DATA_DIR`. In a container, pu
 `docker exec ptv-server` in front of them. An invitation works once.
 Each phone then has a key of its own, and the server keeps only a hash of it.
 
+## Sooner alerts
+
+A phone checks the lines that its rider follows every 15 minutes. The server can tell it
+within about a minute of PTV instead, through a push app such as
+[ntfy](https://ntfy.sh), which keeps one connection open so that no other app has to.
+The server sends to whichever push service the phone's app uses. That can be ntfy's own
+or one that you host, and it needs HTTPS and a name with a dot in it.
+
+Messages are encrypted for the phone as Web Push says
+([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), so a push service can't read them.
+It can see when one is sent. Planned works aren't sent, because the phone finds those in
+its timetable days before.
+
 ## What a phone can ask
 
 Every question needs `Authorization: Bearer KEY`, except the first three.
@@ -72,12 +87,22 @@ Every question needs `Authorization: Bearer KEY`, except the first three.
 | `GET /health` | 200 while the server is up |
 | `GET /join` | The page behind an invitation |
 | `POST /v1/phones` with `{"code", "name"}` | `{"key"}`, or 410 when the invitation is spent |
-| `GET /v1/server` | `{"live", "notices", "format"}`: what this server has, and its timetable's format |
+| `GET /v1/server` | `{"live", "notices", "format", "alerts"}`: what this server has, its timetable's format, and whether it sends alerts |
 | `GET /v1/live/FEED` | A live feed as PTV sent it, such as `metro-trip-updates`. `?lines=736,901` keeps only those lines of a bus feed, and every trip that doesn't say its line |
 | `GET /v1/notices` | PTV's notices about buses and V/Line |
 | `GET /v1/timetable/FORMAT` | The timetable, zipped. Its `ETag` is PTV's own for the file it came from |
 | `POST /v1/invitations` | `{"link", "qr", "seconds"}` |
+| `PUT /v1/phones/me/alerts` with `{"to": {"endpoint", "p256dh", "auth"}, "lines"}` | 204. `to` is a Web Push address and its keys, and `lines` has route IDs such as `2:vic-02-GWY`. 400 when nothing could be sent there |
+| `DELETE /v1/phones/me/alerts` | Stops alerts |
 | `DELETE /v1/phones/me` | Leaves the server |
 
 202 means that the server is asking PTV, so ask again in a moment. 502 means that PTV
 isn't answering, and 404 that this server doesn't have it.
+
+## What an alert says
+
+Each message opens to `{"troubles": [{"notice": {"id", "title", "text", "trouble",
+"extra"}, "lines"}]}`. `extra` is how many more minutes PTV says to allow, and `lines`
+has the ones that this phone follows. The first message has no troubles in it, and shows
+the phone that they arrive. A server sends only what began after the phone asked, and
+one that restarts starts again from then.

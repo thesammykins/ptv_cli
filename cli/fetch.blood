@@ -23,6 +23,8 @@ struct Ask {
     headers: Vec<str>
     seconds: u64
     method: str = "GET"
+    /// A file to send, if any. curl can't take bytes and its settings through the same pipe.
+    file: str = ""
 }
 
 fn fetch(ask: Ask) -> Answer needs { std.sys.Process } fails { Failed } {
@@ -52,6 +54,7 @@ fn Ask.job(a: Ask) -> Job {
     let config = request(a.url, a.seconds)
     for h in a.headers { config.push("header = ${quoted(h)}\n") }
     if a.method != "GET" { config.push("request = \"${a.method}\"\n") }
+    if !a.file.is_empty() { config.push("data-binary = ${quoted("@${a.file}")}\n") }
     config.push("compressed\nmax-filesize = ${64 * MEGABYTE}\nwrite-out = \"%{http_code}\"\n")
     curl_job(config, a.seconds)
 }

@@ -131,10 +131,20 @@ pub fn trains_of(t: ptv.pack.Network, bus: ptv.pack.Route) -> Vec<u64> {
     [r for r in 0..t.routes.len() if t.routes[r].mode == bus.mode && !is_replacement(t.routes[r]) && line_name(t.routes[r]) == line_name(bus)]
 }
 
+/// Whether riders call these the same line. Regional towns each have a route 1, so two can be far apart.
+fn has_same_name(a: ptv.pack.Route, b: ptv.pack.Route) -> bool { a.mode == b.mode && line_name(a) == line_name(b) }
+
+/// Whether these are one line, for when only the lines are known and not where they stop. A bus has a code in its ID that
+/// no other town's has, and a few buses are under two codes and one name.
+pub fn is_same_line(a: ptv.pack.Route, b: ptv.pack.Route) -> bool {
+    let code = ptv.realtime.line_of_route(ptv.pack.own_id(a.id))
+    has_same_name(a, b) && (code == ptv.realtime.line_of_route(ptv.pack.own_id(b.id)) || a.long_name == b.long_name)
+}
+
 /// The routes that riders know as one line, with the buses that stand in for its trains. They share a
 /// name and a stop, because regional towns each have a route 1.
 pub fn line_routes(t: ptv.pack.Timetable, route: u64) -> Vec<u64> {
-    let same = [r for r in 0..t.net.routes.len() if t.net.routes[r].mode == t.net.routes[route].mode && line_name(t.net.routes[r]) == line_name(t.net.routes[route])]
+    let same = [r for r in 0..t.net.routes.len() if has_same_name(t.net.routes[r], t.net.routes[route])]
     if same.len() == 1 { return same }
     let stops: Set<u64> = Set.new()
     let out: Vec<u64> = [route]

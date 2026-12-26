@@ -6,26 +6,22 @@ namespace ptvcli
 struct Relay {
     /// What phones call it: a live feed's ID, or `notices`.
     name: str
-    ask: Ask
+    errand: Errand
     /// How long to leave between questions.
     every: u64
     body: std.bytes.Bytes
     /// When `body` arrived.
     came: Option<u64>
-    /// When PTV was last asked.
-    asked: Option<u64>
     /// How long phones are likely to want it for.
     until: u64
     /// Whether the last question got no answer.
     failed: bool
-    /// The question that is on its way, if any, and what has come back.
-    asking: Vec<std.sys.IoChild>
-    heard: std.bytes.Bytes
 }
 
 /// PTV writes its live feeds again every 30 seconds.
 const LIVE_EVERY: u64 = 30_000
-const NOTICES_EVERY: u64 = 300_000
+/// Whoever follows a bus or V/Line hears within about a minute.
+const NOTICES_EVERY: u64 = 60_000
 /// How long to keep asking after the last phone wanted something, so that the next answer is ready.
 const KEEP_ASKING: u64 = 120_000
 /// How long there is to ask ahead of time. It's too short to ask twice.
@@ -40,75 +36,52 @@ const STILL_USEFUL: u64 = 90_000
 enum Standing { Ready, Soon, Failed }
 
 fn Relay.of(name: str, ask: Ask, every: u64) -> Relay {
-    Relay { name: name.clone(), ask: ask.clone(), every, body: std.bytes.Bytes.new(), came: .None, asked: .None, until: 0, failed: false, asking: [], heard: std.bytes.Bytes.new() }
+    Relay { name: name.clone(), errand: Errand.of(ask), every, body: std.bytes.Bytes.new(), came: .None, until: 0, failed: false }
 }
 
 /// Notes that a phone wants this, and says whether it's there.
 fn Relay.want(mut r: Relay, now: u64) -> Standing {
     r.until = now + KEEP_ASKING
-    let age = if r.came is .Some(at) { now - at } else { std.u64.MAX }
-    if age <= r.every + SLACK || (r.failed && age <= STILL_USEFUL) { .Ready } else if r.failed { .Failed } else { .Soon }
+    if r.is_fresh(now) || (r.failed && r.age(now) <= STILL_USEFUL) { .Ready } else if r.failed { .Failed } else { .Soon }
 }
+
+/// How long ago the answer arrived.
+fn Relay.age(r: Relay, now: u64) -> u64 { if r.came is .Some(at) { now - at } else { std.u64.MAX } }
+
+fn Relay.is_fresh(r: Relay, now: u64) -> bool { r.age(now) <= r.every + SLACK }
 
 /// Asks PTV once for something that a phone hasn't wanted yet.
 fn Relay.ask_ahead(mut r: Relay, now: u64) { r.until = std.num.max(r.until, now + ASK_AHEAD) }
 
 /// Asks PTV when it's time, and takes in what has come back.
 fn Relay.turn(mut r: Relay, now: u64) needs { std.sys.Process, std.sys.Stdio } {
-    if !r.asking.is_empty() { r.listen(now) }
-    if r.asking.is_empty() && r.is_due(now) {
-        r.asked = .Some(now)
-        r.heard = std.bytes.Bytes.new()
-        match (try start(r.ask.job())) { .Ok(child) => r.asking.push(move child), .Err(why) => r.end(.Err(no_curl(r.ask.url, why)), now) }
-    }
+    if r.errand.is_out() { if r.errand.turn(now) is .Some(got) { r.end(move got, now) } }
+    if !r.errand.is_out() && r.is_due(now) { if r.errand.begin(now) is .Some(why) { r.end(.Err(why), now) } }
 }
 
-fn Relay.is_due(r: Relay, now: u64) -> bool {
-    now < r.until && (r.asked is .None || (r.asked is .Some(at) && now - at >= r.every))
-}
-
-fn Relay.listen(mut r: Relay, now: u64) needs { std.sys.Process, std.sys.Stdio } {
-    let over = try {
-        while r.asking[0].read_stdout_within(mut r.heard, 0)? > 0 {}
-        true
-    } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { false } else { true } }
-    // curl gives up by itself, so this only ends one that has hung.
-    let hung = now - (r.asked ?? now) > (r.ask.seconds + 5) * 1000
-    if !over && !hung { return () }
-    let child = r.asking.pop() catch { std.NotFound { .. } => return () }
-    if !over {
-        std.sys.IoChild.abort(move child)
-        return r.end(.Err(no_curl(r.ask.url, .Broke)), now)
-    }
-    r.end(try {
-        let .Code { code } = std.sys.IoChild.wait(move child)? else { fail no_curl(r.ask.url, .Broke) }
-        let a = answer(r.ask.url, Ran { code: code.to_i64(), out: std.bytes.Bytes.from_vec(r.heard.view_of().to_vec()) })?
-        if a.status == 200 { Result.Ok(a) } else { Result.Err(Failed { why: "${site(r.ask.url)} answered with error ${a.status}" }) }
-    } catch {
-        std.sys.IoError { .. } => Result.Err(no_curl(r.ask.url, .Broke))
-        Failed { why } => Result.Err(Failed { why })
-    }, now)
-}
+fn Relay.is_due(r: Relay, now: u64) -> bool { now < r.until && (if r.errand.began is .Some(at) { now - at >= r.every } else { true }) }
 
 /// Keeps an answer, or says once that there wasn't one.
 fn Relay.end(mut r: Relay, move got: Result<Answer, Failed>, now: u64) needs { std.sys.Stdio } {
     match move got {
-        .Ok(a) => {
+        .Ok(a) if a.status == 200 => {
             if r.failed { note("${r.name}: PTV is answering again") }
             r.failed = false
             let Answer { status: _, body } = move a
             r.body = body
             r.came = .Some(now)
         }
-        .Err(Failed { why }) => {
-            if !r.failed { note("${r.name}: $why") }
-            r.failed = true
-        }
+        .Ok(a) => r.fail("${site(r.errand.ask.url)} answered with error ${a.status}")
+        .Err(Failed { why }) => r.fail(why)
     }
-    r.heard = std.bytes.Bytes.new()
+}
+
+fn Relay.fail(mut r: Relay, why: str) needs { std.sys.Stdio } {
+    if !r.failed { note("${r.name}: $why") }
+    r.failed = true
 }
 
 fn Relay.close(move r: Relay) needs { std.sys.Process } {
-    let Relay { asking, .. } = move r
-    for child in move asking { std.sys.IoChild.abort(move child) }
+    let Relay { errand, .. } = move r
+    Errand.close(move errand)
 }

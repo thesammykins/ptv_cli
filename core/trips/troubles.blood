@@ -1,0 +1,39 @@
+namespace ptv.trips
+
+/// Something wrong now, and which of the lines that somebody follows it's about.
+pub struct Trouble {
+    pub notice: Notified
+    /// The IDs of their routes.
+    pub lines: Vec<str>
+}
+
+/// What is wrong at a moment in Unix time on lines that somebody follows. Works that PTV planned aren't trouble.
+/// A line that has left the timetable has none.
+pub fn troubles(t: ptv.pack.Network, zone: time.TimeZone, lines: [str], notices: [Notified], now: i64) -> Vec<Trouble> {
+    // PTV can split a line into routes that share its name, and the buses that stand in for its trains have one too.
+    let followed: Vec<(str, Vec<u64>)> = []
+    for id in lines {
+        let .Some(route) = t.routes.find_index({ r => r.id == id }) else { continue }
+        followed.push((id.clone(), [r for r in 0..t.routes.len() if ptv.lookup.is_same_line(t.routes[r], t.routes[route])]))
+    }
+    let out: Vec<Trouble> = []
+    for n in notices {
+        if !n.spoils_any() || !n.applies(zone, now, now + 1) { continue }
+        let about = [f.0.clone() for f in followed if f.1.any({ r => n.is_about(t.routes[r]) })]
+        if !about.is_empty() { out.push(Trouble { notice: n.clone(), lines: about }) }
+    }
+    out
+}
+
+/// What tells a notice from the others, which stays the same while PTV changes the rest.
+pub fn Notified.key(n: Notified) -> str { if n.entity.is_empty() { "${n.id}" } else { n.entity.clone() } }
+
+/// Whether it could spoil any trip on its lines, and isn't work that PTV planned. One service or a lift is trouble for
+/// some riders, and not for the whole line.
+pub fn Notified.spoils_any(n: Notified) -> bool { n.is_trouble() && n.service is .None && !n.is_step_free() }
+
+/// Whether it changes a trip that it's about, and isn't work that PTV planned.
+pub fn Notified.is_trouble(n: Notified) -> bool { !n.planned && n.service_change && !ROUTINE.any({ k => std.text.eq_fold(k, n.kind) }) }
+
+/// The Timetable API also tells riders about holiday timetables and longer trains.
+const ROUTINE: [str; 2] = ["Service Information", "Timetable/Route Changes"]

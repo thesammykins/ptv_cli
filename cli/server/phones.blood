@@ -19,6 +19,15 @@ struct Phone {
     joined: str
     /// The day that it last asked for something.
     last_seen: str
+    /// What to alert it about, once its rider has asked for alerts.
+    alerts: Option<Alerts> = .None
+}
+
+@derive(std.Json)
+struct Alerts {
+    to: Letterbox
+    /// The IDs of the lines that its rider follows.
+    lines: Vec<str>
 }
 
 /// Lets one more phone join.
@@ -137,10 +146,26 @@ fn Door.join(mut d: Door, code: str, name: str, at: i64, today: str) -> Result<s
     let key = hex(bytes)
     let shown = tidy(clean(name))
     let end = shown.floor_char_boundary(std.num.min(shown.len(), 40))
-    d.phones.all.push(Phone { number: d.phones.next, name: if end == 0 { "Phone" } else { "${shown[..end]}" }, key_hash: hash(key), joined: today.clone(), last_seen: today.clone() })
+    d.phones.all.push(Phone { number: d.phones.next, name: if end == 0 { "Phone" } else { "${shown[..end]}" }, key_hash: hash(key), joined: today.clone(), last_seen: today.clone(), alerts: .None })
     d.phones.next += 1
     d.changed = true
     .Ok(key)
+}
+
+/// Notes what to alert a phone about, and says whether that goes to another place than before.
+fn Door.alert(mut d: Door, i: u64, move alerts: Alerts) -> bool {
+    let moved = if d.phones.all[i].alerts is .Some(a) { a.to != alerts.to } else { true }
+    d.phones.all[i].alerts = .Some(alerts)
+    d.changed = true
+    moved
+}
+
+/// Stops alerting the phone with this number.
+fn Door.hush(mut d: Door, number: u64) {
+    let .Some(i) = d.phones.all.find_index({ p => p.number == number }) else { return () }
+    if d.phones.all[i].alerts is .None { return () }
+    d.phones.all[i].alerts = .None
+    d.changed = true
 }
 
 fn Door.leave(mut d: Door, i: u64) {

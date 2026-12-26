@@ -9,6 +9,8 @@
   Android app to work for the household without a key on each phone. `ptv server
   invite`, `phones` and `remove` say who can use it. [How to set it up](docs/server.md).
   There's a container for it too, `ghcr.io/thesammykins/ptv-server`, for Intel and ARM.
+  A phone that has a push app such as ntfy can hear about trouble on its rider's lines
+  within about a minute, in messages that only it can read.
 
 ### Fixed
 
