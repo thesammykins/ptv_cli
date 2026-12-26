@@ -92,7 +92,9 @@ def test_rides_are_in_the_published_files(ptv, feed):
     rides, found, asked = collections.defaultdict(list), 0, 120
     for n in range(asked):
         modes = (METRO, TRAM, BUS) if n % 4 else (VLINE, METRO)
-        when = (ptv.now + dt.timedelta(days=pick.randrange(14))).strftime("%Y-%m-%d ") + f"{pick.randrange(5, 24):02}:{pick.randrange(60):02}"
+        # The Linux download can't be given a fake clock, and won't plan to arrive by a time once the trips for it
+        # have left. So none of these are for today, or for tomorrow in case this runs past midnight.
+        when = (ptv.now + dt.timedelta(days=pick.randrange(2, 16))).strftime("%Y-%m-%d ") + f"{pick.randrange(5, 24):02}:{pick.randrange(60):02}"
         r = ptv("plan", "--no-disruptions", "--no-update-check", "--json", pick.choice(["--depart", "--arrive-by"]), when, "--", spot(modes), spot(modes), code=None)
         if r.code:
             assert "no trip" in r.err, r.err
