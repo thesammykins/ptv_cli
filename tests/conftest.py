@@ -53,11 +53,18 @@ def program():
 
 @pytest.fixture(scope="session")
 def fake_clock():
-    """What makes a program believe the time it is told, on Linux or a Mac."""
-    show = "import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k in ('LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'DYLD_FORCE_FLAT_NAMESPACE')}))"
+    """What makes a program believe the time it is told, on Linux or a Mac.
+
+    Programs with a fake clock share a file, which the one that made it deletes as it exits. A program that it
+    left in the background crashes if it opens the file just then. So this one makes it, and runs to the end.
+    """
+    names = ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_FORCE_FLAT_NAMESPACE", "FAKETIME_SHARED")
+    show = f"import json, os, sys; print(json.dumps({{k: v for k, v in os.environ.items() if k in {names}}}), flush=True); sys.stdin.read()"
     assert shutil.which("faketime"), "install faketime first"
-    ran = subprocess.run(["faketime", "-f", "+0", sys.executable, "-c", show], capture_output=True, text=True, check=True)
-    return json.loads(ran.stdout)
+    with subprocess.Popen(["faketime", "-f", "+0", sys.executable, "-c", show], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as first:
+        clock = json.loads(first.stdout.readline())
+        assert "FAKETIME_SHARED" in clock
+        yield clock
 
 
 class Ran:
