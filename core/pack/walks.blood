@@ -159,6 +159,22 @@ pub fn nearby(stops: [Stop], ruled: Set<(u64, u64)>) -> Vec<Walk> {
     found
 }
 
+/// Makes every walk along the street take `by` times as long, for the corners that a straight line leaves out. Walks inside
+/// a station, and the times that PTV gives for a change, stay as they are.
+pub fn Timetable.stretch_walks(mut t: Timetable, by: f64) {
+    for a in 0..t.net.stops.len() {
+        for w in t.walks_from[a].to_u64()..t.walks_from[a + 1].to_u64() {
+            if is_straight(t.net.stops[a], t.net.stops[t.walk_to[w].to_u64()], t.walk_seconds[w]) { t.walk_seconds[w] = (t.walk_seconds[w].to_f64() * by).ceil().to_u32() }
+        }
+    }
+}
+
+/// Whether a walk's time is only a guess from how far apart two stops on the street are.
+fn is_straight(a: Stop, b: Stop, seconds: u32) -> bool {
+    if !a.street || !b.street || (a.parent is .Some(_) && a.parent == b.parent) { return false }
+    a.at is .Some(here) && b.at is .Some(there) && seconds == walking_seconds(distance(here, there), WALKING_SPEED)
+}
+
 /// Metres between two points in a straight line over the ground.
 pub fn distance(a: Point, b: Point) -> f64 {
     let north = radians(b.lat - a.lat) / 2.0

@@ -29,7 +29,9 @@ def ask(tmp_path):
         program = pathlib.Path(os.environ.get("PLANCHECK", pathlib.Path(__file__).parent.parent / "build/plancheck"))
         ran = subprocess.run([program, tmp_path / "feed.zip", tmp_path / "questions", *([tmp_path / "old.zip"] if old else [])], capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, ran.stderr
-        return ran.stdout.split(f"{kind}\n")[1].splitlines()
+        walks, *answer = ran.stdout.split(f"{kind}\n")
+        ask.walks = {(a, b): int(seconds) for _, a, b, seconds in (line.split(" ") for line in walks.splitlines())}
+        return answer[0].splitlines()
 
     return ask
 
@@ -90,6 +92,21 @@ def test_live_times(near):
 def test_after_midnight_yesterdays_trains_still_run(near):
     ways = near(SWAN_ST, 700, now=dt.datetime(2026, 12, 25, 0, 21, tzinfo=world.MELBOURNE))
     assert ways[3][4][0][:2] == ("02-GWY--1-D-2420", 4)
+
+
+def test_streets_are_longer_than_straight_lines(ask):
+    """The bus stops 57 metres from the platform at Glen Waverley. PTV times the walk between two stops on Church St, and nobody goes out to the street to change platforms."""
+    def timed(mode, files):
+        if mode == world.BUS:
+            files["transfers.txt"] = world.table("from_stop_id,to_stop_id,transfer_type,min_transfer_time", [("5004", "5005", 2, 600)])
+
+    def walks(first):
+        ask("near", first + "near 0 0 10 {now} {folder}", NOW, change=timed)
+        return [ask.walks[a, b] for a, b in (("4:5001", "2:11501"), ("2:11501", "4:5001"), ("4:5004", "4:5005"), ("2:11301", "2:11302"), ("2:FSS-door", "2:11212"))]
+
+    straight = walks("")
+    assert straight[:3] == [44, 44, 600] and straight[4] == 120
+    assert walks("stretch 1.5\n") == [66, 66, *straight[2:]]
 
 
 def test_nothing_close_by(near):

@@ -92,6 +92,8 @@ struct Search {
     since: u32
     /// Seconds from each stop to the goal, or `NEVER`.
     goal: Vec<i32>
+    /// Whether `Access.whole` is set where the search starts, and at the goal.
+    whole: (bool, bool)
     /// The best label at the goal, where `at` is what `View.counts` says.
     best: Reached
     /// The goal's best time after each round, when only looking for that.
@@ -248,7 +250,7 @@ fn Search.new(v: View, q: Query, aim: Aim, weighs_walking: bool) -> Search {
     let s = Search {
         after: aim.after, spare: q.spare.to_i32(), aboard: q.aboard is .Some(_), rides: !aim.on_foot, weighs_walking, latest: NEVER, labels: [], off: [[] for _ in 0..stops], ready: [[] for _ in 0..stops], alightings: Map.new()
         fresh: [], boarding: [], since: 0
-        goal: [NEVER for _ in 0..stops], best: Reached { at: NEVER, late: 0, walked: NEVER, last: NONE, label: NONE }, soonest: [], stayed: Map.new()
+        goal: [NEVER for _ in 0..stops], whole: (from.any({ a => a.whole }), to.any({ a => a.whole })), best: Reached { at: NEVER, late: 0, walked: NEVER, last: NONE, label: NONE }, soonest: [], stayed: Map.new()
     }
     // Someone who has to be there by 9:00 is on time until the clock says 9:01.
     let late: i32 = if v.reverse { ((v.asked - aim.after.to_i64()) % 60).to_i32() - 59 } else { 0 }
@@ -316,12 +318,14 @@ fn Search.walk(mut s: Search, v: View, mut strolls: Strolls) {
             let (stop, seconds) = strolls.stops[i]
             if already > strolls.limit - seconds { break }
             let to = stop.to_u64()
+            let beside = v.is_beside(l.stop, stop)
+            if start && s.whole.0 && !beside { continue }
             let at = l.at + seconds
             let walked = l.walked + s.on_foot(seconds)
             let counts = v.counts(at, l.late)
             if s.is_late(counts, walked) { break }
             let label = if seconds == 0 { n } else { s.labels.len().to_u32() }
-            let goal = s.goal[to]
+            let goal = if s.whole.1 && !beside { NEVER } else { s.goal[to] }
             let ends = goal <= strolls.limit - seconds - already && goal != NEVER && !(start && s.rides) && !s.is_late(counts + goal, walked + s.on_foot(goal))
             let boards = keep(mut s.ready[to], Reached { at, late: l.late, walked, last: l.last, label })
             if !ends && !boards { continue }
@@ -361,8 +365,21 @@ fn Strolls.list(mut s: Strolls, v: View, stop: u32) -> (u64, u64) {
         }
     }
     for i in from..s.stops.len() { s.least[s.stops[i].0.to_u64()] = NEVER }
+    for m in v.measured { if m.0 == stop { s.measure(from, m.1, m.2) } }
     s.lists[stop.to_u64()] = (from, s.stops.len())
     (from, s.stops.len())
+}
+
+/// Puts a measured walk in the list that starts at `from`, in place of what the timetable's walks add up to.
+fn Strolls.measure(mut s: Strolls, from: u64, to: u32, seconds: i32) {
+    let kept: Vec<(u32, i32)> = [x for x in s.stops.view_of()[from..] if x.0 != to]
+    s.stops.truncate(from)
+    let placed = seconds > s.limit
+    for x in kept {
+        if !placed && x.1 > seconds { s.stops.push((to, seconds)); placed = true }
+        s.stops.push(x)
+    }
+    if !placed { s.stops.push((to, seconds)) }
 }
 
 /// Takes one more ride from everywhere someone new is ready to board.
@@ -518,18 +535,18 @@ fn Search.journey(s: Search, v: View) -> Journey {
     let legs: Vec<Leg> = []
     let l = s.labels[s.best.label.to_u64()]
     let walk = s.goal[l.stop.to_u64()]
-    if walk > 0 { legs.push(v.walk_leg(.Some(l.stop.to_u64()), l.at, .None, l.at + walk)) }
+    if walk > 0 { legs.push(v.walk_leg(.Some(l.stop.to_u64()), l.at, .None, l.at + walk, .Some(l.stop.to_u64()))) }
     // Searching backwards, the ride that stays on board is the one after this in real time.
     let stay_next = false
     loop {
         match l.step {
             .Start => {
-                if l.at > s.after { legs.push(v.walk_leg(.None, s.after, .Some(l.stop.to_u64()), l.at)) }
+                if l.at > s.after { legs.push(v.walk_leg(.None, s.after, .Some(l.stop.to_u64()), l.at, .Some(l.stop.to_u64()))) }
                 break
             }
             .Walk => {
                 let from = s.labels[l.before.to_u64()]
-                legs.push(v.walk_leg(.Some(from.stop.to_u64()), from.at, .Some(l.stop.to_u64()), l.at))
+                legs.push(v.walk_leg(.Some(from.stop.to_u64()), from.at, .Some(l.stop.to_u64()), l.at, .None))
             }
             .Ride(a) => {
                 legs.push(.Ride(v.ride_leg(a, if v.reverse { stay_next } else { a.stay })))
@@ -545,11 +562,11 @@ fn Search.journey(s: Search, v: View) -> Journey {
 
 fn View.real(v: View, at: i32) -> i64 { if v.reverse { v.asked - at.to_i64() } else { v.asked + at.to_i64() } }
 
-fn View.walk_leg(v: View, from: Option<u64>, leaves: i32, to: Option<u64>, reaches: i32) -> Leg {
+fn View.walk_leg(v: View, from: Option<u64>, leaves: i32, to: Option<u64>, reaches: i32, by: Option<u64>) -> Leg {
     if v.reverse {
-        .Walk(Walk { from: to, to: from, depart: v.real(reaches), arrive: v.real(leaves) })
+        .Walk(Walk { from: to, to: from, depart: v.real(reaches), arrive: v.real(leaves), by })
     } else {
-        .Walk(Walk { from, to, depart: v.real(leaves), arrive: v.real(reaches) })
+        .Walk(Walk { from, to, depart: v.real(leaves), arrive: v.real(reaches), by })
     }
 }
 

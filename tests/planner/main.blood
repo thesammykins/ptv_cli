@@ -8,12 +8,14 @@ namespace plancheck
 //
 // A question is a line: `leave` or `arrive`, a Unix time, 1 to allow stops where riders phone ahead,
 // the seconds to spare at each change, 1 to go by live times, then where to start and where to end,
-// each as `STOP+SECONDS` with commas between them. Someone who has already set out starts at
+// each as `STOP+SECONDS` with commas between them, and `+whole` when that's all of the walk outside. Someone who has already set out starts at
 // `aboard`, their trip, its day, the calls where they got on and will get off, and 1 if they could get
 // off anywhere, with `/` between them.
 //
 // Lines before the questions say how services are running: `running`, a trip, a day as YYYYMMDD, and
-// each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them.
+// each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them. `measured`, two stops and
+// seconds says how long the walk between them really is, for every question after it. `stretch` and a number, before
+// everything else, makes the walks along the street that many times as long.
 //
 // `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there,
 // or only for the line of the route that comes after those.
@@ -30,7 +32,7 @@ fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malf
     let out: Vec<ptv.plan.Access> = []
     for part in list.split(",") {
         let two = part.split("+")
-        out.push(ptv.plan.Access { stop: ids.get(two[0])?, seconds: std.num.parse_u64(two[1])?.to_u32() })
+        out.push(ptv.plan.Access { stop: ids.get(two[0])?, seconds: std.num.parse_u64(two[1])?.to_u32(), whole: two.len() > 2 })
     }
     out
 }
@@ -200,13 +202,18 @@ pub fn main() -> u8 {
             let trips: Map<str, u64> = Map.new()
             for i in 0..t.trip_start.len() { trips.insert(ptv.lookup.trip_id(t, i), i) }
             let live: Vec<ptv.plan.Running> = []
+            let measured: Vec<ptv.plan.Measured> = []
             let out = ""
+            let questions = std.sys.Fs.read_text(args[1])?
+            if questions.starts_with("stretch ") { t.stretch_walks(std.num.parse_f64(questions.lines()[0].split(" ")[1])?) }
             // The walks the planner may use, which the other search has to use too.
             for i in 0..t.net.stops.len() {
                 for w in t.walks_from[i].to_u64()..t.walks_from[i + 1].to_u64() { out.push("walk ${t.net.stops[i].id} ${t.net.stops[t.walk_to[w].to_u64()].id} ${t.walk_seconds[w]}\n") }
             }
-            for line in std.sys.Fs.read_text(args[1])?.lines() {
+            for line in questions.lines() {
                 let f = line.split(" ")
+                if f[0] == "stretch" { continue }
+                if f[0] == "measured" { measured.push(ptv.plan.Measured { from: ids.get(f[1])?, to: ids.get(f[2])?, seconds: std.num.parse_u64(f[3])?.to_u32() }); continue }
                 if f[0] == "running" { live.push(running(trips, f)?); continue }
                 if f[0] == "near" { out.push(near(mut t, zone, f)?); continue }
                 if f[0] == "works" { out.push(works(t, zone, f)?); continue }
@@ -214,7 +221,7 @@ pub fn main() -> u8 {
                 if f[0] == "rescue" { out.push(rescue(mut t, zone, ids, trips, f)?); continue }
                 let at = std.num.parse_i64(f[1])?
                 let on_board = f[5].starts_with("aboard/")
-                let q = ptv.plan.Query { from: if on_board { [] } else { doors(ids, f[5])? }, aboard: if on_board { Option.Some(aboard(trips, t, zone, f[5])?) } else { Option.None }, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] } }
+                let q = ptv.plan.Query { from: if on_board { [] } else { doors(ids, f[5])? }, aboard: if on_board { Option.Some(aboard(trips, t, zone, f[5])?) } else { Option.None }, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] }, measured: measured.clone() }
                 out.push("question\n")
                 let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => { out.push("not covered\n"); continue } }
                 for j in found {

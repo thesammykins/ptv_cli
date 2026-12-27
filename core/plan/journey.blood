@@ -5,6 +5,17 @@ namespace ptv.plan
 pub struct Access {
     pub stop: u64
     pub seconds: u32
+    /// Whether that's the whole of the walk outside. Then nobody walks on from here to another stop, or comes by one,
+    /// except inside the same station. Use it when every stop that the rider could walk to is listed.
+    pub whole: bool = false
+}
+
+/// How long the walk from one stop to another really is.
+@derive(Copy)
+pub struct Measured {
+    pub from: u64
+    pub to: u64
+    pub seconds: u32
 }
 
 /// Unix time.
@@ -25,6 +36,8 @@ pub struct Query {
     pub live: Vec<Running> = []
     /// Where the rider is when they've already set out, instead of `from`. Only for `.LeaveAt`.
     pub aboard: Option<OnBoard> = .None
+    /// Walks between stops that somebody has measured, which count instead of the timetable's.
+    pub measured: Vec<Measured> = []
 }
 
 /// A rider who is on a service now.
@@ -71,6 +84,8 @@ pub struct Walk {
     pub to: Option<u64>
     pub depart: i64
     pub arrive: i64
+    /// The stop in `Query.from` or `Query.to` that it goes by, when one of its ends is the rider's own.
+    pub by: Option<u64> = .None
 }
 
 @derive(Copy)
@@ -109,6 +124,7 @@ fn Journey.of(legs: [Leg], asked: i64) -> Journey {
                         .Walk(before) => {
                             walk.from = before.from
                             walk.depart = before.depart
+                            if before.by is .Some(_) { walk.by = before.by }
                         }
                         .Ride(r) => walk.depart = r.arrive
                     }

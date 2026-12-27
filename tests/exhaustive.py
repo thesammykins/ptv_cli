@@ -25,8 +25,9 @@ STARTS = [dt.date(2027, 4, 2), dt.date(2026, 10, 2)]
 Run = collections.namedtuple("Run", "trip route calls")
 Rule = collections.namedtuple("Rule", "from_stop to_stop from_route to_route from_trip to_trip kind seconds")
 # `aboard` is a run, the calls where the rider got on and will get off, and whether they could get off anywhere.
-Question = collections.namedtuple("Question", "leaving at phones spare live start end aboard", defaults=[None])
-Feed = collections.namedtuple("Feed", "zip runs rules links questions days on late real")
+# `whole` says of the start and the end whether nobody walks on from there to another stop.
+Question = collections.namedtuple("Question", "leaving at phones spare live start end aboard whole", defaults=[None, (False, False)])
+Feed = collections.namedtuple("Feed", "zip runs rules links questions days on late real parent measured")
 
 
 def service_start(day):
@@ -142,7 +143,16 @@ def make(seed):
     real = [really(x, late.get(k)) for x, k in zip(runs, on)]
     # Each run that becomes another, and when it really gets in.
     joins = [(runs[i], real[i][-1][0], runs[j]) for i in become for j in become[i]]
-    return Feed(outer.getvalue(), runs, flat, become, questions(r, stops, trips, runs, changes, timed, joins), days, on, late, real)
+    asked = questions(r, stops, trips, runs, changes, timed, joins)
+    # What somebody measured on some walks, mostly longer than they look, and riders who know every stop they could walk to.
+    m = random.Random(seed + 1_000_000)
+    pairs = [(a, b) for i, a in enumerate(stops) for b in stops[max(0, i - 2):i + 3] if a != b and parent.get(a, a) != parent.get(b, b)]
+    measured = {p: m.choice([60, 200, 400, 850, 1000, 2500]) for p in pairs if m.random() < .25} if m.random() < .5 else {}
+    several = lambda ends: [(s, m.randint(0, 950)) for s in m.sample(stops, m.randint(2, 5))] if m.random() < .5 else ends
+    for q in m.sample(asked, 25):
+        whole = m.choice([(True, False), (False, True), (True, True)])
+        asked.append(q._replace(whole=whole, start=several(q.start) if whole[0] and not q.aboard else q.start, end=several(q.end) if whole[1] else q.end))
+    return Feed(outer.getvalue(), runs, flat, become, asked, days, on, late, real, parent, measured)
 
 
 def lateness(r, trips, on, firsts, timed):
@@ -252,6 +262,9 @@ class Search:
             for a in stops:
                 for b in stops:
                     self.far[a][b] = min(self.far[a][b], self.far[a][k] + self.far[k][b])
+        # A measured walk counts whatever the others add up to.
+        for (a, b), seconds in feed.measured.items():
+            self.far.setdefault(a, {})[b] = seconds
         self.rules = collections.defaultdict(list)
         for x in feed.rules:
             self.rules[x.from_stop, x.to_stop].append(x)
@@ -323,9 +336,10 @@ class Search:
         real = feed.real if q.live else [[(c[1], c[2], False) for c in x.calls] for x in feed.runs]
         allowed = (0, 2, 3) if q.phones else (0,)
         short = lambda walk: walk if walk <= longest else NEVER
-        into = {b: short(min((w + far[s][b] for s, w in q.start), default=NEVER)) for b in self.stops}
-        out = {a: short(min(far[a][s] + w for s, w in q.end)) for a in self.stops}
-        on_foot = short(min((w + far[s][e] + x for s, w in q.start for e, x in q.end), default=NEVER))
+        beside = lambda a, b: a == b or self.feed.parent.get(a, a) == self.feed.parent.get(b, b)
+        into = {b: short(min((w + far[s][b] for s, w in q.start if not q.whole[0] or beside(s, b)), default=NEVER)) for b in self.stops}
+        out = {a: short(min((far[a][s] + w for s, w in q.end if not q.whole[1] or beside(a, s)), default=NEVER)) for a in self.stops}
+        on_foot = short(min((w + far[s][e] + x for s, w in q.start for e, x in q.end if not any(q.whole) or beside(s, e)), default=NEVER))
         latest = q.at + HORIZON if q.leaving else q.at
         boards = {(i, k) for i, x in enumerate(feed.runs) for k, c in enumerate(x.calls[:-1]) if c[3] in allowed and not real[i][k][2] and c[2] <= latest}
 

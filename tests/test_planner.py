@@ -20,15 +20,16 @@ def pytest_generate_tests(metafunc):
 def ask(program, feed, folder):
     """The planner's walks, then its trips for each question, or None where it says the day isn't covered."""
     (folder / "feed.zip").write_bytes(feed.zip)
-    side = lambda doors: ",".join(f"3:{s}+{w}" for s, w in doors)
+    side = lambda doors, whole: ",".join(f"3:{s}+{w}{'+whole' * whole}" for s, w in doors)
     def start(q):
         if not q.aboard:
-            return side(q.start)
+            return side(q.start, q.whole[0])
         (trip, day), (_, on, off, anywhere) = feed.on[q.aboard[0]], q.aboard
         return f"aboard/3:{trip}/{day:%Y%m%d}/{on}/{off}/{int(anywhere)}"
 
     running = "".join(f"running 3:{trip} {day:%Y%m%d} {','.join('skips' if skips else f'{a}+{d}' for a, d, skips in calls)}\n" for (trip, day), calls in feed.late.items())
-    (folder / "questions").write_text(running + "".join(f"{'leave' if q.leaving else 'arrive'} {q.at} {int(q.phones)} {q.spare} {int(q.live)} {start(q)} {side(q.end)}\n" for q in feed.questions))
+    measured = "".join(f"measured 3:{a} 3:{b} {seconds}\n" for (a, b), seconds in feed.measured.items())
+    (folder / "questions").write_text(running + measured + "".join(f"{'leave' if q.leaving else 'arrive'} {q.at} {int(q.phones)} {q.spare} {int(q.live)} {start(q)} {side(q.end, q.whole[1])}\n" for q in feed.questions))
     ran = subprocess.run([program, folder / "feed.zip", folder / "questions"], capture_output=True, text=True, timeout=120)
     assert ran.returncode == 0, ran.stderr
     walks, answers = {}, []
@@ -53,7 +54,7 @@ def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestcon
         feed = exhaustive.make(seed)
         walks, answers = ask(program, feed, tmp_path)
         assert len(answers) == len(feed.questions)
-        search = exhaustive.Search(feed, walks)
+        search, unmeasured = exhaustive.Search(feed, walks), exhaustive.Search(feed._replace(measured={}), walks)
         for q, got in zip(feed.questions, answers):
             if got is None:
                 assert not feed.days[0] <= dt.datetime.fromtimestamp(q.at, exhaustive.MELBOURNE).date() <= feed.days[-1], (seed, q)
@@ -65,8 +66,10 @@ def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestcon
             seen["a choice"] += len(have) > 1
             seen["a tight change was avoided"] += q.spare > 0 and have != search.answers(q._replace(spare=0))
             seen["live times mattered"] += q.live and have != search.answers(q._replace(live=False))
+            seen["nobody walked on to another stop"] += any(q.whole) and have != search.answers(q._replace(whole=(False, False)))
+            seen["a measured walk mattered"] += bool(feed.measured) and have != unmeasured.answers(q)
             seen["stayed on board"] += any(x[3] for x in got)
         seen += search.seen
     # The feeds have to put the planner to the test.
-    for hard in ("a rule applied", "a tight change was avoided", "live times mattered", "a late run held up those who stayed on", "an extra ride saved walking", "only a longer walk would do", "a longer walk was much sooner", "a poor choice was hidden", "a choice", "stayed on board", "already on board"):
+    for hard in ("a rule applied", "a tight change was avoided", "live times mattered", "a late run held up those who stayed on", "an extra ride saved walking", "only a longer walk would do", "a longer walk was much sooner", "a poor choice was hidden", "a choice", "stayed on board", "already on board", "nobody walked on to another stop", "a measured walk mattered"):
         assert seen[hard], f"no feed tested this: {hard} {dict(seen)}"

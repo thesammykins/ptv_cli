@@ -40,6 +40,8 @@ struct View {
     visits: Vec<(u32, u32)>
     walks_from: Vec<u32>
     walks: Vec<(u32, u32)>
+    /// Walks somebody has measured: from, to and seconds, in the direction the search travels.
+    measured: Vec<(u32, u32, i32)>
     /// The runs each run becomes while its riders stay on board.
     becomes: Map<u32, Vec<u32>>
     rules: Rules
@@ -56,6 +58,7 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
     let v = View {
         t, asked, reverse, on_request: q.on_request
         runs: [], live: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
+        measured: [if reverse { (m.to.to_u32(), m.from.to_u32(), m.seconds.to_i32()) } else { (m.from.to_u32(), m.to.to_u32(), m.seconds.to_i32()) } for m in q.measured]
         rules: Rules.new(t, reverse), gone: []
     }
     v.add_runs(t, zone, q)
@@ -260,6 +263,11 @@ fn View.index_visits(mut v: View, t: ptv.pack.Timetable) {
         }
     }
     v.visits_from = count
+}
+
+/// Whether two stops are the same one, or in the same station.
+fn View.is_beside(v: View, a: u32, b: u32) -> bool {
+    a == b || (v.t.net.stops[a.to_u64()].parent is .Some(x) && v.t.net.stops[b.to_u64()].parent == .Some(x))
 }
 
 fn View.index_walks(mut v: View, t: ptv.pack.Timetable) {
