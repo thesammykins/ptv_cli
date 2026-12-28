@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The page behind a server's invitation opens the app on an iPhone or iPad too, and
+  the help says that `ptv server` is for both apps.
+
 ## 1.2.0
 
 ### Added

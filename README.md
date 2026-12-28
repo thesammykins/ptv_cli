@@ -125,7 +125,7 @@ ptv fare         Estimate a myki fare by zone
 ptv outlets      List places that sell myki
 ptv gtfs         Download the timetable and check how old it is
 ptv auth         Store and test keys
-ptv server       Host live times and the timetable for the Android app
+ptv server       Host live times and the timetable for the apps
 ptv completion   Print completions for bash, zsh or fish
 ptv version      Print the version
 ```

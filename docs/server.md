@@ -1,4 +1,4 @@
-# Hosting a server for the Android app
+# Hosting a server for the apps
 
 `ptv server` lets one computer ask PTV for everybody in a household. You give it your
 PTV keys, invite each phone once, and they all get live times, notices about buses and

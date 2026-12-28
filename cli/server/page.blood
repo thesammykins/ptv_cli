@@ -2,7 +2,7 @@ namespace ptvcli
 
 /// What a phone's browser shows after it scans an invitation. The code comes after the `#`, which
 /// browsers keep to themselves, so no proxy writes it in a log.
-const JOIN_PAGE: [str; 21] = [
+const JOIN_PAGE: [str; 22] = [
     "<!doctype html>"
     "<html lang='en'>"
     "<meta charset='utf-8'>"
@@ -20,7 +20,8 @@ const JOIN_PAGE: [str; 21] = [
     "<a>Open in PTV</a>"
     "<script>"
     "document.querySelector('span').textContent = location.host"
-    "document.querySelector('a').href = 'intent://' + location.host + '/join?code=' + encodeURIComponent(location.hash.slice(1)) + '#Intent;scheme=ptv;package=com.sammykins.ptv;end'"
+    "const there = location.host + '/join?code=' + encodeURIComponent(location.hash.slice(1))"
+    "document.querySelector('a').href = /Android/.test(navigator.userAgent) ? 'intent://' + there + '#Intent;scheme=ptv;package=com.sammykins.ptv;end' : 'ptv://' + there"
     "</script>"
     "</html>"
     ""

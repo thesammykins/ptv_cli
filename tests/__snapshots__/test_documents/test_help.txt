@@ -23,7 +23,7 @@ Commands:
   bus                Bus route info, stops, departures and disruptions
   vline              V/Line route info, stops, departures and disruptions
   gtfs               Manage the local GTFS dataset used for journey planning
-  server             Host live times, notices and the timetable for the Android app
+  server             Host live times, notices and the timetable for the apps
   auth               Manage and verify API credentials
   completion         Print the completion script for bash, zsh or fish
   version            Print version and build information
@@ -483,7 +483,7 @@ Global Options:
 
 $ ptv server --help
 
-Host live times, notices and the timetable for the Android app
+Host live times, notices and the timetable for the apps
 
 Usage: ptv server <COMMAND>
 

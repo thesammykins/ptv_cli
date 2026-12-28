@@ -190,7 +190,7 @@ def test_strangers_get_nothing(host):
 def test_the_page_behind_the_code(host):
     status, headers, body = host.ask("GET", "/join")
     assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8" and "default-src 'none'" in headers["Content-Security-Policy"]
-    assert b"intent://" in body and b"Open in PTV" in body
+    assert b"'intent://'" in body and b"'ptv://'" in body and b"Open in PTV" in body
 
 
 def bus(site, *trips):

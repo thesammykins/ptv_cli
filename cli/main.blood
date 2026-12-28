@@ -58,7 +58,7 @@ pub enum Command {
     Vline { what: ModeCommand }
     @cli.Command(help: "Manage the local GTFS dataset used for journey planning")
     Gtfs { what: GtfsCommand }
-    @cli.Command(help: "Host live times, notices and the timetable for the Android app")
+    @cli.Command(help: "Host live times, notices and the timetable for the apps")
     Server { what: ServerCommand }
     @cli.Command(help: "Manage and verify API credentials")
     Auth { what: AuthCommand }
