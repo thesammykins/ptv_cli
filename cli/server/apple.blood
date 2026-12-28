@@ -1,0 +1,163 @@
+namespace ptvcli
+
+/// Passes sealed alerts on to iPhones. Apple takes those only from whoever publishes the app, so one of these serves
+/// every server whose riders have that app. It can't open what it passes on, and keeps nothing.
+struct Apple {
+    key: tls.ServerKey
+    key_id: str
+    team: str
+    /// The app that they're for.
+    topic: str
+    waiting: Vec<Sealed>
+    post: Postman
+    /// iPhones that Apple says are gone, for whichever server writes to them next.
+    gone: Vec<str>
+    /// What shows Apple who's asking, and when it was signed.
+    pass: str
+    signed: i64
+    at: i64
+}
+
+/// A message for an iPhone. `to` is its path at Apple's and ours, such as `iphone/8f3a…`.
+struct Sealed {
+    to: str
+    body: Vec<u8>
+    until: i64
+}
+
+/// Apple takes 4,096 bytes, and this is what's left for a message once it's text and has the rest around it.
+const MOST_SEALED: u64 = 2_920
+/// Apple refuses a pass that's over an hour old, and one that's new more than every 20 minutes.
+const PASS_SECONDS: i64 = 2_400
+const MOST_GONE: u64 = 1_000
+
+fn server_relay(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { Failed } {
+    let s = Settings.load(o)?
+    let dir = s.data_dir()?
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } }
+    let pem = s.needed("APPLE_KEY", "the text of the push key, a .p8 file, from developer.apple.com")?
+    let key_id = s.needed("APPLE_KEY_ID", "the 10 letters and numbers that Apple calls the key")?
+    let team = s.needed("APPLE_TEAM_ID", "the 10 letters and numbers that Apple calls your team")?
+    let topic = s.get(["APPLE_TOPIC"]) ?? "com.sammykins.ptv"
+    let port = s.port()?
+    let listener = http.listen_on(http.ANY_ADDR, port) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't listen on port $port; is something else using it?" } }
+    defer { std.sys.Net.close(move listener) ?? () }
+    let odd = "APPLE_KEY isn't a push key; it has to be the whole text of the .p8 file"
+    let key = tls.ServerKey.from_pem(pem) catch { _ => fail Failed { why: odd } }
+    if !(key.kind() is .P256) {
+        tls.ServerKey.wipe(move key)
+        fail Failed { why: odd }
+    }
+    let a = Apple { key: move key, key_id, team, topic, waiting: [], post: Postman.new(), gone: [], pass: "", signed: 0, at: now() }
+    note("passing alerts on to iPhones that have ${a.topic}")
+    let ended = try { a.serve(dir, listener)?; true } catch { std.sys.IoError { .. } => false }
+    let Apple { post, key, .. } = move a
+    Postman.close(move post)
+    tls.ServerKey.wipe(move key)
+    if !ended { fail Failed { why: "the relay stopped, because the network did" } }
+}
+
+fn Settings.needed(s: Settings, name: str, what: str) -> str needs { std.sys.Env } fails { Failed } {
+    if s.get([name.clone()]) is .Some(x) { x } else { fail Failed { why: "set $name to $what" } }
+}
+
+fn Apple.serve(mut a: Apple, dir: str, listener: std.os.Fd) needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let config = http.Config { max_body: 4_096, idle_ms: 20_000, read_progress_ms: 5_000, write_ms: 20_000, queue_at_cap: true }
+    let (cycle, reactor, transport) = http.SignalCycle.open(listener, signals, http.ServeOptions { config, max_conns: 1_000, tick_ms: .Some(IDLE), drain_ms: 2_000 })?
+    defer { cycle.close(mut reactor); reactor.close_sockets(transport) }
+    while !reactor.is_drained() {
+        let at = cycle.begin(mut reactor, mut transport, signals)?
+        a.at = now()
+        http.Reactor.dispatch_with_sockets(mut reactor, transport, mut a, at)?
+        a.turn(dir, at.ms)
+        cycle.next_tick_ms = at.ms + if a.post.is_busy() { BUSY } else { IDLE }
+    }
+}
+
+/// Sends what has come in.
+fn Apple.turn(mut a: Apple, dir: str, ms: u64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    if a.waiting.is_empty() && a.post.parcels.is_empty() { return () }
+    if a.at - a.signed >= PASS_SECONDS || a.at < a.signed {
+        a.pass = a.sign()
+        a.signed = a.at
+    }
+    let waiting: Vec<Sealed> = []
+    std.mem.swap(mut waiting, mut a.waiting)
+    for w in waiting {
+        let site = if w.to.starts_with("iphone-test/") { "api.sandbox.push.apple.com" } else { "api.push.apple.com" }
+        let headers: Vec<str> = ["Authorization: bearer ${a.pass}", "apns-topic: ${a.topic}", "apns-push-type: alert", "apns-priority: 10", "apns-expiration: ${w.until}"]
+        a.post.take(dir, w.to, "https://$site/3/device/${w.to.split("/")[1]}", move headers, envelope(w.body))
+    }
+    for to in a.post.turn(ms, { _ => true }) {
+        if a.gone.len() >= MOST_GONE { let _ = a.gone.try_remove(0) }
+        a.gone.push(to.clone())
+    }
+}
+
+/// The app opens `sealed` and puts what it says in place of the title, which is what a rider reads if it can't.
+fn envelope(sealed: [u8]) -> str {
+    "{\"aps\":{\"alert\":{\"title\":\"Trouble on a line you follow\"},\"sound\":\"default\",\"mutable-content\":1},\"sealed\":\"${std.enc.base64_str(sealed, .Standard)}\"}"
+}
+
+/// A JSON Web Token, as Apple wants it.
+fn Apple.sign(a: Apple) -> str {
+    let said = "${url64("{\"alg\":\"ES256\",\"kid\":\"${a.key_id}\"}")}.${url64("{\"iss\":\"${a.team}\",\"iat\":${a.at}}")}"
+    let der = a.key.sign(said) catch { _ => return "" }
+    "$said.${url64(raw_signature(der))}"
+}
+
+fn url64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+/// The two numbers of a signature, 32 bytes each. DER writes them without the zeros in front, or with one more.
+fn raw_signature(der: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at = 2
+    for _ in 0..2 {
+        let end = at + 2 + der[at + 1].to_u64()
+        let number = der[at + 2..end]
+        for _ in number.len()..32 { out.push(0) }
+        out.push_bytes(number[if number.len() > 32 { number.len() - 32 } else { 0 }..])
+        at = end
+    }
+    out
+}
+
+impl http.Handler for Apple {
+    fn check_head(mut a: Self, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        let (path, _) = asked(head, rx)
+        if path == "/health" || is_iphone(path) { return true }
+        write(mut tx, empty(404), date, true)
+        false
+    }
+
+    fn handle(mut a: Self, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let (path, _) = asked(req.head, rx)
+        let from = req.body.off.to_u64()
+        let status = match req.head.method {
+            .Get if path == "/health" => 200
+            .Post if is_iphone(path) => a.accept("${path[1..]}", header(req.head, rx, "TTL") ?? "", header(req.head, rx, "Content-Encoding") ?? "", rx[from..from + req.body.len.to_u64()])
+            _ => 404
+        }
+        write(mut tx, empty(status), date, close)
+    }
+}
+
+/// Answers as a push service does. Whether Apple took it shows only later.
+fn Apple.accept(mut a: Apple, to: str, ttl: str, coding: str, body: [u8]) -> u16 {
+    if coding != "aes128gcm" || body.is_empty() { return 400 }
+    if body.len() > MOST_SEALED { return 413 }
+    if a.gone.contains(to) { return 410 }
+    if a.post.is_full() || a.waiting.len() >= MOST_WAITING { return 503 }
+    a.waiting.push(Sealed { to: to.clone(), body: body.to_vec(), until: a.at + std.num.min(std.num.parse_u64(ttl) ?? 0, 86_400).to_i64() })
+    201
+}
+
+/// Whether this is `/iphone/` and what Apple calls an iPhone, or `/iphone-test/` for an app that Xcode put on it.
+fn is_iphone(path: str) -> bool {
+    let parts = path.split("/")
+    if parts.len() != 3 || (parts[1] != "iphone" && parts[1] != "iphone-test") || parts[2].len() < 64 || parts[2].len() > 200 { return false }
+    for c in parts[2].chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    true
+}

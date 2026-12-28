@@ -1,0 +1,93 @@
+namespace ptvcli
+
+/// Messages on their way to phones, through whoever can wake those.
+struct Postman {
+    parcels: Vec<Parcel>
+    /// How many there have been, so that each has a file of its own.
+    count: u64
+}
+
+struct Parcel {
+    /// The phone that it's for.
+    to: str
+    errand: Errand
+    tries: u64
+    /// When to try again.
+    due: u64
+}
+
+const MOST_OUT: u64 = 8
+const MOST_WAITING: u64 = 1_000
+const TRIES: u64 = 5
+/// The first wait after a failure. ntfy refuses messages for a phone that has only just started to listen, so it's
+/// short, and the next are 4, 9 and 16 times as long.
+const TRY_AGAIN: u64 = 3_000
+const PARCEL_SECONDS: u64 = 10
+
+fn Postman.new() -> Postman { Postman { parcels: [], count: 0 } }
+
+fn Postman.is_full(p: Postman) -> bool { p.parcels.len() >= MOST_WAITING }
+
+fn Postman.is_busy(p: Postman) -> bool { p.parcels.any({ x => x.errand.is_out() }) }
+
+/// Gets a message ready to go. A phone gets by without one that there's no room for.
+fn Postman.take(mut p: Postman, dir: str, to: str, url: str, move headers: Vec<str>, body: [u8]) needs { std.sys.Fs } {
+    if p.is_full() { return () }
+    let file = std.path.join(dir, "alert-${p.count % 100_000}")
+    p.count += 1
+    std.sys.Fs.write_atomic(file, body) catch { std.sys.IoError { .. } => return () }
+    p.parcels.push(Parcel { to: to.clone(), errand: Errand.of(Ask { url: url.clone(), headers, seconds: PARCEL_SECONDS, method: "POST", file }), tries: 0, due: 0 })
+}
+
+/// Sends what's waiting, a few at once, and tries again when nobody answers. Gives the phones that have stopped taking
+/// messages.
+fn Postman.turn(mut p: Postman, now: u64, is_wanted: str -> bool) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let gone: Vec<str> = []
+    let out = p.parcels.count({ x => x.errand.is_out() })
+    let waiting: Vec<Parcel> = []
+    std.mem.swap(mut waiting, mut p.parcels)
+    for x in move waiting {
+        let failed: Option<str> = .None
+        let done = false
+        if x.errand.is_out() {
+            match (x.errand.turn(now)) {
+                .None => {}
+                .Some(.Ok(a)) if a.status >= 200 && a.status < 300 => done = true
+                .Some(.Ok(a)) => {
+                    let said = std.text.from_utf8_lossy(a.body.view_of())
+                    // Apple calls a phone that never was a bad request.
+                    if a.status == 404 || a.status == 410 || said.contains("BadDeviceToken") {
+                        gone.push(x.to.clone())
+                        done = true
+                    } else { failed = .Some("${site(x.errand.ask.url)} answered with error ${a.status}${if said.contains("\"reason\"") { ": ${clean(said)}" } else { "" }}") }
+                }
+                .Some(.Err(Failed { why })) => failed = .Some(why)
+            }
+        } else if gone.contains(x.to) || !is_wanted(x.to) {
+            done = true
+        } else if out < MOST_OUT && now >= x.due {
+            x.tries += 1
+            if x.errand.begin(now) is .Some(Failed { why }) { failed = .Some(why) } else { out += 1 }
+        }
+        if failed is .Some(why) {
+            x.due = now + TRY_AGAIN * x.tries * x.tries
+            if x.tries >= TRIES {
+                note("couldn't alert a phone: $why")
+                done = true
+            }
+        }
+        if done {
+            let _ = std.sys.Fs.remove(x.errand.ask.file) ?? ()
+            Errand.close(move x.errand)
+        } else { p.parcels.push(move x) }
+    }
+    gone
+}
+
+fn Postman.close(move p: Postman) needs { std.sys.Fs, std.sys.Process } {
+    let Postman { parcels, .. } = move p
+    for x in move parcels {
+        let _ = std.sys.Fs.remove(x.errand.ask.file) ?? ()
+        Errand.close(move x.errand)
+    }
+}

@@ -9,7 +9,11 @@ for name in ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_FORCE_FLAT_NAMESPACE")
     os.environ.pop(name, None)
 with open(os.environ["STAND_IN_ARGS"], "a") as f:
     print(*sys.argv[1:], file=f)
-config = sys.stdin.read().replace(LIVE, os.environ["STAND_IN_SITE"] + "/").replace('url = "https://push.example.com/', f'url = "{os.environ["STAND_IN_SITE"]}/push/').replace('\nproto = "=https"\n', '\nproto = "=http,https"\n')
+PUSH = {"https://push.example.com/": "push", "https://ntfy.sh/": "ntfy", "https://api.push.apple.com/": "apple", "https://api.sandbox.push.apple.com/": "apple-test"}
+config = sys.stdin.read().replace(LIVE, os.environ["STAND_IN_SITE"] + "/")
+for site, name in PUSH.items():
+    config = config.replace(f'url = "{site}', f'url = "{os.environ["STAND_IN_SITE"]}/{name}/')
+config = config.replace('\nproto = "=https"\n', '\nproto = "=http,https"\n')
 if not config.startswith('url = "http://127.0.0.1:'):
     with open(os.environ["STAND_IN_ESCAPES"], "a") as f:
         print(config.split("\n")[0], file=f)

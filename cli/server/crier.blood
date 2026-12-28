@@ -7,24 +7,13 @@ struct Crier {
     told: Map<u64, Told>
     /// Phones that have just asked for alerts. A message with nothing in it shows them that it works.
     greet: Vec<u64>
-    parcels: Vec<Parcel>
-    /// How many parcels there have been, so that each has a file of its own.
-    count: u64
+    post: Postman
     /// When the answer that was last looked through arrived, by the name of its relay.
     looked: Map<str, u64>
 }
 
 /// The trouble on a phone's lines the last time, by the name of the relay that had it.
 struct Told { sources: Map<str, Set<str>> }
-
-/// A message on its way to a phone.
-struct Parcel {
-    phone: u64
-    errand: Errand
-    tries: u64
-    /// When to try again.
-    due: u64
-}
 
 /// What a message says, as the app reads it.
 @derive(std.Json)
@@ -48,18 +37,13 @@ struct AlertedNotice {
 /// Where notices come from, and the mode that a live feed is about. The Timetable API has buses and V/Line.
 const SOURCES: [(str, u64); 3] = [("metro-service-alerts", 2), ("tram-service-alerts", 3), ("notices", 0)]
 
-/// A push service takes 4,096 bytes, and sealing a message adds 103.
-const MOST_NEWS: u64 = 3_900
-const MOST_OUT: u64 = 8
-const TRIES: u64 = 5
-/// The first wait after a failure. ntfy refuses messages for a phone that has only just started to listen, so it's
-/// short, and the next are 4, 9 and 16 times as long.
-const TRY_AGAIN: u64 = 3_000
-const PARCEL_SECONDS: u64 = 10
+/// A push service takes 4,096 bytes, and sealing a message adds 103. Apple counts what holds the message too, and takes
+/// that only as text, which is a third longer.
+const MOST_NEWS: u64 = 2_800
 /// How long a push service keeps a message for a phone that's off, in seconds. By then the phone has looked for itself.
 const KEEP_NEWS: u64 = 900
 
-fn Crier.new() -> Crier { Crier { told: Map.new(), greet: [], parcels: [], count: 0, looked: Map.new() } }
+fn Crier.new() -> Crier { Crier { told: Map.new(), greet: [], post: Postman.new(), looked: Map.new() } }
 
 fn source_of(mode: u64) -> str { match mode { 2 => SOURCES[0].0.clone(), 3 => SOURCES[1].0.clone(), _ => SOURCES[2].0.clone() } }
 
@@ -86,11 +70,13 @@ fn Desk.cry(mut d: Desk, dir: str, zone: time.TimeZone) needs { std.sys.Fs, std.
         if (d.crier.looked.get(name) ?? std.u64.MAX) == came { continue }
         d.crier.looked.insert(name.clone(), came)
         let notices = d.notices(d.relays[i].body.view_of(), mode, zone)
-        d.tell(dir, name, ptv.trips.troubles(d.routes, zone, lines, notices, d.at))
+        d.tell(dir, zone, name, ptv.trips.troubles(d.routes, zone, lines, notices, d.at))
     }
     for phone in d.crier.greet { d.send(dir, phone, Message { troubles: [] }) }
     d.crier.greet = []
-    d.deliver()
+    // One that has left, or turned alerts off, wants no more of them.
+    let wanted = ["${p.number}" for p in d.door.phones.all if p.alerts is .Some(_)]
+    for phone in d.crier.post.turn(d.now, { to => wanted.contains(to) }) { d.door.hush(std.num.parse_u64(phone) ?? 0) }
 }
 
 /// Reads a live feed about one mode, or the Timetable API's notices when the mode is 0.
@@ -115,8 +101,9 @@ fn Desk.notices(d: Desk, body: [u8], mode: u64, zone: time.TimeZone) -> Vec<ptv.
     out
 }
 
-/// Sends each phone the trouble on its own lines that it hasn't heard about from this source.
-fn Desk.tell(mut d: Desk, dir: str, source: str, troubles: [ptv.trips.Trouble]) needs { std.sys.Fs, std.sys.Random } {
+/// Sends each phone the trouble on its own lines that it hasn't heard about from this source. Until its rider travels, new
+/// trouble waits, and is no news if it has gone by then.
+fn Desk.tell(mut d: Desk, dir: str, zone: time.TimeZone, source: str, troubles: [ptv.trips.Trouble]) needs { std.sys.Fs, std.sys.Random } {
     for i in 0..d.door.phones.all.len() {
         let number = d.door.phones.all[i].number
         let .Some(a) = d.door.phones.all[i].alerts.clone() else { continue }
@@ -128,13 +115,14 @@ fn Desk.tell(mut d: Desk, dir: str, source: str, troubles: [ptv.trips.Trouble]) 
             theirs.push((n.key(), AlertedTrouble { notice: AlertedNotice { id: n.key(), title: n.title.clone(), text: n.text.clone(), trouble: true, extra: n.extra }, lines: about }))
         }
         let told = d.crier.told.get(number) ?? Told { sources: Map.new() }
+        let travels = if a.when is .Some(w) { w.contains(zone, d.at) } else { true }
+        let now: Set<str> = Set.new()
         // What was wrong before the first look is no news. The phone has looked for itself.
         if (try told.sources.get(source)) is .Ok(before) {
             let fresh = [t.1.clone() for t in theirs if !before.contains(t.0)]
-            for news in bundled(fresh) { d.send(dir, number, news) }
-        }
-        let now: Set<str> = Set.new()
-        for t in theirs { now.insert(t.0.clone()) }
+            if travels { for news in bundled(fresh) { d.send(dir, number, news) } }
+            for t in theirs { if travels || before.contains(t.0) { now.insert(t.0.clone()) } }
+        } else { for t in theirs { now.insert(t.0.clone()) } }
         told.sources.insert(source.clone(), now)
         d.crier.told.insert(number, told)
     }
@@ -163,70 +151,25 @@ fn bundled(rows: [AlertedTrouble]) -> Vec<Message> {
     out
 }
 
-/// Seals a message for a phone, and gets it ready to go.
+/// Gets a message ready to go.
 fn Desk.send(mut d: Desk, dir: str, phone: u64, news: Message) needs { std.sys.Fs, std.sys.Random } {
     let .Some(i) = d.door.phones.all.find_index({ p => p.number == phone }) else { return () }
     let .Some(a) = d.door.phones.all[i].alerts else { return () }
+    if a.ntfy is .Some(topic) {
+        for n in news.plain(d.routes) { d.crier.post.take(dir, "$phone", topic, n.headers(), n.text) }
+        return ()
+    }
+    let .Some(to) = a.to else { return () }
     let bytes = random(48) catch { Failed { .. } => return () }
     let mine = [0u8; 32]
     for n in 0..32 { mine[n] = bytes[n] }
     // Once in 2^32 it isn't a key, and then the phone finds out for itself.
     if !tls.p256_scalar_valid(mine) { return () }
-    let .Some(sealed) = a.to.seal(std.json.encode(news), mine, bytes[32..]) else { return () }
-    let file = std.path.join(dir, "alert-${d.crier.count % 1_000}")
-    d.crier.count += 1
-    std.sys.Fs.write_atomic(file, sealed) catch { std.sys.IoError { .. } => return () }
-    let headers: Vec<str> = ["Content-Type: application/octet-stream", "Content-Encoding: aes128gcm", "TTL: ${KEEP_NEWS}", "Urgency: high"]
-    d.crier.parcels.push(Parcel { phone, errand: Errand.of(Ask { url: a.to.endpoint.clone(), headers, seconds: PARCEL_SECONDS, method: "POST", file }), tries: 0, due: 0 })
+    let .Some(sealed) = to.seal(std.json.encode(news), mine, bytes[32..]) else { return () }
+    d.crier.post.take(dir, "$phone", to.endpoint, ["Content-Type: application/octet-stream", "Content-Encoding: aes128gcm", "TTL: ${KEEP_NEWS}", "Urgency: high"], sealed)
 }
-
-/// Sends what's waiting, a few at once, and tries again when a push service doesn't answer.
-fn Desk.deliver(mut d: Desk) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let out = d.crier.parcels.count({ p => p.errand.is_out() })
-    let waiting: Vec<Parcel> = []
-    std.mem.swap(mut waiting, mut d.crier.parcels)
-    for p in move waiting {
-        let failed: Option<str> = .None
-        let done = false
-        if p.errand.is_out() {
-            match (p.errand.turn(d.now)) {
-                .None => {}
-                .Some(.Ok(a)) if a.status >= 200 && a.status < 300 => done = true
-                .Some(.Ok(a)) if a.status == 404 || a.status == 410 => {
-                    // The phone's push app has stopped taking messages for it.
-                    d.door.hush(p.phone)
-                    done = true
-                }
-                .Some(.Ok(a)) => failed = .Some("${site(p.errand.ask.url)} answered with error ${a.status}")
-                .Some(.Err(Failed { why })) => failed = .Some(why)
-            }
-        } else if !d.door.phones.all.any({ x => x.number == p.phone && x.alerts is .Some(_) }) {
-            // It has left, or turned alerts off.
-            done = true
-        } else if out < MOST_OUT && d.now >= p.due {
-            p.tries += 1
-            if p.errand.begin(d.now) is .Some(Failed { why }) { failed = .Some(why) } else { out += 1 }
-        }
-        if failed is .Some(why) {
-            p.due = d.now + TRY_AGAIN * p.tries * p.tries
-            if p.tries >= TRIES {
-                note("couldn't alert a phone: $why")
-                done = true
-            }
-        }
-        if done {
-            let _ = std.sys.Fs.remove(p.errand.ask.file) ?? ()
-            Errand.close(move p.errand)
-        } else { d.crier.parcels.push(move p) }
-    }
-}
-
-fn Crier.is_busy(c: Crier) -> bool { c.parcels.any({ p => p.errand.is_out() }) }
 
 fn Crier.close(move c: Crier) needs { std.sys.Fs, std.sys.Process } {
-    let Crier { parcels, .. } = move c
-    for p in move parcels {
-        let _ = std.sys.Fs.remove(p.errand.ask.file) ?? ()
-        Errand.close(move p.errand)
-    }
+    let Crier { post, .. } = move c
+    Postman.close(move post)
 }

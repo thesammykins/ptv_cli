@@ -492,6 +492,7 @@ Commands:
   invite  Let one more phone join
   phones  List the phones that have joined
   remove  Stop a phone from using this server
+  relay   Pass alerts on to iPhones, for whoever publishes the app
 
 Options:
   -h, --help  Print help

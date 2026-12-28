@@ -14,8 +14,10 @@ import time
 import http_ece
 import pytest
 import qrcode
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 from google.transit import gtfs_realtime_pb2 as gtfs_rt
 from qrcode.util import MODE_8BIT_BYTE, QRData
 
@@ -25,9 +27,9 @@ PUBLIC = "https://ptv.example.com"
 
 
 class Host:
-    """A running server and the computer that it's on."""
+    """A running server, or a relay, and the computer that it's on."""
 
-    def __init__(self, ptv, **settings):
+    def __init__(self, ptv, command="run", **settings):
         self.ptv, self.clock = ptv, ptv.home / "clock"
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -36,7 +38,7 @@ class Host:
         self.later(0)
         env = {k: v for k, v in ptv.environment().items() if k != "FAKETIME"} | {"FAKETIME_TIMESTAMP_FILE": str(self.clock)}
         self.log = (ptv.home / "log").open("w+")
-        self.process = subprocess.Popen([ptv.program, "server", "run"], env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        self.process = subprocess.Popen([ptv.program, "server", command], env=env, stdout=self.log, stderr=subprocess.STDOUT)
         until(lambda: self.process.poll() is not None or self.is_up())
 
     def later(self, seconds):
@@ -349,7 +351,7 @@ def test_alerts(host):
     for phone in (first, other):
         news = sorted((t for m in phone.heard() for t in m), key=lambda t: t["notice"]["id"])
         assert len(phone.heard()) <= 3 and news[0] == delay and [t["notice"]["id"] for t in news] == ["metro-1", "metro-2"]
-        assert long.startswith(news[1]["notice"]["text"]) and len(news[1]["notice"]["text"]) > 2_000
+        assert long.startswith(news[1]["notice"]["text"]) and len(news[1]["notice"]["text"]) > 1_800
     until(lambda: any(t["notice"]["id"] == "2" for m in first.heard() for t in m), 40)
     until(lambda: asked(host, "/realtime/v1/metro/service-alerts") == 3, 40)
     time.sleep(1)
@@ -401,7 +403,8 @@ def test_alerts_that_cannot_be_sent(host):
     assert phone.status == 204
     for wrong in ({"endpoint": "http://push.example.com/odd"}, {"endpoint": "https://localhost/odd"}, {"endpoint": "file:///etc/passwd"}, {"endpoint": ""}, {"endpoint": 5}, {"p256dh": ""}, {"p256dh": phone.box["p256dh"][:-2] + "AA"}, {"auth": "AAAA"}):
         assert phone.follow("2:vic-02-GWY", **wrong) == 400, wrong
-    for body in (b"", b"{}", b"[]", b'{"to": null, "lines": []}'):
+    topics = ["http://ntfy.sh/ours", "https://ntfy.sh/", "https://ntfy.sh", "https://ntfy.sh/a/b", "https://ntfy.sh/a?b", "https://localhost/ours", "https://ntfy.sh/caf%C3%A9", "https://ntfy.sh/" + "a" * 65]
+    for body in (b"", b"{}", b"[]", b'{"to": null, "lines": []}', {"to": phone.box, "ntfy": "https://ntfy.sh/ours", "lines": []}, *({"ntfy": t, "lines": []} for t in topics)):
         assert host.ask("PUT", "/v1/phones/me/alerts", phone.key, body)[0] == 400
     # The host's own key isn't a phone's.
     mine = (host.ptv.data / "server.key").read_text().split(" ")[1]
@@ -439,3 +442,118 @@ def test_a_damaged_list_of_phones(live):
     (live.data / "phones.json").write_text("{")
     live.env["PUBLIC_URL"] = PUBLIC
     assert "phones.json is damaged" in live("server", "run", code=1).err
+
+
+def told_ntfy(site):
+    return [(path, headers["Title"].encode("latin-1").decode(), body.decode(), headers.get("Click")) for path, headers, body in site.pushed if path.startswith("/ntfy/")]
+
+
+def test_alerts_in_the_ntfy_app(host):
+    """A rider who reads alerts in the ntfy app gets them in words, and one alert about a fault that's on several lines."""
+    site, key = host.ptv.site, host.join(name="iPhone")
+    lines = ["2:vic-02-BEG", "2:vic-02-GWY", "3:vic-03-78", "4:vic-04-753", "2:gone"]
+    assert host.ask("PUT", "/v1/phones/me/alerts", key, {"ntfy": "https://ntfy.sh/ptv-k3_9", "lines": lines})[0] == 204
+    until(lambda: told_ntfy(site) == [("/ntfy/ptv-k3_9", "Alerts work", "Trouble on your lines will show up here", None)])
+    until(lambda: asked(host, "/realtime/v1/tram/service-alerts") == asked(host, "/v3/disruptions") == 1)
+    time.sleep(0.5)
+    fault = "Minor delays due to a trespasser near Kooyong – allow extra time."
+    for line in ("vic-02-GWY", "vic-02-BEG"):
+        site.live.alert("metro", "Minor Delays", [line], text=fault)
+    site.live.alert("tram", "Delays", ["vic-03-78"], text="A tram has broken down.")
+    site.api.notice(2, "metro_bus", "Route 753 diverting around a fire", "Diversion", [13270])
+    until(lambda: len(told_ntfy(site)) == 4, 80)
+    said = {title: (text, click) for _, title, text, click in told_ntfy(site)[1:]}
+    assert said["Glen Waverley, Belgrave"] == (fault, "ptv://line?id=2:vic-02-GWY")
+    assert said["Tram 78"] == ("A tram has broken down.", "ptv://line?id=3:vic-03-78")
+    assert said["Bus 753"][0].startswith("Route 753 diverting around a fire") and said["Bus 753"][1] == "ptv://line?id=4:vic-04-753"
+    # Whoever knows the topic can read it, so nothing prints it.
+    assert "k3_9" not in host.printed()
+
+
+def test_alerts_wait_until_they_travel(host):
+    """Trouble in the night is news in the morning if it's still there, and otherwise never."""
+    site, now = host.ptv.site, host.ptv.now
+    minute = now.hour * 60 + now.minute
+    assert minute < 21 * 60
+    soon = {"days": [now.weekday()], "times": [{"from": minute + 60, "to": minute + 120}]}
+    site.live.alert("metro", "Minor Delays", ["vic-02-GWY"], text="It was there when they asked.")
+    waits, other_day, any_time = (Phone(host, name) for name in ("waits", "day", "any"))
+    for phone, when in ((waits, soon), (other_day, {**soon, "days": [(now.weekday() + 1) % 7]}), (any_time, None)):
+        assert host.ask("PUT", "/v1/phones/me/alerts", phone.key, {"to": phone.box, "lines": ["2:vic-02-GWY"], "when": when})[0] == 204
+    until(lambda: asked(host, "/realtime/v1/metro/service-alerts") == 1)
+    site.live.alert("metro", "Major Delays", ["vic-02-GWY"], text="It's still there when they travel.")
+    site.live.alert("metro", "Minor Delays", ["vic-02-GWY"], text="It ends before they travel.")
+    news = lambda phone: sorted(t["notice"]["text"] for m in phone.heard() for t in m)
+    until(lambda: len(news(any_time)) == 2, 45)
+    assert news(waits) == news(other_day) == []
+    site.live.alerts["metro"].pop()
+    host.later(3_700)
+    until(lambda: news(waits), 45)
+    time.sleep(1)
+    assert news(waits) == ["It's still there when they travel."] and news(other_day) == []
+
+
+IPHONE = "8f" * 32
+
+
+@pytest.fixture
+def relay(live):
+    key = ec.generate_private_key(ec.SECP256R1())
+    h = Host(live, "relay", APPLE_KEY=key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode(), APPLE_KEY_ID="ABC123DEFG", APPLE_TEAM_ID="DEF123GHIJ")
+    h.key = key
+    yield h
+    h.stop()
+
+
+def signed_by(key, token):
+    """What a JSON Web Token says, once its signature is checked."""
+    unplain = lambda text: base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    said, _, signature = token.rpartition(".")
+    raw = unplain(signature)
+    assert len(raw) == 64
+    key.public_key().verify(encode_dss_signature(int.from_bytes(raw[:32]), int.from_bytes(raw[32:])), said.encode(), ec.ECDSA(hashes.SHA256()))
+    return [json.loads(unplain(part)) for part in said.split(".")]
+
+
+def test_the_relay(relay):
+    """An iPhone gets what a server sealed for it, and Apple gets nothing that says what it is."""
+    site, private, secret = relay.ptv.site, ec.generate_private_key(ec.SECP256R1()), b"0123456789abcdef"
+    sealed = http_ece.encrypt(b"x" * 2_800, private_key=ec.generate_private_key(ec.SECP256R1()), dh=private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint), auth_secret=secret)
+    send = lambda path, body=sealed, coding="aes128gcm": relay.ask("POST", path, body=body, **{"Content-Encoding": coding, "TTL": "900", "Urgency": "high"})[0]
+    assert send(f"/iphone/{IPHONE}") == 201 and send(f"/iphone-test/{IPHONE}") == 201
+    until(lambda: len(site.pushed) == 2)
+    assert sorted(path for path, *_ in site.pushed) == [f"/apple-test/3/device/{IPHONE}", f"/apple/3/device/{IPHONE}"]
+    for _, headers, body in site.pushed:
+        assert (headers["apns-topic"], headers["apns-push-type"], headers["apns-priority"]) == ("com.sammykins.ptv", "alert", "10")
+        head, claims = signed_by(relay.key, headers["Authorization"].removeprefix("bearer "))
+        assert head == {"alg": "ES256", "kid": "ABC123DEFG"} and claims["iss"] == "DEF123GHIJ"
+        assert int(headers["apns-expiration"]) - 900 == pytest.approx(claims["iat"], abs=5)
+        said = json.loads(body)
+        assert len(body) <= 4_096 and said["aps"]["mutable-content"] == 1 and said["aps"]["alert"]["title"]
+        assert http_ece.decrypt(base64.b64decode(said["sealed"]), private_key=private, auth_secret=secret) == b"x" * 2_800
+    assert [send(f"/iphone/{IPHONE}", b"x" * 2_921), send(f"/iphone/{IPHONE}", b""), send(f"/iphone/{IPHONE}", coding="gzip")] == [413, 400, 400]
+    for path in ("/", "/iphone/", f"/iphone/{IPHONE[:-1]}g", f"/iphone/{IPHONE}/x", f"/ipad/{IPHONE}", "/iphone/" + "a" * 201):
+        assert send(path) == 404, path
+    assert IPHONE not in relay.printed()
+
+
+def test_an_iphone_that_is_gone(relay):
+    site = relay.ptv.site
+    send = lambda name: relay.ask("POST", f"/iphone/{name * 32}", body=b"sealed", **{"Content-Encoding": "aes128gcm", "TTL": "900"})[0]
+    for name, answer in (("aa", (410, "Unregistered")), ("bb", (400, "BadDeviceToken")), ("cc", (503, "Shutdown"))):
+        site.push_answers = [answer]
+        before = len(site.pushed)
+        assert send(name) == 201
+        until(lambda: len(site.pushed) > before)
+    # Apple was only busy for the last one, which goes again.
+    until(lambda: len(site.pushed) == 4, 15)
+    assert [send("aa"), send("bb"), send("cc")] == [410, 410, 201]
+
+
+def test_a_relay_without_its_key(live):
+    settings = {"PORT": "18080", "APPLE_KEY": "key", "APPLE_KEY_ID": "ABC123DEFG", "APPLE_TEAM_ID": "DEF123GHIJ"}
+    for missing in ("APPLE_KEY", "APPLE_KEY_ID", "APPLE_TEAM_ID"):
+        live.env |= {**settings, missing: ""}
+        assert f"set {missing} to" in live("server", "relay", code=1).err
+    live.env |= settings
+    assert "isn't a push key" in live("server", "relay", code=1).err

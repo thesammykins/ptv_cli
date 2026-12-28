@@ -6,6 +6,14 @@
 
 - The page behind a server's invitation opens the app on an iPhone or iPad too, and
   the help says that `ptv server` is for both apps.
+- A server can alert iPhones to trouble on the lines that their riders follow, sealed
+  through a relay or as plain messages in the ntfy app. It can wait until they travel.
+- `ptv server relay` passes those alerts on to Apple. Only whoever publishes the iPhone
+  app can run one, because it needs their push key.
+
+### Changed
+
+- An alert's text is cut to about 2,800 bytes instead of 3,900, so that Apple takes it.
 
 ## 1.2.0
 

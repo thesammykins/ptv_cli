@@ -15,13 +15,17 @@ const AUTH_BYTES: u64 = 16
 
 /// Whether something can be sealed for it, and sent over HTTPS to a name.
 fn Letterbox.works(l: Letterbox) -> bool {
-    if !l.endpoint.starts_with("https://") || l.endpoint.len() > 1_000 || clean(l.endpoint) != l.endpoint { return false }
-    let host = site(l.endpoint)
-    if !is_host(host) || !host.contains(".") || l.endpoint.contains("@") { return false }
+    if !is_outside(l.endpoint) { return false }
     // One is as good a private key as any for finding out whether theirs is on the curve.
     let one = [0u8; 32]
     one[31] = 1
     l.seal("", one, [0u8; 16]) is .Some(_)
+}
+
+/// Whether an address is secure, and has a name that anyone could look up.
+fn is_outside(url: str) -> bool {
+    let host = site(url)
+    url.starts_with("https://") && url.len() <= 1_000 && clean(url) == url && is_host(host) && host.contains(".") && !url.contains("@")
 }
 
 /// Encrypts a message as RFC 8291 says, with a private key and a salt that are used once. `.None` when the phone's keys

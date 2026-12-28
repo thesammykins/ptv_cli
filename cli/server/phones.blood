@@ -23,11 +23,45 @@ struct Phone {
     alerts: Option<Alerts> = .None
 }
 
+/// It has one of `to` and `ntfy`, and `works` says whether it does.
 @derive(std.Json)
 struct Alerts {
-    to: Letterbox
+    /// For an app that opens messages by itself.
+    to: Option<Letterbox> = .None
+    /// For a rider who reads them in the ntfy app: the address of their topic.
+    ntfy: Option<str> = .None
     /// The IDs of the lines that its rider follows.
     lines: Vec<str>
+    /// When they travel. A phone that leaves this out decides for itself what to do with a message.
+    when: Option<Travel> = .None
+}
+
+/// When somebody travels, by Melbourne's clocks.
+@derive(std.Json)
+struct Travel {
+    /// From 0 for Monday to 6 for Sunday.
+    days: Vec<u64>
+    times: Vec<TravelTime>
+}
+
+/// Part of a day, in minutes after midnight.
+@derive(std.Json, Copy)
+struct TravelTime {
+    from: u64
+    to: u64
+}
+
+fn Travel.contains(t: Travel, zone: time.TimeZone, at: i64) -> bool {
+    let minute = (ptv.clock.time_of_day(zone, at) / 60).to_u64()
+    t.days.contains(ptv.clock.day_of(zone, at).weekday()) && t.times.any({ x => x.from <= minute && minute < x.to })
+}
+
+fn Alerts.works(a: Alerts) -> bool {
+    match (a.to, a.ntfy) {
+        (.Some(l), .None) => l.works()
+        (.None, .Some(topic)) => is_topic(topic)
+        _ => false
+    }
 }
 
 /// Lets one more phone join.
@@ -154,7 +188,7 @@ fn Door.join(mut d: Door, code: str, name: str, at: i64, today: str) -> Result<s
 
 /// Notes what to alert a phone about, and says whether that goes to another place than before.
 fn Door.alert(mut d: Door, i: u64, move alerts: Alerts) -> bool {
-    let moved = if d.phones.all[i].alerts is .Some(a) { a.to != alerts.to } else { true }
+    let moved = if d.phones.all[i].alerts is .Some(a) { a.to != alerts.to || a.ntfy != alerts.ntfy } else { true }
     d.phones.all[i].alerts = .Some(alerts)
     d.changed = true
     moved

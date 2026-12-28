@@ -7,8 +7,8 @@ each phone asks PTV itself.
 
 Whoever runs a server can see which lines each phone looks up, so roughly where people
 go. It never gets anyone's location, and it doesn't write down what anybody asked. A
-phone that wants sooner alerts also tells it the lines that its rider follows, and the
-server keeps those until alerts are turned off.
+phone that wants sooner alerts also tells it the lines that its rider follows, and an
+iPhone when they travel. The server keeps those until alerts are turned off.
 
 ## Setting it up
 
@@ -89,16 +89,45 @@ Each phone then has a key of its own, and the server keeps only a hash of it.
 
 ## Sooner alerts
 
-A phone checks the lines that its rider follows every 15 minutes. The server can tell it
-within about a minute of PTV instead, through a push app such as
-[ntfy](https://ntfy.sh), which keeps one connection open so that no other app has to.
-The server sends to whichever push service the phone's app uses. That can be ntfy's own
-or one that you host, and it needs HTTPS and a name with a dot in it.
+An Android phone checks the lines that its rider follows every 15 minutes, and an iPhone
+whenever iOS lets it, which can be hours apart. The server can tell either within about a
+minute of PTV instead. Planned works aren't sent, because the phone finds those in its
+timetable days before.
 
-Messages are encrypted for the phone as Web Push says
-([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), so a push service can't read them.
-It can see when one is sent. Planned works aren't sent, because the phone finds those in
-its timetable days before.
+On Android that goes through a push app such as [ntfy](https://ntfy.sh), which keeps one
+connection open so that no other app has to. The server sends to whichever push service
+the phone's app uses. That can be ntfy's own or one that you host, and it needs HTTPS and
+a name with a dot in it.
+
+On an iPhone it goes through our relay and then Apple, because Apple takes alerts for an
+app only from whoever publishes it.
+
+Both ways, messages are encrypted for the phone as Web Push says
+([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)), so nobody on the way can read them.
+They can see when one is sent.
+
+An iPhone's rider can choose the ntfy app instead. That one can't open encrypted messages,
+so ntfy can read those alerts, and so can anyone who knows the topic's name.
+
+### Running a relay
+
+This is only for someone who publishes their own copy of the iPhone app. The relay needs a
+push key from [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list),
+and an HTTPS address that the app knows.
+
+```sh
+export APPLE_KEY="$(cat AuthKey_ABC123DEFG.p8)"
+export APPLE_KEY_ID=ABC123DEFG
+export APPLE_TEAM_ID=DEF123GHIJ
+export APPLE_TOPIC=com.example.app
+ptv server relay
+```
+
+It listens on `PORT` for `POST /iphone/TOKEN`, or `/iphone-test/TOKEN` for an app that
+Xcode put on the iPhone. `TOKEN` is what Apple calls that iPhone. The body is a Web Push
+message of up to 2,920 bytes, which the app finds in `sealed`, in base64. It answers 201
+when it will send one, 410 for an iPhone that Apple says is gone, and 413 for a message
+that's too long. It writes nothing down about who gets them.
 
 ## What a phone can ask
 
@@ -114,12 +143,18 @@ Every question needs `Authorization: Bearer KEY`, except the first three.
 | `GET /v1/notices` | PTV's notices about buses and V/Line |
 | `GET /v1/timetable/FORMAT` | The timetable, zipped. Its `ETag` is PTV's own for the file it came from |
 | `POST /v1/invitations` | `{"link", "qr", "seconds"}` |
-| `PUT /v1/phones/me/alerts` with `{"to": {"endpoint", "p256dh", "auth"}, "lines"}` | 204. `to` is a Web Push address and its keys, and `lines` has route IDs such as `2:vic-02-GWY`. 400 when nothing could be sent there |
+| `PUT /v1/phones/me/alerts` with `{"to": {"endpoint", "p256dh", "auth"}, "lines", "when"}` | 204. `to` is a Web Push address and its keys, and `lines` has route IDs such as `2:vic-02-GWY`. 400 when nothing could be sent there |
+| The same with `{"ntfy", "lines", "when"}` | `ntfy` is a topic's address, such as `https://ntfy.sh/TOPIC`, for alerts that aren't encrypted |
 | `DELETE /v1/phones/me/alerts` | Stops alerts |
 | `DELETE /v1/phones/me` | Leaves the server |
 
 202 means that the server is asking PTV, so ask again in a moment. 502 means that PTV
 isn't answering, and 404 that this server doesn't have it.
+
+`when` is `{"days", "times": [{"from", "to"}]}`, with 0 for Monday and minutes after
+midnight in Melbourne. The server then sends only at those times. Trouble that begins
+before them is sent when they start, if it's still there. Without `when`, it sends at any
+time.
 
 ## What an alert says
 

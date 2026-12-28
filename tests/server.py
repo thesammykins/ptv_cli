@@ -22,7 +22,8 @@ class Site:
         self.answer = None
         # The one whose questions count. A server that has stopped can leave one on its way from an earlier test.
         self.computer = ""
-        # Messages that came for phones, and what to answer the next ones with. Once those run out it takes them all.
+        # Messages that came for phones, and what to answer the next ones with: a status, or one and what Apple says about
+        # it. Once those run out it takes them all.
         self.pushed, self.push_answers = [], []
         site = self
 
@@ -47,9 +48,13 @@ class Site:
 
             def do_POST(self):
                 site.pushed.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
-                self.send_response(site.push_answers.pop(0) if site.push_answers else 201)
-                self.send_header("Content-Length", "0")
+                answer = site.push_answers.pop(0) if site.push_answers else 201
+                status, reason = answer if isinstance(answer, tuple) else (answer, None)
+                body = json.dumps({"reason": reason}).encode() if reason else b""
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
+                self.wfile.write(body)
 
             def log_message(self, *_):
                 pass

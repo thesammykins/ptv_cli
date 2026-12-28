@@ -1,0 +1,58 @@
+namespace ptvcli
+
+/// An alert that a rider reads in the ntfy app. An iPhone lets no other app open our messages for us, so these aren't
+/// sealed, and ntfy can read them.
+struct Plain {
+    title: str
+    text: str
+    /// What a tap opens in our own app.
+    line: Option<str>
+}
+
+/// Whether this is the address of a topic, such as `https://ntfy.sh/ptv-k3v9`.
+fn is_topic(url: str) -> bool {
+    if !is_outside(url) { return false }
+    let rest = url.replace("https://", "")
+    let parts = rest.split("/")
+    if parts.len() != 2 || parts[1].is_empty() || parts[1].len() > 64 { return false }
+    for c in parts[1].chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false } }
+    true
+}
+
+fn Plain.headers(p: Plain) -> Vec<str> {
+    let out: Vec<str> = ["Content-Type: text/plain; charset=utf-8", "Title: ${p.title}"]
+    if p.line is .Some(l) { out.push("Click: ptv://line?id=$l") }
+    out
+}
+
+/// The same alerts that the app would show.
+fn Message.plain(news: Message, t: ptv.pack.Network) -> Vec<Plain> {
+    if news.troubles.is_empty() { return [Plain { title: "Alerts work", text: "Trouble on your lines will show up here", line: .None }] }
+    let out: Vec<Plain> = []
+    let told: Vec<(str, Vec<str>)> = []
+    // One fault can be a notice for each line that it's on.
+    for x in news.troubles {
+        let text = x.notice.words()
+        if told.find_index({ y => y.0 == text }) is .Some(i) { for l in x.lines { if !told[i].1.contains(l) { told[i].1.push(l.clone()) } } } else { told.push((text, x.lines.clone())) }
+    }
+    for (text, lines) in told {
+        let names: Vec<str> = []
+        for l in lines { if t.routes.find_index({ r => r.id == l }) is .Some(r) { names.push(spoken(t.routes[r])) } }
+        out.push(Plain { title: std.text.join(names, ", "), text: text.clone(), line: .Some(lines[0].clone()) })
+    }
+    out
+}
+
+/// PTV often starts by saying the title again.
+fn AlertedNotice.words(n: AlertedNotice) -> str {
+    if n.text.starts_with(n.title) { return n.text.clone() }
+    if n.text.is_empty() { return n.title.clone() }
+    "${n.title}${if n.title.ends_with(".") { "" } else { "." }} ${n.text}"
+}
+
+/// Such as `Belgrave`, or `Tram 86` where a number says too little by itself.
+fn spoken(r: ptv.pack.Route) -> str {
+    let name = ptv.lookup.line_name(r)
+    if name.is_empty() || name.byte(0) < '0' || name.byte(0) > '9' { return name }
+    match ptv.lookup.vehicle_kind(r.mode) { "tram" => "Tram $name", "coach" => "Coach $name", "train" => "Train $name", _ => "Bus $name" }
+}

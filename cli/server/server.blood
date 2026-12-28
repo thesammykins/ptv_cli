@@ -13,6 +13,8 @@ pub enum ServerCommand {
         @cli.Command(positional: true, value_name: "NUMBER")
         number: u64
     }
+    @cli.Command(help: "Pass alerts on to iPhones, for whoever publishes the app")
+    Relay
 }
 
 fn server(o: Options, what: ServerCommand) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random } fails { Failed } {
@@ -21,6 +23,7 @@ fn server(o: Options, what: ServerCommand) needs { std.sys.Stdio, std.sys.Fs, st
         .Invite => server_invite(o)?
         .Phones => server_phones(o)?
         .Remove { number } => server_remove(o, number)?
+        .Relay => server_relay(o)?
     }
 }
 
@@ -115,12 +118,11 @@ fn server_run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sy
     let dir = s.data_dir()?
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't create $dir" } }
     let url = s.server_url()?
-    let port = std.num.parse_u64(s.get(["PORT"]) ?? "8080") ?? 0
-    if port == 0 || port > 65535 { fail Failed { why: "PORT must be a number from 1 to 65535" } }
+    let port = s.port()?
     let zone = melbourne()?
     let key = s.open_data()
     let api = s.api_if_set()?
-    let door = Door.open(dir, port.to_u16())?
+    let door = Door.open(dir, port)?
     let relays: Vec<Relay> = []
     if key is .Some(k) { for f in ptv.realtime.FEEDS { relays.push(Relay.of(f.id, Ask { seconds: NEWS_SECONDS, ..live_question(k, f) }, LIVE_EVERY)) } }
     if api is .Some(a) { relays.push(Relay.of("notices", Ask { seconds: NEWS_SECONDS, ..a.question("/v3/disruptions", mode_query([2, 3])) }, NOTICES_EVERY)) }
@@ -133,7 +135,7 @@ fn server_run(o: Options) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sy
     defer { desk.close() }
     let _ = desk.load_pack(dir)
     let first = if desk.door.phones.all.is_empty() { desk.invitation(true) } else { Option.None<Invited> }
-    let listener = http.listen_on(http.ANY_ADDR, port.to_u16()) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't listen on port $port; is something else using it?" } }
+    let listener = http.listen_on(http.ANY_ADDR, port) catch { std.sys.IoError { .. } => fail Failed { why: "couldn't listen on port $port; is something else using it?" } }
     defer { std.sys.Net.close(move listener) ?? () }
     welcome(o, desk, first)?
     desk.serve(dir, zone, listener) catch { std.sys.IoError { .. } => fail Failed { why: "the server stopped, because the network did" } }
@@ -149,6 +151,12 @@ fn welcome(o: Options, d: Desk, first: Option<Invited>) needs { std.sys.Stdio } 
     if !d.offer.live { note("no live times: set PTV_OPENDATA_KEY_ID to share them") }
     if !d.offer.notices { note("no bus and V/Line notices: set PTV_TIMETABLE_DEV_ID and PTV_TIMETABLE_API_KEY to share them") }
     if d.pack.is_empty() { note("fetching the timetable, which takes a few minutes the first time") }
+}
+
+fn Settings.port(s: Settings) -> u16 needs { std.sys.Env } fails { Failed } {
+    let port = std.num.parse_u64(s.get(["PORT"]) ?? "8080") ?? 0
+    if port == 0 || port > 65535 { fail Failed { why: "PORT must be a number from 1 to 65535" } }
+    port.to_u16()
 }
 
 /// Where phones reach this server from outside.
@@ -192,7 +200,7 @@ fn Desk.turn(mut d: Desk, dir: str, zone: time.TimeZone) -> u64 needs { std.sys.
     for r in mut d.relays { r.turn(d.now) }
     d.cry(dir, zone)
     d.update(dir)
-    if d.relays.any({ r => r.errand.is_out() }) || d.crier.is_busy() { BUSY } else { IDLE }
+    if d.relays.any({ r => r.errand.is_out() }) || d.crier.post.is_busy() { BUSY } else { IDLE }
 }
 
 /// Keeps the timetable new. Another `ptv` does the work, so phones never wait for it.
@@ -347,7 +355,7 @@ fn Desk.join(mut d: Desk, body: [u8]) -> Reply {
 fn Desk.alert(mut d: Desk, i: u64, body: [u8]) -> Reply {
     if !d.offer.alerts { return empty(404) }
     let a = std.json.decode_bytes<Alerts>(body) catch { std.json.Bad { .. } => return empty(400) }
-    if !a.to.works() { return empty(400) }
+    if !a.works() { return empty(400) }
     let number = d.door.phones.all[i].number
     d.crier.forget(number)
     if d.door.alert(i, move a) && !d.crier.greet.contains(number) { d.crier.greet.push(number) }
