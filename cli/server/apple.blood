@@ -80,7 +80,7 @@ fn Apple.serve(mut a: Apple, dir: str, listener: std.os.Fd) needs { std.sys.Stdi
 fn Apple.turn(mut a: Apple, dir: str, ms: u64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     if a.waiting.is_empty() && a.post.parcels.is_empty() { return () }
     if a.at - a.signed >= PASS_SECONDS || a.at < a.signed {
-        a.pass = a.sign()
+        a.pass = a.sign() catch { tls.BadSignature { .. } => { note("couldn't sign for Apple with APPLE_KEY"); return () } }
         a.signed = a.at
     }
     let waiting: Vec<Sealed> = []
@@ -102,10 +102,9 @@ fn envelope(sealed: [u8]) -> str {
 }
 
 /// A JSON Web Token, as Apple wants it.
-fn Apple.sign(a: Apple) -> str {
+fn Apple.sign(a: Apple) -> str fails { tls.BadSignature } {
     let said = "${url64("{\"alg\":\"ES256\",\"kid\":\"${a.key_id}\"}")}.${url64("{\"iss\":\"${a.team}\",\"iat\":${a.at}}")}"
-    let der = a.key.sign(said) catch { _ => return "" }
-    "$said.${url64(raw_signature(der))}"
+    "$said.${url64(raw_signature(a.key.sign(said)?))}"
 }
 
 fn url64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
