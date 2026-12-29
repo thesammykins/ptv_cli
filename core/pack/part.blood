@@ -117,7 +117,7 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     }
     r.at = times_at
     t.times = picked(body, mut r, spans_used)?
-    for x in 0..t.trip_profile.len() { t.trip_profile[x] = moved_to.lookup(t.trip_profile[x]) ?? 0 }
+    for profile in mut t.trip_profile { profile = moved_to.lookup(profile) ?? 0 }
     t.net = net
     t
 }
@@ -139,8 +139,8 @@ fn patterns_of(net: Network, route: [u32], calls_from: [u32], calls: [u32], whic
     }
     let numbers: Set<str> = Set.new()
     for r in 0..net.routes.len() {
-        let route = net.routes[r]
-        if wanted[r] && !route.short_name.is_empty() && !ptv.lookup.is_replacement(route) { numbers.insert(route.short_name.clone()) }
+        let line = net.routes[r]
+        if wanted[r] && !line.short_name.is_empty() && !ptv.lookup.is_replacement(line) { numbers.insert(line.short_name.clone()) }
     }
     [p for p in 0..route.len() if wanted[route[p].to_u64()] || numbers.contains(net.routes[route[p].to_u64()].short_name)]
 }
