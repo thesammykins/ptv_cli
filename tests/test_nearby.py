@@ -23,7 +23,7 @@ def ask(tmp_path):
         if old:
             (tmp_path / "old.zip").write_bytes(world.timetable(old))
         for network in world.NETWORKS if live else ():
-            for feed in ("trip-updates", "service-alerts"):
+            for feed in ("trip-updates", "vehicle-positions", "service-alerts"):
                 (tmp_path / f"{network}-{feed}.pb").write_bytes(live.feed(network, feed))
         (tmp_path / "questions").write_text(question.format(now=int(now.timestamp()), folder=tmp_path) + "\n")
         program = pathlib.Path(os.environ.get("PLANCHECK", pathlib.Path(__file__).parent.parent / "build/plancheck"))
@@ -501,3 +501,218 @@ def test_a_replacement_bus_never_takes_the_line_of_a_train(ask, bus):
 
     whole = ask("track", "track 2:02-GWY--1-D-0800 0 3 {folder}", NOW, None, works, railway)[0]
     assert (" -37.84,145.06" in whole) == (not bus)
+
+
+# ---- a map of every line and vehicle ----------------------------------------------------------------------------------------------------------
+
+METRES = (111_195, 87_861)
+
+
+def shapes(tracks, change=lambda mode, files: None):
+    """Draws each of these trips' lines, by mode and trip."""
+    def draw(mode, files):
+        change(mode, files)
+        mine = {trip: line for (m, trip), line in tracks.items() if m == mode}
+        for trip in mine:
+            files["trips.txt"] = files["trips.txt"].replace(f'"{trip}",""', f'"{trip}","{trip}"')
+        if mine:
+            files["shapes.txt"] = world.table("shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", [(trip, *p, n) for trip, line in mine.items() for n, p in enumerate(line)])
+
+    return draw
+
+
+@pytest.fixture
+def drawn(ask):
+    """The strokes of each line, by route, as (latitude, longitude, lane)."""
+
+    def drawn(tracks, area="", change=lambda mode, files: None):
+        out = {}
+        for line in ask("drawn", f"drawn {area}".strip(), NOW, change=shapes(tracks, change)):
+            route, *corners = line.split(" ")
+            out.setdefault(route, []).append([tuple(float(x) for x in c.split(",")) for c in corners])
+        return out
+
+    return drawn
+
+
+def lane_at(stroke, lat):
+    """How far east of the middle of the street a line that runs north or south is here, in lanes."""
+    for a, b in zip(stroke, stroke[1:]):
+        if min(a[0], b[0]) <= lat <= max(a[0], b[0]):
+            lane = a[2] + (b[2] - a[2]) * (lat - a[0]) / (b[0] - a[0])
+            return -lane if b[0] < a[0] else lane
+    raise AssertionError(f"nothing at {lat}")
+
+
+def length(stroke):
+    return sum((((a[0] - b[0]) * METRES[0]) ** 2 + ((a[1] - b[1]) * METRES[1]) ** 2) ** 0.5 for a, b in zip(stroke, stroke[1:]))
+
+
+# Straight down a street, and in from another one to share its southern half.
+DOWN = [(-37.8100, 144.9980), (-37.8300, 144.9980)]
+JOINS = [(-37.8200, 144.9880), (-37.8200, 144.9980), (-37.8300, 144.9980)]
+T78, T1 = (world.TRAM, "03-78--1-S-0508"), (world.TRAM, "03-1--1-S-0505")
+
+
+@pytest.mark.parametrize("other", [JOINS, JOINS[::-1]])
+def test_trams_on_one_street_go_side_by_side(drawn, other):
+    """The 1 is on the same side of the 78 whichever way each of them was drawn, and both have the middle to themselves elsewhere."""
+    lines = drawn({T78: DOWN, T1: other})
+    (long,), (short,) = lines["3:vic-03-78"], lines["3:vic-03-1"]
+    assert lane_at(long, -37.8130) == 0 and short[0 if other is JOINS else -1][2] == 0
+    assert sorted((lane_at(long, -37.8270), lane_at(short, -37.8270))) == pytest.approx([-0.5, 0.5], abs=0.1)
+    assert length(long) == pytest.approx(2224, abs=5) and length(short) == pytest.approx(1990, abs=20)
+
+
+def test_two_streets_that_cross_dont_share(drawn):
+    across = [(-37.8200, 144.9880), (-37.8200, 145.0080)]
+    lines = drawn({T78: DOWN, T1: across})
+    assert all(corner[2] == 0 for stroke in lines["3:vic-03-78"] + lines["3:vic-03-1"] for corner in stroke)
+
+
+@pytest.mark.parametrize("colour, lanes", [("152C6B", [0, 0]), ("BE1014", [-0.5, 0.5])])
+def test_trains_of_one_colour_share_a_place(drawn, colour, lanes):
+    """Signs in the City Loop call them one line, and every line there would be wider than the street."""
+    def paint(mode, files):
+        if mode == world.METRO:
+            files["routes.txt"] = "".join(row.replace("152C6B", colour) if '"vic-02-BEG"' in row else row for row in files["routes.txt"].splitlines(True))
+
+    lines = drawn({(world.METRO, "02-GWY--1-D-0500"): DOWN, (world.METRO, "02-BEG--1-D-0515"): DOWN}, change=paint)
+    assert sorted(lane_at(lines[r][0], -37.8200) for r in ("2:vic-02-GWY", "2:vic-02-BEG")) == lanes
+
+
+@pytest.mark.parametrize("metres, strokes", [(9, 1), (40, 1), (60, 2)])
+def test_both_ways_along_a_railway_are_one_line(drawn, metres, strokes):
+    """The tracks each way can have others between them near the city. Where they part, each has its own stroke."""
+    back = [(lat, lon + metres / METRES[1]) for lat, lon in DOWN[::-1]]
+    assert len(drawn({(world.METRO, "02-GWY--1-D-0500"): DOWN, (world.METRO, "02-GWY--1-U-0510"): back})["2:vic-02-GWY"]) == strokes
+
+
+def test_a_branch_leaves_from_its_line(drawn):
+    """The way back turns off halfway, and its stroke starts on the line that it leaves."""
+    turns = [(-37.8300, 144.9980), (-37.8200, 144.9980), (-37.8200, 145.0080)]
+    trunk, branch = drawn({(world.METRO, "02-GWY--1-D-0500"): DOWN, (world.METRO, "02-GWY--1-U-0510"): turns})["2:vic-02-GWY"]
+    assert length(trunk) == pytest.approx(2224, abs=5) and length(branch) == pytest.approx(879, abs=20)
+    assert close(branch[0][:2], (-37.8200, 144.9980), 20) and close(branch[-1][:2], (-37.8200, 145.0080), 2)
+
+
+def test_a_way_that_hardly_anything_goes_isnt_on_the_map(drawn):
+    """One 78 in 80 goes to the depot. The lines that stand in for trains, and lines without a track, aren't there at all."""
+    def depot(mode, files):
+        if mode == world.TRAM:
+            files["stop_times.txt"] = "".join(row for row in files["stop_times.txt"].splitlines(True) if not (row.startswith('"03-78--1-S-0523"') and '"2325"' in row))
+        if mode == world.METRO:
+            files["routes.txt"] = files["routes.txt"].replace('"vic-02-GWY","","Glen Waverley"', '"vic-02-GWY","","Replacement Bus"')
+
+    lines = drawn({T78: DOWN, (world.TRAM, "03-78--1-S-0523"): [DOWN[0], (-37.8000, 144.9980)], (world.METRO, "02-GWY--1-D-0500"): DOWN}, change=depot)
+    assert list(lines) == ["3:vic-03-78"] and len(lines["3:vic-03-78"]) == 1
+
+
+def test_buses_in_part_of_the_city(drawn):
+    """The 600 goes out through the top of the area and comes back in, and the 753 is somewhere else."""
+    loop = [(-37.9030, 144.9990), (-37.8900, 144.9990), (-37.8900, 145.0010), (-37.9160, 145.0010)]
+    tracks = {(world.BUS, "26-600--1-S-0512"): loop, (world.BUS, "21-753--1-E-0519"): [(-37.8793, 145.1626), (-37.8905, 145.2350)], T78: DOWN}
+    lines = drawn(tracks, "-37.91 144.99 -37.90 145.01")
+    assert list(lines) == ["4:vic-04-600"] and [round(length(s), -2) for s in lines["4:vic-04-600"]] == [300, 1100]
+    assert all(-37.91 <= lat <= -37.90 and lane == 0 for s in lines["4:vic-04-600"] for lat, _, lane in s)
+
+
+@pytest.fixture
+def moving(ask):
+    """Each vehicle on a map as (trip, number, bearing), by trip. `moving.asked` has the live feeds that it took."""
+
+    def moving(live, where="-", now=NOW, tracks={T78: DOWN}):
+        asked, *found = ask("moving", f"moving {{now}} {{folder}} {where}", now, live, shapes(tracks))
+        moving.asked = asked.split(" ")
+        return sorted((trip, number, None if bearing == "-" else int(float(bearing))) for trip, number, _, _, _, bearing in (line.split(" ") for line in found))
+
+    return moving
+
+
+def test_vehicles_go_the_way_their_line_does(moving):
+    """The feeds say 90 for all of these. The tram's line runs south, and nobody has drawn the train's."""
+    live = world.Live(int(NOW.timestamp()))
+    live.vehicle("tram", "03-78--1-S-0808", NOW, "3001", -37.8200, 144.9982)
+    live.vehicle("metro", "02-GWY--1-D-0740", NOW, "1M-2M", -37.8500, 145.0300)
+    assert moving(live) == [("02-GWY--1-D-0740", "1M-2M", 90), ("03-78--1-S-0808", "3001", 180)]
+    # Nothing here needs the times, and nobody asked about buses.
+    assert moving.asked == ["metro-vehicle-positions", "tram-vehicle-positions", "vline-vehicle-positions"]
+
+
+def test_a_line_that_goes_both_ways_past_a_vehicle(moving):
+    """The tram turns round at the end and comes back up the same street, so only its own bearing can say which way it's going."""
+    live = world.Live(int(NOW.timestamp()))
+    live.vehicle("tram", "03-78--1-S-0753", NOW, "3001", -37.8200, 144.9980)
+    live.vehicles["tram"][0].position.bearing = 20
+    assert moving(live, tracks={T78: [*DOWN, DOWN[0]]}) == [("03-78--1-S-0753", "3001", 0)]
+
+
+def test_vehicles_that_have_finished(moving):
+    """It's 8:02. The 7:38 was due at 7:46 and the 7:53 at 8:01. PTV says which of them is late, and says nothing about one that's there."""
+    live = world.Live(int(NOW.timestamp()))
+    live.vehicle("tram", "03-78--1-S-0738", NOW, "3001", -37.8200, 144.9980)
+    live.vehicle("tram", "03-78--1-S-0723", NOW, "3002", -37.8200, 144.9980)
+    live.vehicle("tram", "03-78--1-S-0753", NOW, "3003", -37.8256, 144.9967)
+    live.trip("tram", "03-78--1-S-0738", NOW, [(3, "2325", 1200, 1200)])
+    assert [v[1] for v in moving(live)] == ["3001"] and "tram-trip-updates" in moving.asked
+
+
+def test_a_vehicle_that_stops_short(moving):
+    """The first train is due at Glen Waverley at 8:12, but it skips the last two stations, so it finished at Richmond at 7:44."""
+    live = world.Live(int(NOW.timestamp()))
+    live.vehicle("metro", "02-GWY--1-D-0740", NOW, "1M-2M", -37.8240, 144.9902)
+    live.vehicle("metro", "02-GWY--1-U-0730", NOW, "3M-4M", -37.8200, 144.9750)
+    live.trip("metro", "02-GWY--1-D-0740", NOW, [(3, "11401", "skip", "skip"), (4, "11501", "skip", "skip")])
+    assert [v[1] for v in moving(live)] == ["3M-4M"]
+
+
+@pytest.mark.parametrize("minute, shown", [(51, True), (53, False)])
+def test_a_bus_that_nobody_gives_a_time(moving, minute, shown):
+    """It's due at 7:47 and could be a few minutes late. PTV's times for buses are too big to fetch only to find out."""
+    now = NOW.replace(hour=7, minute=minute)
+    live = world.Live(int(now.timestamp()))
+    live.vehicle("bus", "26-600--1-S-0742", now, "BS01AB", -37.9050, 144.9990)
+    assert bool(moving(live, "-37.91 144.99 -37.90 145.01", now)) == shown and "bus-trip-updates" not in moving.asked
+
+
+def test_a_vehicle_on_two_trips_is_on_the_first_that_it_hasnt_finished(moving):
+    """PTV goes on listing one on its last trip for some minutes. Two trains without a number aren't one train."""
+    live = world.Live(int(NOW.timestamp()))
+    for trip in ("03-78--1-S-0808", "03-78--1-S-0753", "03-78--1-S-0823"):
+        live.vehicle("tram", trip, NOW, "3001", -37.8256, 144.9967)
+    for trip in ("03-1--1-S-0805", "03-1--1-S-0735"):
+        live.vehicle("tram", trip, NOW, "3002", -37.8137, 144.9655)
+    for trip in ("02-GWY--1-D-0740", "02-GWY--1-U-0750"):
+        live.vehicle("metro", trip, NOW, "", -37.8500, 145.0300)
+    live.trip("tram", "03-1--1-S-0735", NOW, [(2, "2325", 900, 900)])
+    assert [(trip, number) for trip, number, _ in moving(live)] == [("02-GWY--1-D-0740", ""), ("02-GWY--1-U-0750", ""), ("03-1--1-S-0735", "3002"), ("03-78--1-S-0808", "3001")]
+
+
+def test_an_old_sighting(moving):
+    """Someone can still use one from 9 minutes ago. After 10 it could be anywhere."""
+    for age, shown in ((540, True), (660, False)):
+        live = world.Live(int(NOW.timestamp()))
+        live.age = age
+        live.vehicle("tram", "03-78--1-S-0753", NOW, "3001", -37.8200, 144.9980)
+        assert bool(moving(live)) == shown
+
+
+def test_buses_on_a_map(moving):
+    """Only those in the area, or on a line that someone asked about wherever they are."""
+    live = world.Live(int(NOW.timestamp()))
+    live.vehicle("bus", "26-600--1-S-0812", NOW, "BS01AB", -37.9050, 144.9990)
+    live.vehicle("bus", "21-753--1-E-0749", NOW, "BS02CD", -37.8850, 145.2000)
+    live.vehicle("tram", "03-78--1-S-0753", NOW, "3001", -37.8200, 144.9980)
+    brighton, on = "-37.91 144.99 -37.90 145.01", lambda where: [v[1] for v in moving(live, where)]
+    assert on(brighton) == ["3001", "BS01AB"] and "bus-trip-updates" not in moving.asked
+    assert on("- 4:vic-04-753") == ["3001", "BS02CD"]
+    assert on(f"{brighton} 4:vic-04-753") == ["3001", "BS02CD", "BS01AB"]
+
+
+def test_a_vehicle_that_the_timetable_leaves_out(moving):
+    """The times say where it goes. For a bus they're only worth fetching when it's somewhere on the map."""
+    live, extra, brighton = world.Live(int(NOW.timestamp())), "vic:04600:_:R:aus._600_7001_20261224", "-37.91 144.99 -37.90 145.01"
+    live.extra("bus", extra, NOW, [("5004", 7 * 60 + 58, 0), ("5005", 8 * 60 + 7, 0)])
+    live.vehicle("bus", extra, NOW, "BS01AB", -37.9050, 144.9990)
+    assert moving(live, brighton) == [(extra, "BS01AB", 90)] and moving.asked[-1] == "bus-trip-updates"
+    assert moving(live, "-37.86 144.99 -37.85 145.01") == [] and moving.asked[-1] == "bus-vehicle-positions"

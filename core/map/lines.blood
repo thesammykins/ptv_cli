@@ -1,0 +1,356 @@
+namespace ptv.map
+
+/// Part of the ground.
+@derive(Copy)
+pub struct Area {
+    pub south: f64
+    pub west: f64
+    pub north: f64
+    pub east: f64
+}
+
+pub fn Area.has(a: Area, p: ptv.pack.Point) -> bool { p.lat >= a.south && p.lat <= a.north && p.lon >= a.west && p.lon <= a.east }
+
+/// A line on a map of all of them.
+pub struct Drawn {
+    /// One of the line's routes.
+    pub route: u64
+    /// From corner to corner. A line that branches has several.
+    pub strokes: Vec<Vec<Corner>>
+}
+
+@derive(Copy)
+pub struct Corner {
+    pub at: ptv.pack.Point
+    /// How far to the right of the stroke to draw the line, in widths of a line. Lines that share a street each
+    /// have a place of their own there, and trains of one colour share a place.
+    pub lane: f64
+}
+
+/// How far apart to look at a line, in metres.
+const STEP: f64 = 15.0
+
+/// How close things on a map are when they go together, in metres.
+@derive(Copy)
+struct Reach {
+    /// Two ways of a line that count as one, such as both tracks of a tram.
+    same: f64
+    /// Lines that share a street or a railway.
+    shared: f64
+}
+
+const STREET: Reach = Reach { same: 19.0, shared: 22.5 }
+
+/// There are up to 12 tracks beside each other near Flinders Street.
+const RAILWAY: Reach = Reach { same: 45.0, shared: 60.0 }
+
+/// The most that a `Reach` can be.
+const CELL: f64 = 60.0
+
+/// A part of a line that leaves the rest for less than this many metres isn't worth a stroke.
+const SLIVER: f64 = 55.0
+
+/// The cosine of how far two lines can turn from each other and still go the same way.
+const ALIKE: f64 = 0.88
+
+/// How many steps before and after a place its lane is evened out over.
+const EVEN: u64 = 6
+
+/// How far a stroke can be from where it should go, and how many of those metres a whole lane counts for.
+const STRAY: f64 = 2.0
+const LANE: f64 = 9.0
+
+/// Metres to a degree, north and then east. They're right for Melbourne, and out by 5% at the Murray.
+const NORTH: f64 = 111_195.0
+const EAST: f64 = 87_861.0
+
+/// A way that fewer of a line's services go than one in this many isn't on the map, such as a tram on its way to bed.
+const RARE: u64 = 25
+
+/// A line, with its ways of going and how often a service goes each way, the most used first.
+struct Line {
+    route: u64
+    /// Lines in one group share a place on the street.
+    group: u64
+    ways: Vec<(u64, u64)>
+}
+
+/// Somewhere that a group of lines goes, and which way the first of them was going.
+@derive(Copy)
+struct Spot {
+    x: f64
+    y: f64
+    dx: f64
+    dy: f64
+    group: u64
+}
+
+/// Every spot so far, by the square of ground that it's in.
+struct Ground {
+    spots: Vec<Spot>
+    /// The last spot in each square, and the one before each spot in its own.
+    last: Map<u64, u64>
+    before: Vec<u64>
+}
+
+const NONE: u64 = 18_446_744_073_709_551_615
+
+/// Every train and tram line, side by side where they share a track or a street.
+pub fn network(t: ptv.pack.Timetable) -> Vec<Drawn> {
+    let out: Vec<Drawn> = []
+    for kind in ["train", "tram"] {
+        let routes = [r for r in 0..t.net.routes.len() if ptv.lookup.vehicle_kind(t.net.routes[r].mode) == kind]
+        let all = lines_of(t, routes, .None)
+        // Trains of one colour go through the City Loop together, and signs there call them one line.
+        let order = [{ let r = t.net.routes[l.route]; (if kind == "train" { (r.colour ?? 0).to_u64() } else { digits(ptv.lookup.line_name(r)) }, if kind == "train" { "" } else { ptv.lookup.line_name(r) }) } for l in all]
+        let groups = order.clone()
+        groups.sort()
+        groups.dedup()
+        for i in 0..all.len() { all[i].group = groups.find_index({ g => g == order[i] }) ?? 0 }
+        out.append_move(drawn(t, all, .None, if kind == "train" { RAILWAY } else { STREET }))
+    }
+    out
+}
+
+/// The bus and coach lines that go through an area, where they do.
+pub fn buses(t: ptv.pack.Timetable, within: Area) -> Vec<Drawn> {
+    let routes = [r for r in 0..t.net.routes.len() if match ptv.lookup.vehicle_kind(t.net.routes[r].mode) { "train" | "tram" => false, _ => true }]
+    drawn(t, lines_of(t, routes, .Some(within)), .Some(within), STREET)
+}
+
+fn digits(name: str) -> u64 {
+    let n: u64 = 0
+    let all: [u8] = name
+    for c in all { if c >= 48 && c <= 57 { n = n * 10 + (c - 48).to_u64() } }
+    n
+}
+
+/// The lines on these routes that have a track, without the buses that stand in for trains.
+fn lines_of(t: ptv.pack.Timetable, routes: [u64], within: Option<Area>) -> Vec<Line> {
+    let words = t.day_words()
+    let days = [{ let n: u64 = 0; for w in s * words..(s + 1) * words { n += t.service_days[w].popcount() }; n } for s in 0..t.service_ids.len()]
+    let out: Vec<Line> = []
+    let known: Map<str, u64> = Map.new()
+    let line: Vec<Option<u64>> = [.None for _ in t.net.routes]
+    for r in routes {
+        let route = t.net.routes[r]
+        if ptv.lookup.is_replacement(route) { continue }
+        // Regional towns each have a route 1.
+        let name = "${route.mode}/${ptv.lookup.line_name(route)}/${ptv.realtime.line_of_route(ptv.pack.own_id(route.id)) ?? ""}"
+        let n = known.lookup(name) ?? out.len()
+        if n == out.len() { known.insert(name, n); out.push(Line { route: r, group: 0, ways: [] }) }
+        line[r] = .Some(n)
+    }
+    for p in 0..t.pattern_route.len() {
+        let .Some(n) = line[t.pattern_route[p].to_u64()] else { continue }
+        if t.track_from[p] == t.track_from[p + 1] { continue }
+        if within is .Some(a) && !t.calls.view_of()[t.calls_from[p].to_u64()..t.calls_from[p + 1].to_u64()].any({ c => t.net.stops[(c >> 4).to_u64()].at is .Some(at) && a.has(at) }) { continue }
+        let runs: u64 = 0
+        for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() { runs += days[t.trip_service[x].to_u64()] }
+        out[n].ways.push((runs, p))
+    }
+    for l in mut out {
+        l.ways.sort_by { a, b => b.0.cmp(a.0).then(a.1.cmp(b.1)) }
+        let all: u64 = 0
+        for w in l.ways { all += w.0 }
+        l.ways = [w for w in l.ways if w.0 * RARE >= all]
+    }
+    out.retain { l => !l.ways.is_empty() }
+    out
+}
+
+/// One stroke of a line, by the spots that it goes through and whether it goes the other way there.
+struct Path {
+    line: u64
+    spots: Vec<(u64, bool)>
+}
+
+fn drawn(t: ptv.pack.Timetable, lines: [Line], within: Option<Area>, reach: Reach) -> Vec<Drawn> {
+    let ground = Ground { spots: [], last: Map.new(), before: [] }
+    let paths: Vec<Path> = []
+    // The last line that went through each spot.
+    let by: Vec<u64> = []
+    for n in 0..lines.len() {
+        let started = false
+        for w in lines[n].ways {
+            for steps in walked(t.track(w.1), within) {
+                let way = ground.follow(steps, lines[n].group, reach.same)
+                while by.len() < ground.spots.len() { by.push(NONE) }
+                for (from, to) in unseen(ground, way, by, n, started) {
+                    paths.push(Path { line: n, spots: way.view_of()[from..to].to_vec() })
+                    started = true
+                }
+                for s in way { by[s.0] = n }
+            }
+        }
+    }
+    let places = ground.lanes(reach.shared)
+    let out = [Drawn { route: l.route, strokes: [] } for l in lines]
+    for p in paths { out[p.line].strokes.push(stroke(ground, places, p.spots)) }
+    out.retain { d => !d.strokes.is_empty() }
+    out
+}
+
+/// A line step by step, in metres, with which way it goes from each. It breaks where it leaves the area.
+fn walked(line: [ptv.pack.Point], within: Option<Area>) -> Vec<Vec<Spot>> {
+    let out: Vec<Vec<Spot>> = [[]]
+    for i in 1..line.len() {
+        let (a, b) = (line[i - 1], line[i])
+        let (x, y) = (a.lon * EAST, a.lat * NORTH)
+        let (east, north) = (b.lon * EAST - x, b.lat * NORTH - y)
+        let length = (east * east + north * north).sqrt()
+        if length == 0.0 { continue }
+        let steps = (length / STEP).ceil()
+        for s in 0..=steps.to_u64() {
+            let far = s.to_f64() / steps
+            // The next piece starts where this one ends.
+            if far == 1.0 && i + 1 < line.len() { continue }
+            let here = out.len() - 1
+            if within is .Some(w) && !w.has(ptv.pack.Point { lat: a.lat + (b.lat - a.lat) * far, lon: a.lon + (b.lon - a.lon) * far }) {
+                if !out[here].is_empty() { out.push([]) }
+                continue
+            }
+            out[here].push(Spot { x: x + east * far, y: y + north * far, dx: east / length, dy: north / length, group: 0 })
+        }
+    }
+    out.retain { p => p.len() > 1 }
+    out
+}
+
+fn square(x: f64, y: f64) -> (i64, i64) { ((x / CELL).floor().to_i64(), (y / CELL).floor().to_i64()) }
+
+fn key(x: i64, y: i64) -> u64 { (x + 2_000_000_000).to_u64() << 32 | (y + 2_000_000_000).to_u64() }
+
+/// The spots within `metres` of a place, with how far away each is.
+fn Ground.near(g: Ground, x: f64, y: f64, metres: f64) -> Vec<(u64, f64)> {
+    let out: Vec<(u64, f64)> = []
+    let (column, row) = square(x, y)
+    for i in column - 1..=column + 1 {
+        for j in row - 1..=row + 1 {
+            let at = g.last.lookup(key(i, j)) ?? NONE
+            while at != NONE {
+                let s = g.spots[at]
+                let far = (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y)
+                if far <= metres * metres { out.push((at, far)) }
+                at = g.before[at]
+            }
+        }
+    }
+    out
+}
+
+/// Takes a line along the spots that its group has already, and adds the ones that are missing.
+fn Ground.follow(mut g: Ground, steps: [Spot], group: u64, same: f64) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = []
+    let first = g.spots.len()
+    for s in steps {
+        let best: Option<(bool, f64, u64)> = .None
+        for (n, far) in g.near(s.x, s.y, same) {
+            // A line's own last few steps are always close.
+            if g.spots[n].group != group || (n >= first && n + 5 > g.spots.len()) { continue }
+            let found = ((g.spots[n].dx * s.dx + g.spots[n].dy * s.dy).abs() < ALIKE, far, n)
+            if best is .Some(b) && b <= found { continue }
+            best = .Some(found)
+        }
+        let n = if best is .Some(b) { b.2 } else { g.add(Spot { group, ..s }) }
+        if !out.is_empty() && out[out.len() - 1].0 == n { continue }
+        out.push((n, g.spots[n].dx * s.dx + g.spots[n].dy * s.dy < 0.0))
+    }
+    out
+}
+
+fn Ground.add(mut g: Ground, s: Spot) -> u64 {
+    let n = g.spots.len()
+    let (column, row) = square(s.x, s.y)
+    g.before.push(g.last.replace(key(column, row), n) ?? NONE)
+    g.spots.push(s)
+    n
+}
+
+/// The parts of a way that its line hasn't been along yet, each with one spot more at both ends.
+fn unseen(g: Ground, way: [(u64, bool)], by: [u64], line: u64, started: bool) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < way.len() {
+        if by[way[i].0] == line { i += 1; continue }
+        let from = i
+        let metres: f64 = 0.0
+        while i < way.len() && by[way[i].0] != line {
+            if i > from { let (a, b) = (g.spots[way[i - 1].0], g.spots[way[i].0]); metres += std.f64.hypot(b.x - a.x, b.y - a.y) }
+            i += 1
+        }
+        if started && metres < SLIVER { continue }
+        let (start, end) = (if from > 0 { from - 1 } else { 0 }, std.num.min(i + 1, way.len()))
+        if end - start > 1 { out.push((start, end)) }
+    }
+    out
+}
+
+/// Where each spot's lines go in the street, as it looks to someone going the way that the spot does: how
+/// many lanes to the right, and how many metres to the right the middle of them all is.
+fn Ground.lanes(g: Ground, shared: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for i in 0..g.spots.len() {
+        let s = g.spots[i]
+        // The closest spot of each group here.
+        let here: Vec<(u64, f64, u64)> = [(s.group, 0.0, i)]
+        for (n, far) in g.near(s.x, s.y, shared) {
+            let o = g.spots[n]
+            if o.group == s.group || (o.dx * s.dx + o.dy * s.dy).abs() < ALIKE { continue }
+            if here.find_index({ h => h.0 == o.group }) is .Some(k) { if far < here[k].1 { here[k] = (o.group, far, n) } } else { here.push((o.group, far, n)) }
+        }
+        here.sort_by { a, b => a.0.cmp(b.0) }
+        let (lane, middle): (f64, f64) = (0.0, 0.0)
+        for k in 0..here.len() {
+            let o = g.spots[here[k].2]
+            middle += (o.x - s.x) * s.dy - (o.y - s.y) * s.dx
+            if here[k].0 == s.group { lane = k.to_f64() - (here.len() - 1).to_f64() / 2.0 }
+        }
+        // They all have to agree which side is the right, so the first group says.
+        let lead = g.spots[here[0].2]
+        out.push((if lead.dx * s.dx + lead.dy * s.dy < 0.0 { -lane } else { lane }, middle / here.len().to_f64()))
+    }
+    out
+}
+
+fn stroke(g: Ground, places: [(f64, f64)], way: [(u64, bool)]) -> Vec<Corner> {
+    let own = [{ let (lane, middle) = places[s.0]; if s.1 { (-lane, -middle) } else { (lane, middle) } } for s in way]
+    let last = way.len() - 1
+    let all: Vec<(f64, f64, f64)> = []
+    for i in 0..way.len() {
+        let (from, to) = if i == 0 || i == last { (i, i) } else { (i - std.num.min(i, EVEN), std.num.min(i + EVEN, last)) }
+        let (lane, middle): (f64, f64) = (0.0, 0.0)
+        for k in from..=to { lane += own[k].0; middle += own[k].1 }
+        let count = (to - from + 1).to_f64()
+        let s = g.spots[way[i].0]
+        let right = middle / count * (if way[i].1 { -1.0 } else { 1.0 })
+        all.push((s.x + s.dy * right, s.y - s.dx * right, lane / count))
+    }
+    [Corner { at: ptv.pack.Point { lat: c.1 / NORTH, lon: c.0 / EAST }, lane: c.2 } for c in thinned(all)]
+}
+
+/// Leaves out what a straight piece with an even change of lane comes close enough to.
+fn thinned(line: [(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+    let kept = [false for _ in line]
+    kept[0] = true
+    kept[line.len() - 1] = true
+    let left: Vec<(u64, u64)> = [(0, line.len() - 1)]
+    while !left.is_empty() {
+        let (from, to) = left.pop() ?? (0, 0)
+        let (a, b) = (line[from], line[to])
+        let (east, north) = (b.0 - a.0, b.1 - a.1)
+        let length = east * east + north * north
+        let (furthest, at) = (STRAY, from)
+        for i in from + 1..to {
+            let p = line[i]
+            let far = if length == 0.0 { 0.0 } else { std.num.clamp(((p.0 - a.0) * east + (p.1 - a.1) * north) / length, 0.0, 1.0) }
+            let off = std.f64.hypot(p.0 - a.0 - far * east, p.1 - a.1 - far * north) + LANE * (p.2 - a.2 - far * (b.2 - a.2)).abs()
+            if off > furthest { furthest = off; at = i }
+        }
+        if at == from { continue }
+        kept[at] = true
+        left.push((from, at))
+        left.push((at, to))
+    }
+    [line[i] for i in 0..line.len() if kept[i]]
+}
