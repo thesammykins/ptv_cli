@@ -227,8 +227,9 @@ days pass before `ptv` calls the timetable old (7).
 
 ## Hosting a server
 
-`ptv server run` lets one computer at home ask PTV for every phone in the household, so
-nobody else needs a key. The app works without one. [How to set it up](docs/server.md).
+`ptv server run` lets one computer at home ask PTV for every phone in the household that
+has [Connie](https://github.com/thesammykins/ptv_app), the app for Android and iPhone, so
+nobody else needs a key. Connie works without one. [How to set it up](docs/server.md).
 
 ## JSON
 

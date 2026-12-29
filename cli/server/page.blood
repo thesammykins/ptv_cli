@@ -17,7 +17,7 @@ const JOIN_PAGE: [str; 22] = [
     "a:focus-visible { outline: 3px solid Highlight; outline-offset: 3px }"
     "</style>"
     "<h1>Join <span></span></h1>"
-    "<a>Open in PTV</a>"
+    "<a>Open in Connie</a>"
     "<script>"
     "document.querySelector('span').textContent = location.host"
     "const there = location.host + '/join?code=' + encodeURIComponent(location.hash.slice(1))"

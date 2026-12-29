@@ -1,9 +1,10 @@
-# Hosting a server for the apps
+# Hosting a server for Connie
 
-`ptv server` lets one computer ask PTV for everybody in a household. You give it your
-PTV keys, invite each phone once, and they all get live times, notices about buses and
-V/Line, and a timetable that's ready to use. The app doesn't need a server: without one,
-each phone asks PTV itself.
+Connie is the [app for Android and iPhone](https://github.com/thesammykins/ptv_app) that
+plans trips as `ptv` does. `ptv server` lets one computer ask PTV for everybody in a
+household. You give it your PTV keys, invite each phone once, and they all get live
+times, notices about buses and V/Line, and a timetable that's ready to use. The app
+doesn't need a server: without one, each phone asks PTV itself.
 
 Whoever runs a server can see which lines each phone looks up, so roughly where people
 go. It never gets anyone's location, and it doesn't write down what anybody asked. A

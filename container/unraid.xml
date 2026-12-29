@@ -8,7 +8,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/thesammykins/ptv_cli/issues</Support>
   <Project>https://github.com/thesammykins/ptv_cli/blob/main/docs/server.md</Project>
-  <Overview>Gives the PTV app on your household's phones live times, notices and the timetable for public transport in Victoria, with one set of keys. The first start prints a code in the log. Scan it with a phone to join.</Overview>
+  <Overview>Gives the Connie app on your household's phones live times, notices and the timetable for public transport in Victoria, with one set of keys. The first start prints a code in the log. Scan it with a phone to join.</Overview>
   <Category>Tools:</Category>
   <TemplateURL>https://raw.githubusercontent.com/thesammykins/ptv_cli/main/container/unraid.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/thesammykins/ptv_cli/main/container/icon.png</Icon>
