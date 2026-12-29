@@ -3,7 +3,7 @@ namespace ptv.lookup
 /// The stop a list shows for this one: its station, or itself.
 pub fn listed(t: ptv.pack.Network, stop: u64) -> u64 { t.stops[stop].parent ?? stop }
 
-fn has_own_row(s: ptv.pack.Stop) -> bool { s.kind is .Station || (s.kind is .Platform && s.parent is .None) }
+pub fn has_own_row(s: ptv.pack.Stop) -> bool { s.kind is .Station || (s.kind is .Platform && s.parent is .None) }
 
 /// The stops a list shows for these ones, most useful first.
 pub fn shown(t: ptv.pack.Network, stops: [u64]) -> Vec<u64> {

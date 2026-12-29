@@ -18,7 +18,7 @@ def pytest_generate_tests(metafunc):
 
 
 def ask(program, feed, folder):
-    """The planner's walks, then its trips for each question, or None where it says the day isn't covered."""
+    """The planner's walks, then its trips for each question, or None where it says the day isn't covered. Then the same from the part of the timetable that a widget opens, for riders who haven't set out."""
     (folder / "feed.zip").write_bytes(feed.zip)
     side = lambda doors, whole: ",".join(f"3:{s}+{w}{'+whole' * whole}" for s, w in doors)
     def start(q):
@@ -29,7 +29,8 @@ def ask(program, feed, folder):
 
     running = "".join(f"running 3:{trip} {day:%Y%m%d} {','.join('skips' if skips else f'{a}+{d}' for a, d, skips in calls)}\n" for (trip, day), calls in feed.late.items())
     measured = "".join(f"measured 3:{a} 3:{b} {seconds}\n" for (a, b), seconds in feed.measured.items())
-    (folder / "questions").write_text(running + measured + "".join(f"{'leave' if q.leaving else 'arrive'} {q.at} {int(q.phones)} {q.spare} {int(q.live)} {start(q)} {side(q.end, q.whole[1])}\n" for q in feed.questions))
+    questions = [f"{'leave' if q.leaving else 'arrive'} {q.at} {int(q.phones)} {q.spare} {int(q.live)} {start(q)} {side(q.end, q.whole[1])}\n" for q in feed.questions]
+    (folder / "questions").write_text(running + measured + "".join(questions + [f"part {line}" for line, q in zip(questions, feed.questions) if not q.aboard]))
     ran = subprocess.run([program, folder / "feed.zip", folder / "questions"], capture_output=True, text=True, timeout=120)
     assert ran.returncode == 0, ran.stderr
     walks, answers = {}, []
@@ -44,7 +45,7 @@ def ask(program, feed, folder):
         else:
             rides = [x.split(",") for x in rest[5:] if x]
             answers[-1].append([int(x) for x in rest[:5]] + [[(trip, dt.date(1970, 1, 1) + dt.timedelta(int(day)), int(j), stay == "true") for trip, day, j, stay in rides]])
-    return walks, answers
+    return walks, answers[:len(questions)], answers[len(questions):]
 
 
 def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestconfig, tmp_path):
@@ -52,8 +53,15 @@ def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestcon
     seen = collections.Counter()
     for seed in range(group, pytestconfig.getoption("--feeds"), groups):
         feed = exhaustive.make(seed)
-        walks, answers = ask(program, feed, tmp_path)
+        walks, answers, parts = ask(program, feed, tmp_path)
         assert len(answers) == len(feed.questions)
+        # A widget's part of the timetable has no stop that isn't on a line, so nobody walks by way of one. It has the day before, the day itself and the day after.
+        on_foot, on_lines = {s for pair in walks for s in pair}, {call[0] for run in feed.runs for call in run.calls}
+        for (q, whole), part in zip(((q, a) for q, a in zip(feed.questions, answers) if not q.aboard), parts, strict=True):
+            today = dt.datetime.fromtimestamp(q.at, exhaustive.MELBOURNE).date()
+            if on_foot <= on_lines and None not in (whole, part) and all(abs(day - today).days <= 1 for trip in whole for _, day, _, _ in trip[5]):
+                assert part == whole, f"feed {seed}, {q}"
+                seen["part of the timetable was enough"] += any(trip[5] for trip in whole)
         search, unmeasured = exhaustive.Search(feed, walks), exhaustive.Search(feed._replace(measured={}), walks)
         for q, got in zip(feed.questions, answers):
             if got is None:
@@ -71,5 +79,5 @@ def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestcon
             seen["stayed on board"] += any(x[3] for x in got)
         seen += search.seen
     # The feeds have to put the planner to the test.
-    for hard in ("a rule applied", "a tight change was avoided", "live times mattered", "a late run held up those who stayed on", "an extra ride saved walking", "only a longer walk would do", "a longer walk was much sooner", "a poor choice was hidden", "a choice", "stayed on board", "already on board", "nobody walked on to another stop", "a measured walk mattered"):
+    for hard in ("a rule applied", "a tight change was avoided", "live times mattered", "a late run held up those who stayed on", "an extra ride saved walking", "only a longer walk would do", "a longer walk was much sooner", "a poor choice was hidden", "a choice", "stayed on board", "already on board", "nobody walked on to another stop", "a measured walk mattered", "part of the timetable was enough"):
         assert seen[hard], f"no feed tested this: {hard} {dict(seen)}"

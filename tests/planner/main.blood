@@ -18,8 +18,8 @@ namespace plancheck
 // everything else, makes the walks along the street that many times as long.
 //
 // `near`, a latitude, a longitude, metres, a Unix time and a folder of live feeds asks for the lines there,
-// or only for the line of the route that comes after those. `part` and the same asks the part of the pack that a
-// widget would open.
+// or only for the line of the route that comes after those. `part` before that or before a trip asks the part of the pack
+// that a widget would open. `with` and a bus's number go after it for a trip that needs that one.
 //
 // `works`, a route and a day as YYYYMMDD asks when buses replace trains on its line from then on.
 //
@@ -221,6 +221,54 @@ fn pieces(from: str, to: str, stop: u64) -> str needs { std.sys.Fs } fails { std
     "fetched $bytes $whole $rounds\npieces ${summed(move made)}\nwhole ${summed(move all)}\n"
 }
 
+/// What the numbers of a timetable's stops and trips are, and how its services are running.
+struct Known {
+    ids: Map<str, u64>
+    trips: Map<str, u64>
+    live: Vec<ptv.plan.Running>
+    measured: Vec<ptv.plan.Measured>
+}
+
+fn Known.of(t: ptv.pack.Timetable) -> Known {
+    let k = Known { ids: Map.new(), trips: Map.new(), live: [], measured: [] }
+    for i in 0..t.net.stops.len() { k.ids.insert(t.net.stops[i].id.clone(), i) }
+    for i in 0..t.trip_start.len() { k.trips.insert(ptv.lookup.trip_id(t, i), i) }
+    k
+}
+
+/// Part of a timetable leaves out what's only on other days, and nothing can be said about that.
+fn Known.hear(mut k: Known, f: [str]) fails { std.Malformed, std.Overflow, std.NotFound } {
+    if f[0] == "running" { if k.trips.contains(f[1]) { k.live.push(running(k.trips, f)?) }; return () }
+    if k.ids.contains(f[1]) && k.ids.contains(f[2]) { k.measured.push(ptv.plan.Measured { from: k.ids.get(f[1])?, to: k.ids.get(f[2])?, seconds: std.num.parse_u64(f[3])?.to_u32() }) }
+}
+
+/// Whether every one of these ends is in this part of the timetable. It leaves out stops that no line serves.
+fn has(k: Known, doors: str) -> bool { doors.split(",").all({ d => k.ids.contains(d.split("+")[0]) }) }
+
+/// A line for each trip that the planner finds.
+fn planned(t: ptv.pack.Timetable, zone: time.TimeZone, known: Known, f: [str]) -> str fails { std.Malformed, std.Overflow, std.NotFound, ptv.plan.NotCovered } {
+    let at = std.num.parse_i64(f[1])?
+    let on_board = f[5].starts_with("aboard/")
+    let q = ptv.plan.Query { from: if on_board { [] } else { doors(known.ids, f[5])? }, aboard: if on_board { Option.Some(aboard(known.trips, t, zone, f[5])?) } else { Option.None }, to: doors(known.ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { known.live.clone() } else { [] }, measured: known.measured.clone() }
+    let out = "question\n"
+    let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => return "question\nnot covered\n" }
+    for j in found {
+        let (rides, stays, walked) = (0u64, 0u64, 0i64)
+        let taken: Vec<str> = []
+        for leg in j.legs {
+            match leg {
+                .Walk(w) => walked += w.arrive - w.depart
+                .Ride(r) => {
+                    if r.stay { stays += 1 } else { rides += 1 }
+                    taken.push("${std.text.from_utf8_lossy(ptv.lookup.source_id(t, r.trip))},${r.day.n},${r.off},${r.stay}")
+                }
+            }
+        }
+        out.push("trip ${j.depart} ${j.arrive} $rides $stays $walked ${std.text.join(taken, " ")}\n")
+    }
+    out
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
@@ -229,12 +277,8 @@ pub fn main() -> u8 {
             let t = build(args[0])?
             if args.len() > 2 { ptv.lookup.trace(mut t, build(args[2])?) }
             let zone = ptv.clock.melbourne()?
-            let ids: Map<str, u64> = Map.new()
-            for i in 0..t.net.stops.len() { ids.insert(t.net.stops[i].id.clone(), i) }
-            let trips: Map<str, u64> = Map.new()
-            for i in 0..t.trip_start.len() { trips.insert(ptv.lookup.trip_id(t, i), i) }
-            let live: Vec<ptv.plan.Running> = []
-            let measured: Vec<ptv.plan.Measured> = []
+            let known = Known.of(t)
+            let said: Vec<str> = []
             let out = ""
             let questions = std.sys.Fs.read_text(args[1])?
             if questions.starts_with("stretch ") { t.stretch_walks(std.num.parse_f64(questions.lines()[0].split(" ")[1])?) }
@@ -245,9 +289,19 @@ pub fn main() -> u8 {
             for line in questions.lines() {
                 let f = line.split(" ")
                 if f[0] == "stretch" { continue }
-                if f[0] == "measured" { measured.push(ptv.plan.Measured { from: ids.get(f[1])?, to: ids.get(f[2])?, seconds: std.num.parse_u64(f[3])?.to_u32() }); continue }
-                if f[0] == "running" { live.push(running(trips, f)?); continue }
+                if f[0] == "measured" || f[0] == "running" { known.hear(f)?; said.push(line.clone()); continue }
                 if f[0] == "near" { out.push(near(mut t, zone, f)?); continue }
+                if f[0] == "part" && (f[1] == "leave" || f[1] == "arrive" || f[1] == "with") {
+                    // Nothing stops here, so it has every train and tram, and only the buses that it's told of.
+                    let nowhere = ptv.pack.End.At(ptv.pack.Point { lat: 0.0, lon: 0.0 })
+                    let also: Vec<str> = []
+                    if f[1] == "with" { also.push(f[2].clone()); f.remove(1)?; f.remove(1)? }
+                    let part = ptv.pack.decode_part(t.encode(), .Trip(nowhere.clone(), nowhere, 0.0, also), ptv.clock.day_of(zone, std.num.parse_i64(f[2])?))?
+                    let some = Known.of(part)
+                    for l in said { some.hear(l.split(" "))? }
+                    out.push(if has(some, f[6]) && has(some, f[7]) { planned(part, zone, some, f[1..])? } else { "question\nnot served\n" })
+                    continue
+                }
                 if f[0] == "part" {
                     let some: ptv.pack.Part = if f.len() > 6 { .Line(f[6].clone()) } else { .Near(ptv.pack.Point { lat: std.num.parse_f64(f[1])?, lon: std.num.parse_f64(f[2])? }, std.num.parse_f64(f[3])?) }
                     let part = ptv.pack.decode_part(t.encode(), some, ptv.clock.day_of(zone, std.num.parse_i64(f[4])?))?
@@ -258,26 +312,8 @@ pub fn main() -> u8 {
                 if f[0] == "track" { out.push(track(mut t, zone, f)?); continue }
                 if f[0] == "drawn" { out.push(drawn(t, f)?); continue }
                 if f[0] == "moving" { out.push(moving(mut t, zone, f)?); continue }
-                if f[0] == "rescue" { out.push(rescue(mut t, zone, ids, trips, f)?); continue }
-                let at = std.num.parse_i64(f[1])?
-                let on_board = f[5].starts_with("aboard/")
-                let q = ptv.plan.Query { from: if on_board { [] } else { doors(ids, f[5])? }, aboard: if on_board { Option.Some(aboard(trips, t, zone, f[5])?) } else { Option.None }, to: doors(ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { live.clone() } else { [] }, measured: measured.clone() }
-                out.push("question\n")
-                let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => { out.push("not covered\n"); continue } }
-                for j in found {
-                    let (rides, stays, walked) = (0u64, 0u64, 0i64)
-                    let taken: Vec<str> = []
-                    for leg in j.legs {
-                        match leg {
-                            .Walk(w) => walked += w.arrive - w.depart
-                            .Ride(r) => {
-                                if r.stay { stays += 1 } else { rides += 1 }
-                                taken.push("${std.text.from_utf8_lossy(ptv.lookup.source_id(t, r.trip))},${r.day.n},${r.off},${r.stay}")
-                            }
-                        }
-                    }
-                    out.push("trip ${j.depart} ${j.arrive} $rides $stays $walked ${std.text.join(taken, " ")}\n")
-                }
+                if f[0] == "rescue" { out.push(rescue(mut t, zone, known.ids, known.trips, f)?); continue }
+                out.push(planned(t, zone, known, f)?)
             }
             std.sys.Stdio.write_out(out)?
             0

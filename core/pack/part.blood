@@ -6,12 +6,23 @@ pub enum Part {
     Near(Point, f64)
     /// The one with this route, and the buses that stand in for it.
     Line(str)
+    /// Those that stop within so many metres of either end of a trip, every train and tram, and buses with these numbers.
+    /// Most trips need nothing else, but some have a bus in the middle, which only the whole timetable can find.
+    Trip(End, End, f64, Vec<str>)
+}
+
+/// Where a trip starts or ends: a place with this ID, or anywhere else.
+pub enum End {
+    Place(str)
+    At(Point)
 }
 
 /// The timetable with only some of its lines, from the day before this one until the day after, for a widget, which gets
-/// too little memory for all of it. `ptv.nearby.lines` says the same about them from either. It has every stop and route,
-/// the place closest to the point, and no walks, links, blocks or lines on a map. The trips have other numbers than in the
-/// whole timetable.
+/// too little memory for all of it. `ptv.nearby.lines` says the same about them from either. It has every route, the stops
+/// of its lines, and the place closest to the point. For a trip it has the ends that are places, and what it takes to change
+/// from one line to another. It has no blocks and no lines on a map. The stops and trips have other numbers than in the
+/// whole timetable. Stops that none of its lines use are missing, so nobody walks by way of one, and a live feed can't send a
+/// service there.
 pub fn decode_part(file: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { Unusable } {
     check(file)?
     let t = part(file[0..file.len() - 4], which, day) catch { _ => fail .Damaged }
@@ -25,17 +36,33 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     let feed: Feed = bind.Pack.unpack(body, mut r)?
     let first_day: i64 = bind.Pack.unpack(body, mut r)?
     let days: u64 = bind.Pack.unpack(body, mut r)?
-    let stops: Vec<Stop> = bind.Pack.unpack(body, mut r)?
-    let count: u64 = bind.Pack.unpack(body, mut r)?
-    let places: Vec<Place> = []
-    for _ in 0..count {
-        let p: Place = bind.Pack.unpack(body, mut r)?
-        if which is .Near(at, _) && (places.is_empty() || distance(at, p.at) < distance(at, places[0].at)) { places = [move p] }
+    let t = Timetable.empty(move feed, ptv.clock.Day { n: first_day }, days)
+
+    // Which stops and signs to keep depends on lists that come after them, so this goes past them and comes back.
+    let stops_at = r.at
+    let stops: u64 = bind.Pack.unpack(body, mut r)?
+    let station: Vec<u64> = []
+    let spots: Vec<Option<Point>> = []
+    for s in 0..stops {
+        let x: Stop = bind.Pack.unpack(body, mut r)?
+        station.push(x.parent ?? s)
+        spots.push(if ptv.lookup.has_own_row(x) { x.at } else { .None })
     }
-    let net = Network { feed: move feed, first_day, days, stops: move stops, places: move places, suburbs: bind.Pack.unpack(body, mut r)?, routes: bind.Pack.unpack(body, mut r)? }
-    if !net.consistent() { fail std.Malformed { at: r.at } }
-    let t = Timetable.empty(net.feed.clone(), ptv.clock.Day { n: net.first_day }, net.days)
-    t.signs = bind.Pack.unpack(body, mut r)?
+    for s in station { if s >= stops { fail std.Malformed { at: r.at } } }
+    let places: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..places {
+        let p: Place = bind.Pack.unpack(body, mut r)?
+        match which {
+            .Near(at, _) => { if t.net.places.is_empty() || distance(at, p.at) < distance(at, t.net.places[0].at) { t.net.places = [move p] } }
+            .Line(_) => {}
+            .Trip(a, b, _, _) => { if a.is(p) || b.is(p) { t.net.places.push(move p) } }
+        }
+    }
+    t.net.suburbs = bind.Pack.unpack(body, mut r)?
+    t.net.routes = bind.Pack.unpack(body, mut r)?
+    let signs_at = r.at
+    let signs: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..signs { let _: Sign = bind.Pack.unpack(body, mut r)? }
     t.service_ids = bind.Pack.unpack(body, mut r)?
     t.service_days = bind.Pack.unpack(body, mut r)?
     if t.service_days.len() != t.service_ids.len() * t.day_words() { fail std.Malformed { at: r.at } }
@@ -43,16 +70,19 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     let route = numbers(body, mut r)?
     let calls_from = numbers(body, mut r)?
     let calls = numbers(body, mut r)?
-    let sound = below(route, net.routes.len()) && spans(calls_from, route.len(), calls.len()) && calls.all({ c => (c >> 4).to_u64() < net.stops.len() })
+    let sound = below(route, t.net.routes.len()) && spans(calls_from, route.len(), calls.len()) && calls.all({ c => (c >> 4).to_u64() < stops })
     if !sound { fail std.Malformed { at: r.at } }
-    let kept = patterns_of(net, route, calls_from, calls, which)
+    let (ends, metres): (Vec<Point>, f64) = match which { .Near(at, m) => ([at], m), .Line(_) => ([], 0.0), .Trip(a, b, m, _) => ([a.spot(t.net.places), b.spot(t.net.places)], m) }
+    let close = [if spots[s] is .Some(p) { ends.any({ e => distance(e, p) <= metres }) } else { false } for s in station]
+    let kept = patterns_of(t.net.routes, route, calls_from, calls, which, close)
+    let served = [false for _ in 0..stops]
+    for p in t.net.places { for s in p.stops { if s >= stops { fail std.Malformed { at: r.at } }; served[station[s]] = true } }
     for p in kept {
         t.pattern_route.push(route[p])
-        for i in calls_from[p].to_u64()..calls_from[p + 1].to_u64() { t.calls.push(calls[i]) }
+        for i in calls_from[p].to_u64()..calls_from[p + 1].to_u64() { t.calls.push(calls[i]); served[station[(calls[i] >> 4).to_u64()]] = true }
         t.calls_from.push(t.calls.len().to_u32())
         t.track_from.push(0)
     }
-    for _ in 0..net.stops.len() + 1 { t.walks_from.push(0) }
 
     // Which times to keep depends on lists that come after them.
     let times_from = numbers(body, mut r)?
@@ -101,6 +131,9 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
         }
         i += 1
     }
+    r.at += ids
+
+    if which is .Trip(_, _, _, _) { changes(body, mut r, mut t, station, served, trips)? }
 
     let used = t.trip_profile.clone()
     used.sort_unstable()
@@ -118,31 +151,130 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     r.at = times_at
     t.times = picked(body, mut r, spans_used)?
     for profile in mut t.trip_profile { profile = moved_to.lookup(profile) ?? 0 }
-    t.net = net
+
+    r.at = signs_at
+    let said = [false for _ in 0..signs]
+    for x in t.trip_sign { if x.to_u64() >= signs { fail std.Malformed { at: r.at } }; said[x.to_u64()] = true }
+    let sign = renumbered(said)
+    let _: u64 = bind.Pack.unpack(body, mut r)?
+    for i in 0..signs { let x: Sign = bind.Pack.unpack(body, mut r)?; if said[i] { t.signs.push(move x) } }
+    for x in mut t.trip_sign { x = sign[x.to_u64()] }
+
+    r.at = stops_at
+    for s in 0..stops { if served[station[s]] { served[s] = true } }
+    let stop = renumbered(served)
+    let _: u64 = bind.Pack.unpack(body, mut r)?
+    for s in 0..stops {
+        let x: Stop = bind.Pack.unpack(body, mut r)?
+        if !served[s] { continue }
+        if x.parent is .Some(p) { x.parent = .Some(stop[p].to_u64()) }
+        t.net.stops.push(move x)
+    }
+    for c in mut t.calls { c = stop[(c >> 4).to_u64()] << 4 | c & 15 }
+    for p in mut t.net.places { p.stops = [stop[s].to_u64() for s in p.stops] }
+    for w in mut t.walk_to { w = stop[w.to_u64()] }
+    for x in mut t.rules { x.from_stop = stop[x.from_stop].to_u64(); x.to_stop = stop[x.to_stop].to_u64() }
+    for l in mut t.links {
+        if l.from_stop is .Some(s) { l.from_stop = .Some(stop[s].to_u64()) }
+        if l.to_stop is .Some(s) { l.to_stop = .Some(stop[s].to_u64()) }
+    }
+    if t.walks_from.is_empty() { t.walks_from = [0 for _ in 0..t.net.stops.len() + 1] }
     t
+}
+
+fn End.is(e: End, p: Place) -> bool { if e is .Place(id) { p.id == id } else { false } }
+
+/// Where an end is. One that isn't in this timetable is nowhere near any line.
+fn End.spot(e: End, places: [Place]) -> Point {
+    match e {
+        .At(p) => p
+        .Place(id) => if places.find_index({ p => p.id == id }) is .Some(i) { places[i].at } else { Point { lat: 0.0, lon: 0.0 } }
+    }
+}
+
+/// The new number of everything that is kept.
+fn renumbered(kept: [bool]) -> Vec<u32> {
+    let next: u32 = 0
+    let out: Vec<u32> = []
+    for k in kept { out.push(next); if k { next += 1 } }
+    out
+}
+
+/// Reads the walks, rules and links between lines that are `served`, still with the numbers that their stops have in the pack.
+fn changes(body: [u8], mut r: bind.Reader, mut t: Timetable, station: [u64], served: [bool], trips: [(u64, u64)]) fails { std.Malformed } {
+    let blocks: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..blocks { let _: (u64, str) = bind.Pack.unpack(body, mut r)? }
+    let from = numbers(body, mut r)?
+    if from.len() != station.len() + 1 { fail std.Malformed { at: r.at } }
+    let stretches: Vec<(u64, u64)> = []
+    for s in 0..station.len() {
+        if !served[station[s]] || from[s] == from[s + 1] { continue }
+        if from[s] > from[s + 1] { fail std.Malformed { at: r.at } }
+        stretches.push((from[s].to_u64(), from[s + 1].to_u64()))
+    }
+    let to = picked(body, mut r, stretches)?
+    let seconds = picked(body, mut r, stretches)?
+    for x in to { if x.to_u64() >= station.len() { fail std.Malformed { at: r.at } } }
+    let i: u64 = 0
+    t.walks_from.push(0)
+    for s in 0..station.len() {
+        if !served[station[s]] { continue }
+        for _ in from[s]..from[s + 1] {
+            if served[station[to[i].to_u64()]] { t.walk_to.push(to[i]); t.walk_seconds.push(seconds[i]) }
+            i += 1
+        }
+        t.walks_from.push(t.walk_to.len().to_u32())
+    }
+
+    let before: Vec<u64> = [0]
+    for (from, to) in trips { before.push(before[before.len() - 1] + to - from) }
+    let rules: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..rules {
+        let x: Rule = bind.Pack.unpack(body, mut r)?
+        if x.from_stop >= station.len() || x.to_stop >= station.len() { fail std.Malformed { at: r.at } }
+        if !served[station[x.from_stop]] || !served[station[x.to_stop]] { continue }
+        if x.from_trip is .Some(trip) { let .Some(n) = kept_trip(trips, before, trip) else { continue }; x.from_trip = .Some(n) }
+        if x.to_trip is .Some(trip) { let .Some(n) = kept_trip(trips, before, trip) else { continue }; x.to_trip = .Some(n) }
+        t.rules.push(move x)
+    }
+    let links: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..links {
+        let x: Link = bind.Pack.unpack(body, mut r)?
+        let .Some(a) = kept_trip(trips, before, x.from_trip) else { continue }
+        let .Some(b) = kept_trip(trips, before, x.to_trip) else { continue }
+        // The trips are kept with every stop that they make, so a link at any other one means nothing.
+        if !at_kept(x.from_stop, station, served) || !at_kept(x.to_stop, station, served) { continue }
+        t.links.push(Link { from_trip: a, to_trip: b, ..x })
+    }
+}
+
+fn at_kept(stop: Option<u64>, station: [u64], served: [bool]) -> bool { if stop is .Some(s) { s < station.len() && served[station[s]] } else { true } }
+
+/// The number that a trip of the pack has here, where `before` is how many of `trips` come before each stretch.
+fn kept_trip(trips: [(u64, u64)], before: [u64], trip: u64) -> Option<u64> {
+    let i = std.slice.partition_point(trips, { s => s.1 <= trip })
+    if i < trips.len() && trips[i].0 <= trip { .Some(before[i] + trip - trips[i].0) } else { .None }
 }
 
 /// The patterns of these lines. A live feed can add a service to a line, and then all of its trips say which of its routes
 /// that belongs to, so a line has every route with its number.
-fn patterns_of(net: Network, route: [u32], calls_from: [u32], calls: [u32], which: Part) -> Vec<u64> {
-    let wanted = [false for _ in net.routes]
-    match which {
-        .Near(at, metres) => {
-            let close = [false for _ in net.stops]
-            for (s, _) in ptv.lookup.near(net, at, [], metres) { close[s] = true }
-            for p in 0..route.len() {
-                let r = route[p].to_u64()
-                if !wanted[r] { wanted[r] = calls[calls_from[p].to_u64()..calls_from[p + 1].to_u64()].any({ c => close[ptv.lookup.listed(net, (c >> 4).to_u64())] }) }
-            }
+fn patterns_of(routes: [Route], route: [u32], calls_from: [u32], calls: [u32], which: Part, close: [bool]) -> Vec<u64> {
+    let wanted = [if which is .Trip(_, _, _, _) { routes[r].mode <= 3 } else { false } for r in 0..routes.len()]
+    if which is .Line(id) {
+        if routes.find_index({ r => r.id == id }) is .Some(line) { for r in 0..routes.len() { wanted[r] = ptv.lookup.has_same_name(routes[r], routes[line]) } }
+    } else {
+        for p in 0..route.len() {
+            let r = route[p].to_u64()
+            if !wanted[r] { wanted[r] = calls[calls_from[p].to_u64()..calls_from[p + 1].to_u64()].any({ c => close[(c >> 4).to_u64()] }) }
         }
-        .Line(id) => { if net.routes.find_index({ r => r.id == id }) is .Some(line) { for r in 0..net.routes.len() { wanted[r] = ptv.lookup.has_same_name(net.routes[r], net.routes[line]) } } }
     }
     let numbers: Set<str> = Set.new()
-    for r in 0..net.routes.len() {
-        let line = net.routes[r]
+    if which is .Trip(_, _, _, also) { for n in also { if !n.is_empty() { numbers.insert(n.clone()) } } }
+    for r in 0..routes.len() {
+        let line = routes[r]
         if wanted[r] && !line.short_name.is_empty() && !ptv.lookup.is_replacement(line) { numbers.insert(line.short_name.clone()) }
     }
-    [p for p in 0..route.len() if wanted[route[p].to_u64()] || numbers.contains(net.routes[route[p].to_u64()].short_name)]
+    [p for p in 0..route.len() if wanted[route[p].to_u64()] || numbers.contains(routes[route[p].to_u64()].short_name)]
 }
 
 /// Reads a list of numbers, and keeps those in these places, which come in order.

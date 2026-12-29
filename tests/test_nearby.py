@@ -30,7 +30,9 @@ def ask(tmp_path):
         ran = subprocess.run([program, tmp_path / "feed.zip", tmp_path / "questions", *([tmp_path / "old.zip"] if old else [])], capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, ran.stderr
         walks, *answer = ran.stdout.split(f"{kind}\n")
-        assert all(a == answer[0] for a in answer)
+        # Part of a timetable has none of the other stops on a street.
+        said = [[line for line in a.splitlines() if not line.startswith("street ")] for a in answer]
+        assert all(a == said[0] for a in said)
         ask.walks = {(a, b): int(seconds) for _, a, b, seconds in (line.split(" ") for line in walks.splitlines())}
         return answer[0].splitlines()
 
@@ -44,7 +46,7 @@ def near(ask):
     def near(at, metres, now=NOW, only="", **more):
         ways, near.buses, near.notices, near.street, near.misses, near.entities, near.lifts = [], {}, [], None, {}, set(), []
         question = f"{at[0]} {at[1]} {metres} {{now}} {{folder}} {only}".strip()
-        for kind, *rest in (line.split(" ") for line in ask("near", f"part {question}\nnear {question}", now, **more)):
+        for kind, *rest in (line.split(" ") for line in ask("near", f"near {question}\npart {question}", now, **more)):
             if kind == "way":
                 ways.append((rest[0], int(rest[1]), rest[2], int(rest[3]), []))
             elif kind == "bus":
@@ -133,6 +135,14 @@ def test_a_line_with_several_routes(near):
     assert [d[:2] for w in near((-37.8793, 145.1626), 99_000, only="4:elsewhere", change=more) for d in w[4]] == [("e", 3)]
 
 
+def test_a_widgets_trip_on_a_bus_in_the_middle(ask):
+    """The 753 stops at neither end, so a widget only has it when the app says that this trip can need it."""
+    trip = "leave {now} 0 0 0 4:5001+0 4:5002+0"
+    whole = ask("question", f"{trip}\npart with 753 {trip}", NOW)
+    assert [line.split(" ")[-1].split(",")[0] for line in whole] == ["21-753--1-E-0819"]
+    assert ask("question", f"part with 600 {trip}", NOW) == ask("question", f"part {trip}", NOW) == ["not served"]
+
+
 def test_an_added_service_is_on_the_route_that_it_follows(near):
     """A bus that only the feed has goes from Glen Waverley through Brighton, where another operator's 753 stops later today."""
     def more(mode, files):
@@ -142,7 +152,7 @@ def test_an_added_service_is_on_the_route_that_it_follows(near):
             files["stop_times.txt"] += "s,11:00:00,11:00:00,5004,1,,0,0,\r\ns,11:10:00,11:10:00,5005,2,,0,0,\r\n"
 
     live = world.Live(int(NOW.timestamp()))
-    live.extra("bus", "added", NOW, [("5001", 8 * 60, 0), ("5002", 8 * 60 + 10, 0), ("5004", 8 * 60 + 20, 0), ("5006", 8 * 60 + 40, 0)], "753")
+    live.extra("bus", "added", NOW, [("5001", 8 * 60, 0), ("5002", 8 * 60 + 10, 0), ("5004", 8 * 60 + 20, 0), ("5005", 8 * 60 + 40, 0)], "753")
     assert [(w[0], w[2], [d[:2] for d in w[4]]) for w in near((-37.9050, 144.9990), 100, change=more, live=live)][1:] == [("4:vic-04-753", "4:5004", [("added", 18)])]
 
 
