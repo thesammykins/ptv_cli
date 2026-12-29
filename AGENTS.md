@@ -50,12 +50,12 @@ Versions up to 0.7.0 were written in Go. `docs/specs/`, `docs/audits/`, `specs/`
 
 ## Where each command gets its data
 
-- Local GTFS Schedule only: `search`, `stops near`, `stops on`, `lines`, `station`, `next`, `timetable`, `trip`, `plan`. `search` and `outlets` add myki outlets from `cli/outlets_saved.blood`, a copy of the Timetable API's list from 2026-07-24, when there are no credentials.
+- Local GTFS Schedule first: `search`, `stops near`, `stops on`, `lines`, `station`, `next`, `timetable`, `trip`, `plan`. `search` and `outlets` add myki outlets from `cli/outlets_saved.blood`, a copy of the Timetable API's list from 2026-07-24, when there are no credentials.
 - GTFS Realtime, used only when `PTV_OPENDATA_KEY_ID` is set: `plan`, `next`, `timetable`, `track`, `disruptions`, `vehicle`, `gtfs realtime`, `gtfs validate-realtime`. Without the key, commands that have a schedule fall back to it and say so on stderr. `vehicle` with only a number needs nothing else.
 - `server run` passes on GTFS Realtime and the Timetable API's notices for whichever keys it has, and the packed timetable without any.
 - Timetable API v3 required: `train`, `tram`, `bus` and `vline` subcommands, `fare`, `vehicle` with `--stop`, `--route` or `--scan-routes`, `auth check`. `next`, `station`, `plan`, `disruptions`, `search` and `outlets` also call it when credentials exist, for platforms, facilities, notices and outlets.
 - `plan` and `stops near` look up a name that no stop has with OpenStreetMap Nominatim (`cli/address.blood`). They must say so before sending it, ask at most once a second, keep answers for 30 days, and show the attribution line.
-- Every JSON payload has a `data_source` field naming the sources used. Keep it accurate when you change a command's sources.
+- Where a JSON response includes `data_source`, keep it accurate when you change the command's sources.
 
 ## Credentials
 
