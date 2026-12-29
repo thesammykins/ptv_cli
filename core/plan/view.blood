@@ -28,6 +28,7 @@ struct View {
     asked: i64
     reverse: bool
     on_request: bool
+    thrifty: bool
     runs: Vec<Run>
     /// How late runs are at their calls, in the timetable's order.
     live: Vec<Lateness>
@@ -56,7 +57,7 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
     let last = first.plus(t.net.days.to_i64() - 1)
     let today = ptv.clock.day_of(zone, asked)
     let v = View {
-        t, asked, reverse, on_request: q.on_request
+        t, asked, reverse, on_request: q.on_request, thrifty: q.thrifty
         runs: [], live: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
         measured: [if reverse { (m.to.to_u32(), m.from.to_u32(), m.seconds.to_i32()) } else { (m.from.to_u32(), m.to.to_u32(), m.seconds.to_i32()) } for m in q.measured]
         rules: Rules.new(t, reverse), gone: []

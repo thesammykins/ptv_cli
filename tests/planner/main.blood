@@ -246,10 +246,10 @@ fn Known.hear(mut k: Known, f: [str]) fails { std.Malformed, std.Overflow, std.N
 fn has(k: Known, doors: str) -> bool { doors.split(",").all({ d => k.ids.contains(d.split("+")[0]) }) }
 
 /// A line for each trip that the planner finds.
-fn planned(t: ptv.pack.Timetable, zone: time.TimeZone, known: Known, f: [str]) -> str fails { std.Malformed, std.Overflow, std.NotFound, ptv.plan.NotCovered } {
+fn planned(t: ptv.pack.Timetable, zone: time.TimeZone, known: Known, f: [str], thrifty: bool) -> str fails { std.Malformed, std.Overflow, std.NotFound, ptv.plan.NotCovered } {
     let at = std.num.parse_i64(f[1])?
     let on_board = f[5].starts_with("aboard/")
-    let q = ptv.plan.Query { from: if on_board { [] } else { doors(known.ids, f[5])? }, aboard: if on_board { Option.Some(aboard(known.trips, t, zone, f[5])?) } else { Option.None }, to: doors(known.ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { known.live.clone() } else { [] }, measured: known.measured.clone() }
+    let q = ptv.plan.Query { from: if on_board { [] } else { doors(known.ids, f[5])? }, aboard: if on_board { Option.Some(aboard(known.trips, t, zone, f[5])?) } else { Option.None }, to: doors(known.ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { known.live.clone() } else { [] }, measured: known.measured.clone(), thrifty }
     let out = "question\n"
     let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => return "question\nnot covered\n" }
     for j in found {
@@ -296,10 +296,12 @@ pub fn main() -> u8 {
                     let nowhere = ptv.pack.End.At(ptv.pack.Point { lat: 0.0, lon: 0.0 })
                     let also: Vec<str> = []
                     if f[1] == "with" { also.push(f[2].clone()); f.remove(1)?; f.remove(1)? }
-                    let part = ptv.pack.decode_part(t.encode(), .Trip(nowhere.clone(), nowhere, 0.0, also), ptv.clock.day_of(zone, std.num.parse_i64(f[2])?))?
+                    let asked = std.num.parse_i64(f[2])?
+                    let day = ptv.clock.day_of(zone, asked)
+                    let part = ptv.pack.decode_part(t.encode(), .Trip(nowhere.clone(), nowhere, 0.0, also, ptv.pack.within_a_day(asked - ptv.clock.service_start(zone, day), f[1] == "arrive")), day)?
                     let some = Known.of(part)
                     for l in said { some.hear(l.split(" "))? }
-                    out.push(if has(some, f[6]) && has(some, f[7]) { planned(part, zone, some, f[1..])? } else { "question\nnot served\n" })
+                    out.push(if has(some, f[6]) && has(some, f[7]) { planned(part, zone, some, f[1..], true)? } else { "question\nnot served\n" })
                     continue
                 }
                 if f[0] == "part" {
@@ -313,7 +315,7 @@ pub fn main() -> u8 {
                 if f[0] == "drawn" { out.push(drawn(t, f)?); continue }
                 if f[0] == "moving" { out.push(moving(mut t, zone, f)?); continue }
                 if f[0] == "rescue" { out.push(rescue(mut t, zone, known.ids, known.trips, f)?); continue }
-                out.push(planned(t, zone, known, f)?)
+                out.push(planned(t, zone, known, f, false)?)
             }
             std.sys.Stdio.write_out(out)?
             0

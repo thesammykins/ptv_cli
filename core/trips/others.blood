@@ -9,14 +9,14 @@ pub const ENOUGH_TO_LIST: u64 = 6
 /// `choices`, and the one closest to the time asked for comes first. `hear` is as for `choose`.
 pub fn others(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, choices: [Choice], most: u64, mut news: Bulletin, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Vec<Choice> {
     if choices.is_empty() || choices.len() >= most { return [] }
-    let told = q.clone()
-    told.spare = ENOUGH_SPARE.to_u32()
     // The networks that a trip in `choices` uses have been asked about already.
     let asked: Vec<str> = networks(t, choices)
-    for _ in 0..=MOST_LOOKS {
+    loop {
+        let told = q.clone()
+        told.spare = ENOUGH_SPARE.to_u32()
         news.heard.tell(t, zone, mut told)
         news.stop(t, zone, moment(q.when), mut told)
-        let out = beyond(t, zone, told, choices, most, news)
+        let out = beyond(t, zone, move told, choices, most, news)
         // A later trip can use a network that the first ones didn't.
         let new = [n.clone() for n in networks(t, out) if !asked.contains(n) && !news.heard.feeds.any({ x => x.0 == n })]
         if new.is_empty() { return out }
@@ -26,7 +26,6 @@ pub fn others(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query,
         asked.append_move(new)
         let _ = news.heard.join(mut t, zone)
     }
-    beyond(t, zone, told, choices, most, news)
 }
 
 /// The networks whose live feed has news of these trips.
@@ -39,9 +38,10 @@ fn networks(t: ptv.pack.Timetable, all: [Choice]) -> Vec<str> {
 fn moment(when: ptv.plan.When) -> i64 { match when { .LeaveAt(n) => n, .ArriveBy(n) => n } }
 
 /// Finds the trips after `choices`, with what is known now.
-fn beyond(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, choices: [Choice], most: u64, news: Bulletin) -> Vec<Choice> {
-    let by = q.when is .ArriveBy(_)
-    let search = ptv.plan.Again.new(t, zone, q) catch { ptv.plan.NotCovered { .. } => return [] }
+fn beyond(t: ptv.pack.Timetable, zone: time.TimeZone, move q: ptv.plan.Query, choices: [Choice], most: u64, news: Bulletin) -> Vec<Choice> {
+    let when = q.when
+    let by = when is .ArriveBy(_)
+    let search = ptv.plan.Again.new(t, zone, move q) catch { ptv.plan.NotCovered { .. } => return [] }
 
     // The best way for whoever sets out after each trip, or has to be there before it.
     let edge = if by { std.i64.MIN } else { std.i64.MAX }
@@ -49,7 +49,7 @@ fn beyond(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, choices
     let out: Vec<Choice> = []
     for _ in 0..most * 2 {
         edge += if by { -1 } else { 1 }
-        let .Some(c) = news.best(t, zone, mut search, q.when, edge, false) else { break }
+        let .Some(c) = news.best(t, zone, mut search, when, edge, false) else { break }
         edge = if by { std.num.min(edge, c.j.arrive) } else { std.num.max(edge, c.j.depart) }
         if !c.is_among(choices) {
             out.retain { x => !c.outdoes(x) }
@@ -74,7 +74,7 @@ fn beyond(t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, choices
     }
     if !kinds.is_empty() {
         for _ in 0..most * 2 {
-            let .Some(c) = news.best(t, zone, mut search, q.when, moment(q.when), true) else { break }
+            let .Some(c) = news.best(t, zone, mut search, when, moment(when), true) else { break }
             for r in rides(c.j) { search.without(r) }
             // Something that needs a longer walk isn't one of those.
             if kinds.contains(c.kind(t)) && c.walked() <= walked && (if by { c.j.arrive > furthest } else { c.j.depart < furthest }) { out.push(c) }

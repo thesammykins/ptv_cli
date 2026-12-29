@@ -160,10 +160,12 @@ pub struct Again {
     found: bool
 }
 
-pub fn Again.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> Again from { t } fails { NotCovered } {
+pub fn Again.new(t: view ptv.pack.Timetable, zone: time.TimeZone, move q: Query) -> Again from { t } fails { NotCovered } {
     let v = View.new(t, zone, q)?
+    // The view has taken in how services are running. That can be a large part of all the memory in use.
+    q.live = []
     let strolls = Strolls.new(v, LONGEST_WALK)
-    Again { v, q: q.clone(), strolls, found: false }
+    Again { v, q, strolls, found: false }
 }
 
 /// What `plan` would say if the query were for `at`, with a ride in every journey and no walk made longer
@@ -324,22 +326,35 @@ fn Search.walk(mut s: Search, v: View, mut strolls: Strolls) {
             let walked = l.walked + s.on_foot(seconds)
             let counts = v.counts(at, l.late)
             if s.is_late(counts, walked) { break }
-            let label = if seconds == 0 { n } else { s.labels.len().to_u32() }
             let goal = if s.whole.1 && !beside { NEVER } else { s.goal[to] }
             let ends = goal <= strolls.limit - seconds - already && goal != NEVER && !(start && s.rides) && !s.is_late(counts + goal, walked + s.on_foot(goal))
-            let boards = keep(mut s.ready[to], Reached { at, late: l.late, walked, last: l.last, label })
-            if !ends && !boards { continue }
-            if seconds > 0 { s.labels.push(Label { stop, at, walked, before: n, step: .Walk, ..l }) }
-            if ends { s.best = Reached { at: counts + goal, late: 0, walked: walked + s.on_foot(goal), last: NONE, label } }
-            if boards { s.boarding.push(stop) }
+            let there = Reached { at, late: l.late, walked, last: l.last, label: n }
+            if keep(mut s.ready[to], there) { s.boarding.push(stop) }
+            if ends { s.best = Reached { at: counts + goal, late: 0, walked: walked + s.on_foot(goal), last: NONE, label: s.walked_to(stop, there) } }
         }
     }
 }
 
-/// Where in `stops` to find every stop within the limit of a stop, itself included.
+/// The label for being at a stop, which is a new one after a walk. Hardly anyone who could walk to a stop boards there, so
+/// nobody gets one before they do.
+fn Search.walked_to(mut s: Search, stop: u32, r: Reached) -> u32 {
+    let from = s.labels[r.label.to_u64()]
+    if from.at == r.at { return r.label }
+    s.labels.push(Label { stop, at: r.at, walked: r.walked, before: r.label, step: .Walk, ..from })
+    (s.labels.len() - 1).to_u32()
+}
+
+/// How many stops to keep in the lists of a thrifty search before starting them again. A trip across the city has 300,000.
+const MOST_KEPT: u64 = 60_000
+
+/// Where in `stops` to find every stop within the limit of a stop, itself included, until the next time this is asked.
 fn Strolls.list(mut s: Strolls, v: View, stop: u32) -> (u64, u64) {
     let known = s.lists[stop.to_u64()]
     if known.1 > 0 { return known }
+    if v.thrifty && s.stops.len() > MOST_KEPT {
+        s.stops.clear()
+        for l in mut s.lists { l = (0, 0) }
+    }
     // The list holds the stops already walked from, then those still to be, nearest first.
     let from = s.stops.len()
     let next = from
@@ -445,7 +460,7 @@ fn Search.ride_chain(mut s: Search, v: View, pattern: u64, chain: u64, first: u6
             let behind = if joined { needs } else { -NEVER }
             if joined && riders.any({ other => other.walked <= r.walked && other.behind <= behind }) { continue }
             riders.retain { other => other.aboard.run < run || other.walked < r.walked || other.behind < behind }
-            riders.push(Rider { aboard: Aboard { run, on: i.to_u32(), off: 0, stay: false }, walked: r.walked, behind, before: r.label })
+            riders.push(Rider { aboard: Aboard { run, on: i.to_u32(), off: 0, stay: false }, walked: r.walked, behind, before: s.walked_to(stop.to_u32(), r) })
         }
     }
     for r in riders { s.stay_on(v, r, mut onward) }

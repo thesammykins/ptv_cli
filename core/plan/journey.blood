@@ -38,6 +38,8 @@ pub struct Query {
     pub aboard: Option<OnBoard> = .None
     /// Walks between stops that somebody has measured, which count instead of the timetable's.
     pub measured: Vec<Measured> = []
+    /// Whether to take longer over a big search, and less memory. A widget gets very little.
+    pub thrifty: bool = false
 }
 
 /// A rider who is on a service now.

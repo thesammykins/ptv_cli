@@ -55,11 +55,11 @@ def test_the_planner_finds_what_trying_everything_finds(group, groups, pytestcon
         feed = exhaustive.make(seed)
         walks, answers, parts = ask(program, feed, tmp_path)
         assert len(answers) == len(feed.questions)
-        # A widget's part of the timetable has no stop that isn't on a line, so nobody walks by way of one. It has the day before, the day itself and the day after.
+        # A widget's part of the timetable has no stop that isn't on a line, so nobody walks by way of one. It has the day before, the day itself and the day after, and only the services for a trip within a day of the time asked for.
         on_foot, on_lines = {s for pair in walks for s in pair}, {call[0] for run in feed.runs for call in run.calls}
         for (q, whole), part in zip(((q, a) for q, a in zip(feed.questions, answers) if not q.aboard), parts, strict=True):
             today = dt.datetime.fromtimestamp(q.at, exhaustive.MELBOURNE).date()
-            if on_foot <= on_lines and None not in (whole, part) and all(abs(day - today).days <= 1 for trip in whole for _, day, _, _ in trip[5]):
+            if on_foot <= on_lines and None not in (whole, part) and all(abs(day - today).days <= 1 for trip in whole for _, day, _, _ in trip[5]) and all(trip[1] <= q.at + 86_400 if q.leaving else trip[0] >= q.at - 86_400 for trip in whole):
                 assert part == whole, f"feed {seed}, {q}"
                 seen["part of the timetable was enough"] += any(trip[5] for trip in whole)
         search, unmeasured = exhaustive.Search(feed, walks), exhaustive.Search(feed._replace(measured={}), walks)

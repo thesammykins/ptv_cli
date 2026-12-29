@@ -7,8 +7,10 @@ pub enum Part {
     /// The one with this route, and the buses that stand in for it.
     Line(str)
     /// Those that stop within so many metres of either end of a trip, every train and tram, and buses with these numbers.
-    /// Most trips need nothing else, but some have a bus in the middle, which only the whole timetable can find.
-    Trip(End, End, f64, Vec<str>)
+    /// Most trips need nothing else, but some have a bus in the middle, which only the whole timetable can find. Of their
+    /// services it has only those that start between these two times, in seconds after the start of the day asked about, as
+    /// `within_a_day` gives them.
+    Trip(End, End, f64, Vec<str>, (i64, i64))
 }
 
 /// Where a trip starts or ends: a place with this ID, or anywhere else.
@@ -16,6 +18,10 @@ pub enum End {
     Place(str)
     At(Point)
 }
+
+/// When the services start that a rider could use within a day of setting out `at` some time, or of having to be there `by`
+/// then. One that they get on can have been under way for half a day. There's an hour to spare for when the clocks change.
+pub fn within_a_day(at: i64, by: bool) -> (i64, i64) { if by { (at - 129_600, at + 3_600) } else { (at - 43_200, at + 90_000) } }
 
 /// The timetable with only some of its lines, from the day before this one until the day after, for a widget, which gets
 /// too little memory for all of it. `ptv.nearby.lines` says the same about them from either. It has every route, the stops
@@ -55,7 +61,7 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
         match which {
             .Near(at, _) => { if t.net.places.is_empty() || distance(at, p.at) < distance(at, t.net.places[0].at) { t.net.places = [move p] } }
             .Line(_) => {}
-            .Trip(a, b, _, _) => { if a.is(p) || b.is(p) { t.net.places.push(move p) } }
+            .Trip(a, b, _, _, _) => { if a.is(p) || b.is(p) { t.net.places.push(move p) } }
         }
     }
     t.net.suburbs = bind.Pack.unpack(body, mut r)?
@@ -72,7 +78,7 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     let calls = numbers(body, mut r)?
     let sound = below(route, t.net.routes.len()) && spans(calls_from, route.len(), calls.len()) && calls.all({ c => (c >> 4).to_u64() < stops })
     if !sound { fail std.Malformed { at: r.at } }
-    let (ends, metres): (Vec<Point>, f64) = match which { .Near(at, m) => ([at], m), .Line(_) => ([], 0.0), .Trip(a, b, m, _) => ([a.spot(t.net.places), b.spot(t.net.places)], m) }
+    let (ends, metres): (Vec<Point>, f64) = match which { .Near(at, m) => ([at], m), .Line(_) => ([], 0.0), .Trip(a, b, m, _, _) => ([a.spot(t.net.places), b.spot(t.net.places)], m) }
     let close = [if spots[s] is .Some(p) { ends.any({ e => distance(e, p) <= metres }) } else { false } for s in station]
     let kept = patterns_of(t.net.routes, route, calls_from, calls, which, close)
     let served = [false for _ in 0..stops]
@@ -91,10 +97,13 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     let trips_from = numbers(body, mut r)?
     if trips_from.len() != route.len() + 1 { fail std.Malformed { at: r.at } }
     let start_at = r.at
-    let _ = picked(body, mut r, [])?
+    let start = numbers(body, mut r)?
     let _ = picked(body, mut r, [])?
     let service = numbers(body, mut r)?
-    let runs = [[day.n - 1, day.n, day.n + 1].any({ n => n >= first_day && t.runs(s, (n - first_day).to_u64()) }) for s in 0..t.service_ids.len()]
+    if start.len() != service.len() { fail std.Malformed { at: r.at } }
+    let (soonest, latest): (i64, i64) = if which is .Trip(_, _, _, _, span) { span } else { (std.i64.MIN, std.i64.MAX) }
+    let near_days: Vec<i64> = [-1, 0, 1]
+    let runs = [[day.n + d >= first_day && t.runs(s, (day.n + d - first_day).to_u64()) for d in near_days] for s in 0..t.service_ids.len()]
     let trips: Vec<(u64, u64)> = []
     for p in kept {
         let (from, to) = (trips_from[p].to_u64(), trips_from[p + 1].to_u64())
@@ -103,7 +112,7 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
         for x in from..to {
             if service[x].to_u64() >= runs.len() { fail std.Malformed { at: r.at } }
             // A service that only a live feed has can take its sign from the first trip of a pattern, whichever day that runs.
-            if x > from && !runs[service[x].to_u64()] { continue }
+            if x > from && !(near_days.any { d => runs[service[x].to_u64()][(d + 1).to_u64()] && start[x].to_i64() + d * 86_400 >= soonest && start[x].to_i64() + d * 86_400 <= latest }) { continue }
             before += 1
             // Trips side by side are one stretch, so there's a number between any two stretches.
             if trips.len() > 0 && trips[trips.len() - 1].1 == x { trips[trips.len() - 1].1 = x + 1 } else { trips.push((x, x + 1)) }
@@ -121,6 +130,16 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     let ids: u64 = bind.Pack.unpack(body, mut r)?
     if ids > body.len() - r.at { fail std.Malformed { at: r.at } }
     let i: u64 = 0
+    // Each stretch has one number more than it has trips, so the last one of a stretch says where its names end.
+    let named: u64 = 0
+    for (from, to) in trips {
+        if ids_from[i] > ids_from[i + to - from] { fail std.Malformed { at: r.at } }
+        named += (ids_from[i + to - from] - ids_from[i]).to_u64()
+        i += to - from + 1
+    }
+    if named > ids { fail std.Malformed { at: r.at } }
+    t.trip_ids = Vec.with_capacity<u8>(with_room(named))
+    i = 0
     for (from, to) in trips {
         for _ in from..to {
             let (a, b) = (ids_from[i].to_u64(), ids_from[i + 1].to_u64())
@@ -133,7 +152,7 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     }
     r.at += ids
 
-    if which is .Trip(_, _, _, _) { changes(body, mut r, mut t, station, served, trips)? }
+    if which is .Trip(_, _, _, _, _) { changes(body, mut r, mut t, station, served, trips)? }
 
     let used = t.trip_profile.clone()
     used.sort_unstable()
@@ -164,6 +183,7 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     for s in 0..stops { if served[station[s]] { served[s] = true } }
     let stop = renumbered(served)
     let _: u64 = bind.Pack.unpack(body, mut r)?
+    t.net.stops = Vec.with_capacity<Stop>(served.count { s => s })
     for s in 0..stops {
         let x: Stop = bind.Pack.unpack(body, mut r)?
         if !served[s] { continue }
@@ -259,7 +279,7 @@ fn kept_trip(trips: [(u64, u64)], before: [u64], trip: u64) -> Option<u64> {
 /// The patterns of these lines. A live feed can add a service to a line, and then all of its trips say which of its routes
 /// that belongs to, so a line has every route with its number.
 fn patterns_of(routes: [Route], route: [u32], calls_from: [u32], calls: [u32], which: Part, close: [bool]) -> Vec<u64> {
-    let wanted = [if which is .Trip(_, _, _, _) { routes[r].mode <= 3 } else { false } for r in 0..routes.len()]
+    let wanted = [if which is .Trip(_, _, _, _, _) { routes[r].mode <= 3 } else { false } for r in 0..routes.len()]
     if which is .Line(id) {
         if routes.find_index({ r => r.id == id }) is .Some(line) { for r in 0..routes.len() { wanted[r] = ptv.lookup.has_same_name(routes[r], routes[line]) } }
     } else {
@@ -269,7 +289,7 @@ fn patterns_of(routes: [Route], route: [u32], calls_from: [u32], calls: [u32], w
         }
     }
     let numbers: Set<str> = Set.new()
-    if which is .Trip(_, _, _, also) { for n in also { if !n.is_empty() { numbers.insert(n.clone()) } } }
+    if which is .Trip(_, _, _, also, _) { for n in also { if !n.is_empty() { numbers.insert(n.clone()) } } }
     for r in 0..routes.len() {
         let line = routes[r]
         if wanted[r] && !line.short_name.is_empty() && !ptv.lookup.is_replacement(line) { numbers.insert(line.short_name.clone()) }
@@ -277,13 +297,21 @@ fn patterns_of(routes: [Route], route: [u32], calls_from: [u32], calls: [u32], w
     [p for p in 0..route.len() if wanted[route[p].to_u64()] || numbers.contains(routes[route[p].to_u64()].short_name)]
 }
 
+/// How much to set aside for a list of this length. A list that is full doubles when a live feed adds a service to it.
+fn with_room(size: u64) -> u64 { size + size / 8 }
+
 /// Reads a list of numbers, and keeps those in these places, which come in order.
 fn picked(body: [u8], mut r: bind.Reader, places: [(u64, u64)]) -> Vec<u32> fails { std.Malformed } {
     let count: u64 = bind.Pack.unpack(body, mut r)?
-    let out: Vec<u32> = []
-    let at: u64 = 0
+    let (at, size): (u64, u64) = (0, 0)
     for (from, to) in places {
-        if from < at || to > count { fail std.Malformed { at: r.at } }
+        if from < at || to < from || to > count { fail std.Malformed { at: r.at } }
+        size += to - from
+        at = to
+    }
+    let out: Vec<u32> = Vec.with_capacity<u32>(with_room(size))
+    at = 0
+    for (from, to) in places {
         skip(body, mut r, from - at)?
         for _ in from..to { let n: u32 = bind.Pack.unpack(body, mut r)?; out.push(n) }
         at = to
