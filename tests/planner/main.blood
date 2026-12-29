@@ -250,7 +250,7 @@ pub fn main() -> u8 {
                 if f[0] == "near" { out.push(near(mut t, zone, f)?); continue }
                 if f[0] == "part" {
                     let some: ptv.pack.Part = if f.len() > 6 { .Line(f[6].clone()) } else { .Near(ptv.pack.Point { lat: std.num.parse_f64(f[1])?, lon: std.num.parse_f64(f[2])? }, std.num.parse_f64(f[3])?) }
-                    let part = ptv.pack.decode_part(t.encode(), some)?
+                    let part = ptv.pack.decode_part(t.encode(), some, ptv.clock.day_of(zone, std.num.parse_i64(f[4])?))?
                     out.push(near(mut part, zone, f)?)
                     continue
                 }

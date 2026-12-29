@@ -8,31 +8,37 @@ pub enum Part {
     Line(str)
 }
 
-/// The timetable with only some of its lines, for a widget, which gets too little memory for all of it.
-/// `ptv.nearby.lines` says the same about them from either. It has every stop and route, and no places, walks, links,
-/// blocks or lines on a map. The trips have other numbers than in the whole timetable.
-pub fn decode_part(file: [u8], which: Part) -> Timetable fails { Unusable } {
+/// The timetable with only some of its lines, from the day before this one until the day after, for a widget, which gets
+/// too little memory for all of it. `ptv.nearby.lines` says the same about them from either. It has every stop and route,
+/// the place closest to the point, and no walks, links, blocks or lines on a map. The trips have other numbers than in the
+/// whole timetable.
+pub fn decode_part(file: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { Unusable } {
     check(file)?
-    let t = part(file[0..file.len() - 4], which) catch { _ => fail .Damaged }
+    let t = part(file[0..file.len() - 4], which, day) catch { _ => fail .Damaged }
     if !t.consistent() { fail .Damaged }
     t
 }
 
-fn part(body: [u8], which: Part) -> Timetable fails { std.Malformed, bind.TooLarge } {
+fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Malformed, bind.TooLarge } {
     let r = bind.reader_with_limit(body, MAX_BYTES)?
     r.at = 9
     let feed: Feed = bind.Pack.unpack(body, mut r)?
     let first_day: i64 = bind.Pack.unpack(body, mut r)?
     let days: u64 = bind.Pack.unpack(body, mut r)?
     let stops: Vec<Stop> = bind.Pack.unpack(body, mut r)?
-    let places: u64 = bind.Pack.unpack(body, mut r)?
-    for _ in 0..places { let _: Place = bind.Pack.unpack(body, mut r)? }
-    let net = Network { feed: move feed, first_day, days, stops: move stops, places: [], suburbs: bind.Pack.unpack(body, mut r)?, routes: bind.Pack.unpack(body, mut r)? }
+    let count: u64 = bind.Pack.unpack(body, mut r)?
+    let places: Vec<Place> = []
+    for _ in 0..count {
+        let p: Place = bind.Pack.unpack(body, mut r)?
+        if which is .Near(at, _) && (places.is_empty() || distance(at, p.at) < distance(at, places[0].at)) { places = [move p] }
+    }
+    let net = Network { feed: move feed, first_day, days, stops: move stops, places: move places, suburbs: bind.Pack.unpack(body, mut r)?, routes: bind.Pack.unpack(body, mut r)? }
     if !net.consistent() { fail std.Malformed { at: r.at } }
     let t = Timetable.empty(net.feed.clone(), ptv.clock.Day { n: net.first_day }, net.days)
     t.signs = bind.Pack.unpack(body, mut r)?
     t.service_ids = bind.Pack.unpack(body, mut r)?
     t.service_days = bind.Pack.unpack(body, mut r)?
+    if t.service_days.len() != t.service_ids.len() * t.day_words() { fail std.Malformed { at: r.at } }
 
     let route = numbers(body, mut r)?
     let calls_from = numbers(body, mut r)?
@@ -54,14 +60,27 @@ fn part(body: [u8], which: Part) -> Timetable fails { std.Malformed, bind.TooLar
     let _ = picked(body, mut r, [])?
     let trips_from = numbers(body, mut r)?
     if trips_from.len() != route.len() + 1 { fail std.Malformed { at: r.at } }
+    let start_at = r.at
+    let _ = picked(body, mut r, [])?
+    let _ = picked(body, mut r, [])?
+    let service = numbers(body, mut r)?
+    let runs = [[day.n - 1, day.n, day.n + 1].any({ n => n >= first_day && t.runs(s, (n - first_day).to_u64()) }) for s in 0..t.service_ids.len()]
     let trips: Vec<(u64, u64)> = []
     for p in kept {
         let (from, to) = (trips_from[p].to_u64(), trips_from[p + 1].to_u64())
-        if to < from { fail std.Malformed { at: r.at } }
-        // Patterns side by side are one run of trips, so there's a number between any two runs.
-        if trips.len() > 0 && trips[trips.len() - 1].1 == from { trips[trips.len() - 1].1 = to } else { trips.push((from, to)) }
-        t.trips_from.push(t.trips_from[t.trips_from.len() - 1] + (to - from).to_u32())
+        if to < from || to > service.len() { fail std.Malformed { at: r.at } }
+        let before = t.trips_from[t.trips_from.len() - 1]
+        for x in from..to {
+            if service[x].to_u64() >= runs.len() { fail std.Malformed { at: r.at } }
+            // A service that only a live feed has can take its sign from the first trip of a pattern, whichever day that runs.
+            if x > from && !runs[service[x].to_u64()] { continue }
+            before += 1
+            // Trips side by side are one stretch, so there's a number between any two stretches.
+            if trips.len() > 0 && trips[trips.len() - 1].1 == x { trips[trips.len() - 1].1 = x + 1 } else { trips.push((x, x + 1)) }
+        }
+        t.trips_from.push(before)
     }
+    r.at = start_at
     t.trip_start = picked(body, mut r, trips)?
     t.trip_profile = picked(body, mut r, trips)?
     t.trip_service = picked(body, mut r, trips)?
