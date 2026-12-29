@@ -1,5 +1,6 @@
 """Fetching the timetable, knowing how old it is, and refusing a broken one."""
 
+import fcntl
 import io
 import os
 import random
@@ -213,6 +214,9 @@ def wait_until(ptv, done):
     while not done():
         assert time.monotonic() < end, f"nothing happened in the background: {ptv.site.asked}, {(ptv.data / 'feed-check.json').read_text()}"
         time.sleep(.05)
+    # An update writes down how it went shortly before it lets the next one start.
+    with open(ptv.data / ".update.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
 
 
 def test_a_newer_timetable_arrives_in_the_background(ptv):
@@ -291,8 +295,6 @@ def test_a_folder_that_cannot_be_written(ptv):
 
 
 def test_two_updates_at_once(ptv):
-    import fcntl
-
     with open(ptv.data / ".update.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert "already running" in ptv("gtfs", "update", code=1).err
