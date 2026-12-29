@@ -28,13 +28,18 @@ pub fn Timetable.encode(t: Timetable) -> Vec<u8> {
 }
 
 pub fn decode(file: [u8]) -> Timetable fails { Unusable } {
-    if file.len() < 13 || !file[0..8].eq(MAGIC) { fail .NotAPack }
-    if file[8] != FORMAT { fail .OtherFormat(file[8]) }
-    let body = file[0..file.len() - 4]
-    if std.hash.crc32c(body) != std.bytes.load_u32_le(file, body.len()) { fail .Damaged }
-    let t = unpack(body) catch { _ => fail .Damaged }
+    check(file)?
+    let t = unpack(file[0..file.len() - 4]) catch { _ => fail .Damaged }
     if !t.consistent() { fail .Damaged }
     t
+}
+
+/// Whether this is a whole pack that this version can read. The last four bytes are its checksum.
+fn check(file: [u8]) fails { Unusable } {
+    if file.len() < 13 || !file[0..8].eq(MAGIC) { fail .NotAPack }
+    if file[8] != FORMAT { fail .OtherFormat(file[8]) }
+    let end = file.len() - 4
+    if std.hash.crc32c(file[0..end]) != std.bytes.load_u32_le(file, end) { fail .Damaged }
 }
 
 /// The network from a pack's first bytes, or `.None` when they aren't enough of a sound one. The

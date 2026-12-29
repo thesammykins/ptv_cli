@@ -30,6 +30,7 @@ def ask(tmp_path):
         ran = subprocess.run([program, tmp_path / "feed.zip", tmp_path / "questions", *([tmp_path / "old.zip"] if old else [])], capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, ran.stderr
         walks, *answer = ran.stdout.split(f"{kind}\n")
+        assert all(a == answer[0] for a in answer)
         ask.walks = {(a, b): int(seconds) for _, a, b, seconds in (line.split(" ") for line in walks.splitlines())}
         return answer[0].splitlines()
 
@@ -38,11 +39,12 @@ def ask(tmp_path):
 
 @pytest.fixture
 def near(ask):
-    """Each way as its route, direction, closest stop and distance, with what is due as `(trip, minutes, late, state)`."""
+    """Each way as its route, direction, closest stop and distance, with what is due as `(trip, minutes, late, state)`. The part of the timetable that a widget opens has to say the same."""
 
     def near(at, metres, now=NOW, only="", **more):
         ways, near.buses, near.notices, near.street, near.misses, near.entities, near.lifts = [], {}, [], None, {}, set(), []
-        for kind, *rest in (line.split(" ") for line in ask("near", f"near {at[0]} {at[1]} {metres} {{now}} {{folder}} {only}".strip(), now, **more)):
+        question = f"{at[0]} {at[1]} {metres} {{now}} {{folder}} {only}".strip()
+        for kind, *rest in (line.split(" ") for line in ask("near", f"part {question}\nnear {question}", now, **more)):
             if kind == "way":
                 ways.append((rest[0], int(rest[1]), rest[2], int(rest[3]), []))
             elif kind == "bus":
@@ -131,6 +133,19 @@ def test_a_line_with_several_routes(near):
     assert [d[:2] for w in near((-37.8793, 145.1626), 99_000, only="4:elsewhere", change=more) for d in w[4]] == [("e", 3)]
 
 
+def test_an_added_service_is_on_the_route_that_it_follows(near):
+    """A bus that only the feed has goes from Glen Waverley through Brighton, where another operator's 753 stops later today."""
+    def more(mode, files):
+        if mode == world.BUS:
+            files["routes.txt"] += "shares,,753,Brighton - Southland,701,,\r\n"
+            files["trips.txt"] += "shares,daily,s,,Southland,0,,1\r\n"
+            files["stop_times.txt"] += "s,11:00:00,11:00:00,5004,1,,0,0,\r\ns,11:10:00,11:10:00,5005,2,,0,0,\r\n"
+
+    live = world.Live(int(NOW.timestamp()))
+    live.extra("bus", "added", NOW, [("5001", 8 * 60, 0), ("5002", 8 * 60 + 10, 0), ("5004", 8 * 60 + 20, 0), ("5006", 8 * 60 + 40, 0)], "753")
+    assert [(w[0], w[2], [d[:2] for d in w[4]]) for w in near((-37.9050, 144.9990), 100, change=more, live=live)][1:] == [("4:vic-04-753", "4:5004", [("added", 18)])]
+
+
 def test_notices_keep_their_names(near):
     """PTV changes what a notice says, and its entity stays the same. A lift matters only to some riders."""
     live = world.Live(int(NOW.timestamp()))
@@ -210,6 +225,11 @@ def test_planned_buses_come_after_their_train(near):
 def test_where_a_replacement_bus_leaves_and_what_it_misses(near, around, street):
     near(SWAN_ST, 700, change=works([("a", "08:10:00", "East Malvern", "11401"), ("b", "08:10:00", "Glen Waverley", "11501")], "vic:rail:RMD", around))
     assert near.street == street and near.misses == {"b": ["2:vic:rail:EML"]}
+
+
+def test_one_line_with_the_buses_that_replace_it(near):
+    buses = works([("b", "08:10:00", "Glen Waverley", "11501")])
+    assert [w[:2] for w in near(SWAN_ST, 9_000, only="2:vic-02-GWY", change=buses)] == [("2:vic-02-GWY", 1), ("2:vic-02-GWY", 0), ("2:vic-02-GWY-R", 0)]
 
 
 @pytest.fixture

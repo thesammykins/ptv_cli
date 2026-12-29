@@ -132,7 +132,7 @@ pub fn trains_of(t: ptv.pack.Network, bus: ptv.pack.Route) -> Vec<u64> {
 }
 
 /// Whether riders call these the same line. Regional towns each have a route 1, so two can be far apart.
-fn has_same_name(a: ptv.pack.Route, b: ptv.pack.Route) -> bool { a.mode == b.mode && line_name(a) == line_name(b) }
+pub fn has_same_name(a: ptv.pack.Route, b: ptv.pack.Route) -> bool { a.mode == b.mode && line_name(a) == line_name(b) }
 
 /// Whether these are one line, for when only the lines are known and not where they stop. A bus has a code in its ID that
 /// no other town's has, and a few buses are under two codes and one name.

@@ -1,0 +1,156 @@
+namespace ptv.pack
+
+/// Which lines to unpack.
+pub enum Part {
+    /// Those that stop within so many metres of a point.
+    Near(Point, f64)
+    /// The one with this route, and the buses that stand in for it.
+    Line(str)
+}
+
+/// The timetable with only some of its lines, for a widget, which gets too little memory for all of it.
+/// `ptv.nearby.lines` says the same about them from either. It has every stop and route, and no places, walks, links,
+/// blocks or lines on a map. The trips have other numbers than in the whole timetable.
+pub fn decode_part(file: [u8], which: Part) -> Timetable fails { Unusable } {
+    check(file)?
+    let t = part(file[0..file.len() - 4], which) catch { _ => fail .Damaged }
+    if !t.consistent() { fail .Damaged }
+    t
+}
+
+fn part(body: [u8], which: Part) -> Timetable fails { std.Malformed, bind.TooLarge } {
+    let r = bind.reader_with_limit(body, MAX_BYTES)?
+    r.at = 9
+    let feed: Feed = bind.Pack.unpack(body, mut r)?
+    let first_day: i64 = bind.Pack.unpack(body, mut r)?
+    let days: u64 = bind.Pack.unpack(body, mut r)?
+    let stops: Vec<Stop> = bind.Pack.unpack(body, mut r)?
+    let places: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..places { let _: Place = bind.Pack.unpack(body, mut r)? }
+    let net = Network { feed: move feed, first_day, days, stops: move stops, places: [], suburbs: bind.Pack.unpack(body, mut r)?, routes: bind.Pack.unpack(body, mut r)? }
+    if !net.consistent() { fail std.Malformed { at: r.at } }
+    let t = Timetable.empty(net.feed.clone(), ptv.clock.Day { n: net.first_day }, net.days)
+    t.signs = bind.Pack.unpack(body, mut r)?
+    t.service_ids = bind.Pack.unpack(body, mut r)?
+    t.service_days = bind.Pack.unpack(body, mut r)?
+
+    let route = numbers(body, mut r)?
+    let calls_from = numbers(body, mut r)?
+    let calls = numbers(body, mut r)?
+    let sound = below(route, net.routes.len()) && spans(calls_from, route.len(), calls.len()) && calls.all({ c => (c >> 4).to_u64() < net.stops.len() })
+    if !sound { fail std.Malformed { at: r.at } }
+    let kept = patterns_of(net, route, calls_from, calls, which)
+    for p in kept {
+        t.pattern_route.push(route[p])
+        for i in calls_from[p].to_u64()..calls_from[p + 1].to_u64() { t.calls.push(calls[i]) }
+        t.calls_from.push(t.calls.len().to_u32())
+        t.track_from.push(0)
+    }
+    for _ in 0..net.stops.len() + 1 { t.walks_from.push(0) }
+
+    // Which times to keep depends on lists that come after them.
+    let times_from = numbers(body, mut r)?
+    let times_at = r.at
+    let _ = picked(body, mut r, [])?
+    let trips_from = numbers(body, mut r)?
+    if trips_from.len() != route.len() + 1 { fail std.Malformed { at: r.at } }
+    let trips: Vec<(u64, u64)> = []
+    for p in kept {
+        let (from, to) = (trips_from[p].to_u64(), trips_from[p + 1].to_u64())
+        if to < from { fail std.Malformed { at: r.at } }
+        // Patterns side by side are one run of trips, so there's a number between any two runs.
+        if trips.len() > 0 && trips[trips.len() - 1].1 == from { trips[trips.len() - 1].1 = to } else { trips.push((from, to)) }
+        t.trips_from.push(t.trips_from[t.trips_from.len() - 1] + (to - from).to_u32())
+    }
+    t.trip_start = picked(body, mut r, trips)?
+    t.trip_profile = picked(body, mut r, trips)?
+    t.trip_service = picked(body, mut r, trips)?
+    t.trip_sign = picked(body, mut r, trips)?
+    let ends: Vec<(u64, u64)> = []
+    for (from, to) in trips { ends.push((from, to + 1)) }
+    let ids_from = picked(body, mut r, ends)?
+    let ids: u64 = bind.Pack.unpack(body, mut r)?
+    if ids > body.len() - r.at { fail std.Malformed { at: r.at } }
+    let i: u64 = 0
+    for (from, to) in trips {
+        for _ in from..to {
+            let (a, b) = (ids_from[i].to_u64(), ids_from[i + 1].to_u64())
+            if a > b || b > ids { fail std.Malformed { at: r.at } }
+            t.trip_ids.push_bytes(body[r.at + a..r.at + b])
+            t.trip_id_from.push(t.trip_ids.len().to_u32())
+            i += 1
+        }
+        i += 1
+    }
+
+    let used = t.trip_profile.clone()
+    used.sort_unstable()
+    used.dedup()
+    let spans_used: Vec<(u64, u64)> = []
+    let moved_to: Map<u32, u32> = Map.new()
+    for p in used {
+        if p.to_u64() + 1 >= times_from.len() { fail std.Malformed { at: r.at } }
+        let (from, to) = (times_from[p.to_u64()].to_u64(), times_from[p.to_u64() + 1].to_u64())
+        if to < from { fail std.Malformed { at: r.at } }
+        moved_to.insert(p, spans_used.len().to_u32())
+        spans_used.push((from, to))
+        t.times_from.push(t.times_from[t.times_from.len() - 1] + (to - from).to_u32())
+    }
+    r.at = times_at
+    t.times = picked(body, mut r, spans_used)?
+    for x in 0..t.trip_profile.len() { t.trip_profile[x] = moved_to.lookup(t.trip_profile[x]) ?? 0 }
+    t.net = net
+    t
+}
+
+/// The patterns of these lines. A live feed can add a service to a line, and then all of its trips say which of its routes
+/// that belongs to, so a line has every route with its number.
+fn patterns_of(net: Network, route: [u32], calls_from: [u32], calls: [u32], which: Part) -> Vec<u64> {
+    let wanted = [false for _ in net.routes]
+    match which {
+        .Near(at, metres) => {
+            let close = [false for _ in net.stops]
+            for (s, _) in ptv.lookup.near(net, at, [], metres) { close[s] = true }
+            for p in 0..route.len() {
+                let r = route[p].to_u64()
+                if !wanted[r] { wanted[r] = calls[calls_from[p].to_u64()..calls_from[p + 1].to_u64()].any({ c => close[ptv.lookup.listed(net, (c >> 4).to_u64())] }) }
+            }
+        }
+        .Line(id) => { if net.routes.find_index({ r => r.id == id }) is .Some(line) { for r in 0..net.routes.len() { wanted[r] = ptv.lookup.has_same_name(net.routes[r], net.routes[line]) } } }
+    }
+    let numbers: Set<str> = Set.new()
+    for r in 0..net.routes.len() {
+        let route = net.routes[r]
+        if wanted[r] && !route.short_name.is_empty() && !ptv.lookup.is_replacement(route) { numbers.insert(route.short_name.clone()) }
+    }
+    [p for p in 0..route.len() if wanted[route[p].to_u64()] || numbers.contains(net.routes[route[p].to_u64()].short_name)]
+}
+
+/// Reads a list of numbers, and keeps those in these places, which come in order.
+fn picked(body: [u8], mut r: bind.Reader, places: [(u64, u64)]) -> Vec<u32> fails { std.Malformed } {
+    let count: u64 = bind.Pack.unpack(body, mut r)?
+    let out: Vec<u32> = []
+    let at: u64 = 0
+    for (from, to) in places {
+        if from < at || to > count { fail std.Malformed { at: r.at } }
+        skip(body, mut r, from - at)?
+        for _ in from..to { let n: u32 = bind.Pack.unpack(body, mut r)?; out.push(n) }
+        at = to
+    }
+    skip(body, mut r, count - at)?
+    out
+}
+
+/// Goes past this many numbers. The last byte of each has no high bit.
+fn skip(body: [u8], mut r: bind.Reader, count: u64) fails { std.Malformed } {
+    let left = count
+    while left >= 8 && body.len() - r.at >= 8 {
+        left -= (~std.bytes.load_u64_le(body, r.at) & GOES_ON).popcount()
+        r.at += 8
+    }
+    while left > 0 {
+        if r.at >= body.len() { fail std.Malformed { at: r.at } }
+        if body[r.at] < 128 { left -= 1 }
+        r.at += 1
+    }
+}
