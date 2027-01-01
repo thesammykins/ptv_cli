@@ -92,11 +92,14 @@ pub fn choose(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query,
 
 /// The way there on the buses that replace a train in a trip that won't work, when nothing else is as quick.
 fn by_bus(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, lost: Choice, leg: u64, others: [Choice], mut news: Bulletin, mut asked: Vec<ptv.realtime.Feed>, hear: ptv.realtime.Feed -> Option<ptv.realtime.Snapshot>) -> Option<Bused> fails { ptv.plan.NotCovered } {
+    // Unscheduled buses have no vehicle access information.
+    if q.access == .StepFree { return .None }
     let by = q.when is .ArriveBy(_)
     if others.any({ c => !(c.compare(lost, by) is .Greater) }) { return .None }
     let .Ride(r) = lost.j.legs[leg] else { return .None }
     let .Some(cut) = lost.legs[leg].cut else { return .None }
     let calls = ptv.lookup.calls(t, r.trip)
+    if !q.access.at(t.net, calls[cut.on].stop) || !q.access.at(t.net, calls[cut.off].stop) { return .None }
     let start = r.depart - calls[r.on].departs.to_i64()
     let (gets_on, gets_off) = (start + calls[cut.on].departs.to_i64(), start + calls[cut.off].departs.to_i64())
     let first: Option<Choice> = .None
@@ -109,7 +112,7 @@ fn by_bus(mut t: ptv.pack.Timetable, zone: time.TimeZone, q: ptv.plan.Query, los
         }
     } else if leg > 0 || cut.on > r.on {
         let .Some(place) = t.net.places.find_index({ p => p.stops.contains(calls[cut.on].stop) }) else { return .None }
-        let near = ptv.plan.Query { from: q.from.clone(), to: ptv.place.doors(t.net, place), when: if by { .ArriveBy(gets_on) } else { q.when }, on_request: q.on_request, aboard: q.aboard, measured: q.measured.clone(), thrifty: q.thrifty }
+        let near = ptv.plan.Query { from: q.from.clone(), to: ptv.place.doors(t.net, place), when: if by { .ArriveBy(gets_on) } else { q.when }, on_request: q.on_request, access: q.access, aboard: q.aboard, measured: q.measured.clone(), thrifty: q.thrifty }
         let way = ptv.plan.plan(t, zone, near)?
         let (there, _) = timed(mut t, zone, move near, move way, mut news, mut asked, hear)?
         if there.choices.is_empty() { return .None }

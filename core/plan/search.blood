@@ -256,8 +256,9 @@ fn Search.new(v: View, q: Query, aim: Aim, weighs_walking: bool) -> Search {
     }
     // Someone who has to be there by 9:00 is on time until the clock says 9:01.
     let late: i32 = if v.reverse { ((v.asked - aim.after.to_i64()) % 60).to_i32() - 59 } else { 0 }
-    for a in to { s.goal[a.stop] = std.num.min(s.goal[a.stop], a.seconds.to_i32()) }
+    for a in to { if v.access.at(v.t.net, a.stop) { s.goal[a.stop] = std.num.min(s.goal[a.stop], a.seconds.to_i32()) } }
     for a in from {
+        if !v.access.at(v.t.net, a.stop) { continue }
         let seconds = a.seconds.to_i32()
         s.fresh.push(s.labels.len().to_u32())
         s.labels.push(Label { stop: a.stop.to_u32(), at: aim.after + seconds, late, walked: s.on_foot(seconds), alighted: 0, last: NONE, before: NONE, step: .Start })
@@ -365,6 +366,7 @@ fn Strolls.list(mut s: Strolls, v: View, stop: u32) -> (u64, u64) {
         next += 1
         for w in v.walks_from[here.to_u64()].to_u64()..v.walks_from[here.to_u64() + 1].to_u64() {
             let (to, more) = v.walks[w]
+            if more == NONE { continue }
             let there = seconds + more.to_i32()
             let before = s.least[to.to_u64()]
             if there > s.limit || there >= before { continue }
@@ -380,7 +382,12 @@ fn Strolls.list(mut s: Strolls, v: View, stop: u32) -> (u64, u64) {
         }
     }
     for i in from..s.stops.len() { s.least[s.stops[i].0.to_u64()] = NEVER }
-    for m in v.measured { if m.0 == stop { s.measure(from, m.1, m.2) } }
+    for m in v.measured {
+        if m.0 != stop { continue }
+        // A street measurement must not open a path through a station or replace a lift with stairs.
+        if v.access != .Any && (v.is_beside(stop, m.1) || !s.stops.view_of()[from..].any({ x => x.0 == m.1 })) { continue }
+        s.measure(from, m.1, m.2)
+    }
     s.lists[stop.to_u64()] = (from, s.stops.len())
     (from, s.stops.len())
 }

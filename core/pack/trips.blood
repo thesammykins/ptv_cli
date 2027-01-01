@@ -74,6 +74,7 @@ pub struct Trip {
     pub service: u64
     pub sign: u64
     pub shape: Option<u64>
+    pub access: u8
 }
 
 pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Trips fails { ptv.feed.Refused } {
@@ -85,6 +86,7 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
     let direction_id = t.column("direction_id")
     let block_id = t.column("block_id")
     let shape_id = t.column("shape_id")
+    let wheelchair_accessible = t.column("wheelchair_accessible")
     let trips = Trips { ids: Map.new(), all: [], signs: Map.new(), shapes: Map.new(), blocks: [] }
     while t.next()? {
         let key = t.name_of(id, "trip_id")?
@@ -100,8 +102,9 @@ pub fn read_trips(f: ptv.feed.Folder, routes: Routes, services: Services) -> Tri
         if !block.is_empty() { trips.blocks.push((trips.all.len(), "${f.mode}:$block")) }
         let line = t.words(shape_id, "shape_id")?
         let shape: Option<u64> = if line.is_empty() { .None } else { .Some(trips.shapes.ensure(line, trips.shapes.len())) }
+        let access = t.number(wheelchair_accessible, "wheelchair_accessible", 2, .Some(0))?.to_u8()
         trips.ids.insert(move key, trips.all.len())
-        trips.all.push(Trip { route, service, sign, shape })
+        trips.all.push(Trip { route, service, sign, shape, access })
     }
     trips
 }

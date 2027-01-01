@@ -153,6 +153,8 @@ fn TripUpdate.add_to(mut u: TripUpdate, mut t: ptv.pack.Timetable, zone: time.Ti
     t.track_from.push(t.tracks.len().to_u32())
     for at in times { t.times.push((at - times[0]).to_u32()) }
     t.times_from.push(t.times.len().to_u32())
+    // The new trip's two bits are zero (unknown), including when it starts a fresh byte.
+    if t.trip_start.len() % 4 == 0 { t.trip_access.push(0) }
     t.trip_start.push(first.to_u32())
     t.trip_profile.push((t.times_from.len() - 2).to_u32())
     t.trip_service.push(service.to_u32())

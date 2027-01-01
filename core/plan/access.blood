@@ -1,0 +1,47 @@
+namespace ptv.plan
+
+/// Unconfirmed allows missing information, never a known barrier.
+@derive(Copy, Eq)
+pub enum Accessibility { Any, StepFree, Unconfirmed }
+
+pub fn Accessibility.allows(a: Accessibility, flag: ptv.pack.Wheelchair) -> bool {
+    a == .Any || flag == .StepFree || (a == .Unconfirmed && flag == .Unknown)
+}
+
+/// GTFS lets a platform or entrance inherit the station's answer. An explicit answer wins.
+pub fn Accessibility.at(a: Accessibility, net: ptv.pack.Network, stop: u64) -> bool {
+    if a == .Any { return true }
+    let s = net.stops[stop]
+    if s.wheelchair == .Unknown && s.parent is .Some(p) { return a.allows(net.stops[p].wheelchair) }
+    a.allows(s.wheelchair)
+}
+
+/// The pack stores only the fastest walk per pair. A lift beside stairs can have a longer time.
+pub struct Paths {
+    pub access: Accessibility
+    priv inside: Map<(u64, u64), u32>
+}
+
+pub fn Paths.new(t: ptv.pack.Timetable, access: Accessibility) -> Paths {
+    let paths = Paths { access, inside: Map.new() }
+    if access == .Any { return paths }
+    for w in t.walkways {
+        let time = if w.kind == 2 || w.kind == 4 { NONE } else { w.duration() }
+        paths.inside.insert((w.from, w.to), std.num.min(time, paths.inside.lookup((w.from, w.to)) ?? time))
+        if w.both_ways { paths.inside.insert((w.to, w.from), std.num.min(time, paths.inside.lookup((w.to, w.from)) ?? time)) }
+    }
+    paths
+}
+
+/// An estimate or a transfer time doesn't establish a way between indoor platforms.
+pub fn Paths.seconds(p: Paths, t: ptv.pack.Timetable, from: u64, w: u64) -> Option<u32> {
+    if p.access == .Any { return .Some(t.walk_seconds[w]) }
+    let to = t.walk_to[w].to_u64()
+    let a = t.net.stops[from]
+    let b = t.net.stops[to]
+    if !p.access.at(t.net, from) && (a.kind != .Junction || a.wheelchair == .Not) { return .None }
+    if !p.access.at(t.net, to) && (b.kind != .Junction || b.wheelchair == .Not) { return .None }
+    if p.inside.lookup((from, to)) is .Some(time) { return if time == NONE { .None } else { .Some(time) } }
+    if !a.street || !b.street { return .None }
+    .Some(t.walk_seconds[w])
+}

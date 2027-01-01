@@ -13,6 +13,8 @@
 
 ### Changed
 
+- Connie can plan around stairs and vehicles with steps. The timetable now stores
+  vehicle access in format 8. Run `ptv gtfs update` to replace an older pack.
 - The app is now called Connie, so the page behind an invitation says "Open in Connie".
 - An alert's text is cut to about 2,800 bytes instead of 3,900, so that Apple takes it.
 

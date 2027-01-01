@@ -3,7 +3,7 @@ namespace ptv.pack
 const MAGIC: [u8; 8] = b"ptv-pack"
 
 /// Raise this whenever `Timetable` or a type inside it changes, because the file has no field names.
-pub const FORMAT: u8 = 7
+pub const FORMAT: u8 = 8
 
 const MAX_BYTES: u64 = 134_217_728
 
@@ -71,6 +71,7 @@ fn unpack(body: [u8]) -> Timetable fails { std.Malformed, bind.TooLarge } {
         trip_profile: numbers(body, mut r)?
         trip_service: numbers(body, mut r)?
         trip_sign: numbers(body, mut r)?
+        trip_access: bind.unpack_u8_vec(body, mut r)?
         trip_id_from: numbers(body, mut r)?
         trip_ids: bind.unpack_u8_vec(body, mut r)?
         blocks: bind.Pack.unpack(body, mut r)?
@@ -153,6 +154,7 @@ fn Timetable.consistent(t: Timetable) -> bool {
         && spans(t.walks_from, stops, t.walk_to.len())
         && spans(t.track_from, patterns, t.tracks.len())
         && t.trip_profile.len() == trips && t.trip_service.len() == trips && t.trip_sign.len() == trips
+        && sound_access(t.trip_access, trips)
         && t.walk_seconds.len() == t.walk_to.len()
         && below(t.pattern_route, t.net.routes.len())
         && below(t.trip_profile, t.times_from.len() - 1)
@@ -192,6 +194,13 @@ fn Timetable.consistent(t: Timetable) -> bool {
         if l.from_trip >= trips || l.to_trip >= trips || !within(l.from_stop, stops) || !within(l.to_stop, stops) { return false }
     }
     true
+}
+
+fn sound_access(access: [u8], trips: u64) -> bool {
+    if access.len() != (trips + 3) / 4 { return false }
+    // Code 3 sets both bits of a pair. The unused pairs in the last byte must be zero.
+    for byte in access { if byte & (byte >> 1) & 0x55 != 0 { return false } }
+    trips % 4 == 0 || access[access.len() - 1] >> (2 * (trips % 4)).to_u8() == 0
 }
 
 /// Whether `from` splits a list of `total` entries into `count` parts, in order.

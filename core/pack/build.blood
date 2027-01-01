@@ -36,6 +36,8 @@ pub struct Timetable {
     pub trip_profile: Vec<u32>
     pub trip_service: Vec<u32>
     pub trip_sign: Vec<u32>
+    /// The GTFS `wheelchair_accessible` values, four trips to a byte, earliest index in the low bits.
+    pub trip_access: Vec<u8>
     pub trip_id_from: Vec<u32>
     pub trip_ids: Vec<u8>
     /// The published block of each trip that has one, in trip order.
@@ -49,6 +51,25 @@ pub struct Timetable {
     /// The line on a map that vehicles follow along each pattern. `Timetable.track` unpacks one.
     pub track_from: Vec<u32>
     pub tracks: Vec<u8>
+}
+
+/// What the timetable says about boarding this trip in a wheelchair.
+pub fn Timetable.vehicle_access(t: Timetable, trip: u64) -> Wheelchair {
+    if trip >= t.trip_start.len() { return .Unknown }
+    match access_code(t.trip_access, trip) {
+        1 => .StepFree
+        2 => .Not
+        _ => .Unknown
+    }
+}
+
+fn access_code(access: [u8], trip: u64) -> u8 {
+    access[trip / 4] >> (2 * (trip % 4)).to_u8() & 3
+}
+
+fn push_access(mut access: Vec<u8>, trip: u64, code: u8) {
+    if trip % 4 == 0 { access.push(0) }
+    access[trip / 4] |= code << (2 * (trip % 4)).to_u8()
 }
 
 /// The download a timetable was built from.
@@ -206,7 +227,7 @@ fn Timetable.empty(move feed: Feed, first: ptv.clock.Day, days: u64) -> Timetabl
         net: Network { feed, first_day: first.n, days, stops: [], places: [], suburbs: [], routes: [] }
         signs: [], service_ids: [], service_days: []
         pattern_route: [], calls_from: [0], calls: [], times_from: [0], times: []
-        trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_sign: []
+        trips_from: [0], trip_start: [], trip_profile: [], trip_service: [], trip_sign: [], trip_access: []
         trip_id_from: [0], trip_ids: [], blocks: [], walks_from: [], walk_to: [], walk_seconds: [], rules: [], links: [], walkways: []
         track_from: [0], tracks: []
     }
@@ -270,6 +291,7 @@ fn Timetable.add_trips(mut t: Timetable, m: Mode, stop_base: u64, route_base: u6
             let r = runs[at]
             let trip = m.trips.all[r.trip]
             placed[r.trip] = t.trip_start.len()
+            push_access(mut t.trip_access, t.trip_start.len(), trip.access)
             t.trip_start.push(r.start)
             t.trip_profile.push(r.profile.to_u32() + profile_base)
             t.trip_service.push((trip.service + service_base).to_u32())

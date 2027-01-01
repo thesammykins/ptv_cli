@@ -77,6 +77,12 @@ pub struct Walkway {
     pub sign_back: str
 }
 
+pub fn Walkway.duration(w: Walkway) -> u32 {
+    if w.seconds is .Some(s) { return s }
+    if w.metres is .Some(m) && m > 0.0 { return walking_seconds(m, if w.kind == 2 { STAIR_SPEED } else { WALKING_SPEED }) }
+    UNKNOWN_WALK
+}
+
 pub fn read_walkways(f: ptv.feed.Folder, stops: Stops) -> Walkways fails { ptv.feed.Refused } {
     let found = Walkways { walks: [], all: [], stations: Set.new() }
     let table = f.table("pathways.txt")?
@@ -102,18 +108,17 @@ pub fn read_walkways(f: ptv.feed.Folder, stops: Stops) -> Walkways fails { ptv.f
         if metres < 0.0 { fail t.refused("has an invalid length") }
         // This feed writes 0 where it does not know the time.
         let timed = t.number(traversal_time, "traversal_time", 86_400, .Some(0))?.to_u32()
-        let seconds = if timed > 0 { timed } else if metres > 0.0 {
-            walking_seconds(metres, if mode == 2 { STAIR_SPEED } else { WALKING_SPEED })
-        } else { UNKNOWN_WALK }
-        found.walks.push(Walk { from, to, seconds })
-        if both_ways { found.walks.push(Walk { from: to, to: from, seconds }) }
-        found.all.push(Walkway {
+        let path = Walkway {
             id: "${f.mode}:${t.name_of(id, "pathway_id")?}"
             from, to, kind: mode, both_ways, metres: measured
             seconds: if timed > 0 { .Some(timed) } else { .None }
             sign: t.prose(signposted_as, "signposted_as")?
             sign_back: t.prose(reversed_signposted_as, "reversed_signposted_as")?
-        })
+        }
+        let seconds = path.duration()
+        found.walks.push(Walk { from, to, seconds })
+        if both_ways { found.walks.push(Walk { from: to, to: from, seconds }) }
+        found.all.push(move path)
         found.stations.insert(stops.root(from))
         found.stations.insert(stops.root(to))
     }

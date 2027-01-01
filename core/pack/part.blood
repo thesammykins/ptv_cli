@@ -124,6 +124,19 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
     t.trip_profile = picked(body, mut r, trips)?
     t.trip_service = picked(body, mut r, trips)?
     t.trip_sign = picked(body, mut r, trips)?
+    let access_bytes: u64 = bind.Pack.unpack(body, mut r)?
+    if access_bytes > body.len() - r.at { fail std.Malformed { at: r.at } }
+    let access = body[r.at..r.at + access_bytes]
+    if !sound_access(access, start.len()) { fail std.Malformed { at: r.at } }
+    r.at += access_bytes
+    t.trip_access = Vec.with_capacity<u8>(with_room((t.trip_start.len() + 3) / 4))
+    let next_trip: u64 = 0
+    for (from, to) in trips {
+        for x in from..to {
+            push_access(mut t.trip_access, next_trip, access_code(access, x))
+            next_trip += 1
+        }
+    }
     let ends: Vec<(u64, u64)> = []
     for (from, to) in trips { ends.push((from, to + 1)) }
     let ids_from = picked(body, mut r, ends)?
@@ -198,6 +211,10 @@ fn part(body: [u8], which: Part, day: ptv.clock.Day) -> Timetable fails { std.Ma
         if l.from_stop is .Some(s) { l.from_stop = .Some(stop[s].to_u64()) }
         if l.to_stop is .Some(s) { l.to_stop = .Some(stop[s].to_u64()) }
     }
+    for w in mut t.walkways {
+        w.from = stop[w.from].to_u64()
+        w.to = stop[w.to].to_u64()
+    }
     if t.walks_from.is_empty() { t.walks_from = [0 for _ in 0..t.net.stops.len() + 1] }
     t
 }
@@ -220,7 +237,7 @@ fn renumbered(kept: [bool]) -> Vec<u32> {
     out
 }
 
-/// Reads the walks, rules and links between lines that are `served`, still with the numbers that their stops have in the pack.
+/// Reads the walks, rules, links and walkways for `served` stops, still with the numbers that their stops have in the pack.
 fn changes(body: [u8], mut r: bind.Reader, mut t: Timetable, station: [u64], served: [bool], trips: [(u64, u64)]) fails { std.Malformed } {
     let blocks: u64 = bind.Pack.unpack(body, mut r)?
     for _ in 0..blocks { let _: (u64, str) = bind.Pack.unpack(body, mut r)? }
@@ -265,6 +282,12 @@ fn changes(body: [u8], mut r: bind.Reader, mut t: Timetable, station: [u64], ser
         // The trips are kept with every stop that they make, so a link at any other one means nothing.
         if !at_kept(x.from_stop, station, served) || !at_kept(x.to_stop, station, served) { continue }
         t.links.push(Link { from_trip: a, to_trip: b, ..x })
+    }
+    let walkways: u64 = bind.Pack.unpack(body, mut r)?
+    for _ in 0..walkways {
+        let w: Walkway = bind.Pack.unpack(body, mut r)?
+        if w.from >= station.len() || w.to >= station.len() { fail std.Malformed { at: r.at } }
+        if served[station[w.from]] && served[station[w.to]] { t.walkways.push(move w) }
     }
 }
 

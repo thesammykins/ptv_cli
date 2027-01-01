@@ -28,6 +28,7 @@ struct View {
     asked: i64
     reverse: bool
     on_request: bool
+    access: Accessibility
     thrifty: bool
     runs: Vec<Run>
     /// How late runs are at their calls, in the timetable's order.
@@ -57,7 +58,7 @@ fn View.new(t: view ptv.pack.Timetable, zone: time.TimeZone, q: Query) -> View f
     let last = first.plus(t.net.days.to_i64() - 1)
     let today = ptv.clock.day_of(zone, asked)
     let v = View {
-        t, asked, reverse, on_request: q.on_request, thrifty: q.thrifty
+        t, asked, reverse, on_request: q.on_request, access: q.access, thrifty: q.thrifty
         runs: [], live: [], chains: [0], chains_from: [0], visits_from: [], visits: [], walks_from: [], walks: [], becomes: Map.new()
         measured: [if reverse { (m.to.to_u32(), m.from.to_u32(), m.seconds.to_i32()) } else { (m.from.to_u32(), m.to.to_u32(), m.seconds.to_i32()) } for m in q.measured]
         rules: Rules.new(t, reverse), gone: []
@@ -108,6 +109,7 @@ fn View.add_runs(mut v: View, t: ptv.pack.Timetable, zone: time.TimeZone, q: Que
         for x in t.trips_from[p].to_u64()..t.trips_from[p + 1].to_u64() {
             let on = running[t.trip_service[x].to_u64()]
             if on == 0 { continue }
+            if v.access != .Any && !v.access.allows(t.vehicle_access(x)) { continue }
             let profile = t.trip_profile[x]
             let length = t.times[t.times_from[profile.to_u64() + 1].to_u64() - 1].to_i64()
             for d in 0..days.len() {
@@ -236,6 +238,7 @@ fn View.counts(v: View, at: i32, late: i32) -> i32 { if v.reverse { at } else { 
 @inline
 fn View.call(v: View, pattern: u64, i: u64) -> (u64, bool, bool) {
     let c = if v.reverse { v.t.calls[v.t.calls_from[pattern + 1].to_u64() - 1 - i] } else { v.t.calls[v.t.calls_from[pattern].to_u64() + i] }
+    if !v.access.at(v.t.net, (c >> 4).to_u64()) { return ((c >> 4).to_u64(), false, false) }
     let pickup = v.allows(c >> 2 & 3)
     let drop_off = v.allows(c & 3)
     if v.reverse { ((c >> 4).to_u64(), drop_off, pickup) } else { ((c >> 4).to_u64(), pickup, drop_off) }
@@ -272,9 +275,15 @@ fn View.is_beside(v: View, a: u32, b: u32) -> bool {
 }
 
 fn View.index_walks(mut v: View, t: ptv.pack.Timetable) {
+    let paths = Paths.new(t, v.access)
     if !v.reverse {
         v.walks_from = t.walks_from.clone()
         v.walks = [(t.walk_to[w], t.walk_seconds[w]) for w in 0..t.walk_to.len()]
+        if v.access != .Any {
+            for s in 0..t.net.stops.len() {
+                for w in t.walks_from[s].to_u64()..t.walks_from[s + 1].to_u64() { v.walks[w] = (t.walk_to[w], paths.seconds(t, s, w) ?? NONE) }
+            }
+        }
         return
     }
     let count: Vec<u32> = [0 for _ in 0..t.net.stops.len() + 1]
@@ -285,7 +294,7 @@ fn View.index_walks(mut v: View, t: ptv.pack.Timetable) {
     for s in 0..t.net.stops.len() {
         for w in t.walks_from[s].to_u64()..t.walks_from[s + 1].to_u64() {
             let to = t.walk_to[w].to_u64()
-            v.walks[next[to].to_u64()] = (s.to_u32(), t.walk_seconds[w])
+            v.walks[next[to].to_u64()] = (s.to_u32(), paths.seconds(t, s, w) ?? NONE)
             next[to] += 1
         }
     }

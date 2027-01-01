@@ -26,6 +26,7 @@ pub struct Query {
     pub from: Vec<Access>
     pub to: Vec<Access>
     pub when: When
+    pub access: Accessibility = .Any
     /// Whether the rider will phone ahead or signal the driver, at stops that need it.
     pub on_request: bool
     /// Services that can't be used, such as cancelled ones: each a trip and the day it runs.

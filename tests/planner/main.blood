@@ -11,6 +11,7 @@ namespace plancheck
 // each as `STOP+SECONDS` with commas between them, and `+whole` when that's all of the walk outside. Someone who has already set out starts at
 // `aboard`, their trip, its day, the calls where they got on and will get off, and 1 if they could get
 // off anywhere, with `/` between them.
+// An optional final word, `any`, `step-free` or `unconfirmed`, sets the planner's accessibility mode.
 //
 // Lines before the questions say how services are running: `running`, a trip, a day as YYYYMMDD, and
 // each call as `ARRIVES+DEPARTS` in seconds late, or `skips`, with commas between them. `measured`, two stops and
@@ -31,7 +32,7 @@ namespace plancheck
 // the vehicles on it, with the buses on the routes that come after those.
 //
 // `rescue`, a Unix time, a folder of live feeds, where to end as above, and each leg as `walk/SECONDS` or
-// `ride/TRIP/DAY/ON/OFF` with commas between them asks for other ways there.
+// `ride/TRIP/DAY/ON/OFF` with commas between them asks for other ways there. The same optional final word sets accessibility.
 
 fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malformed, std.Overflow, NotFound } {
     let out: Vec<ptv.plan.Access> = []
@@ -40,6 +41,15 @@ fn doors(ids: Map<str, u64>, list: str) -> Vec<ptv.plan.Access> fails { std.Malf
         out.push(ptv.plan.Access { stop: ids.get(two[0])?, seconds: std.num.parse_u64(two[1])?.to_u32(), whole: two.len() > 2 })
     }
     out
+}
+
+fn accessibility(mode: str) -> ptv.plan.Accessibility fails { std.NotFound } {
+    match mode {
+        "any" => .Any
+        "step-free" => .StepFree
+        "unconfirmed" => .Unconfirmed
+        _ => fail std.NotFound {}
+    }
 }
 
 fn aboard(trips: Map<str, u64>, t: ptv.pack.Timetable, zone: time.TimeZone, from: str) -> ptv.plan.OnBoard fails { std.Malformed, std.Overflow, NotFound } {
@@ -154,7 +164,8 @@ fn rescue(mut t: ptv.pack.Timetable, zone: time.TimeZone, stops: Map<str, u64>, 
     }
     let now = std.num.parse_i64(f[1])?
     let news = ptv.trips.Bulletin { heard: ptv.realtime.Heard { feeds: [] }, notices: ptv.trips.alerts(t, [2, 3], now, { x => hear(f[2], x) }) }
-    let .Some(r) = ptv.trips.rescue(mut t, zone, ptv.plan.Journey { depart: 0, arrive: 0, changes: 0, legs }, doors(stops, f[3])?, now, mut news, { x => hear(f[2], x) })? else { return "rescue\nfine\n" }
+    let access: ptv.plan.Accessibility = if f.len() > 5 { accessibility(f[5])? } else { .Any }
+    let .Some(r) = ptv.trips.rescue(mut t, zone, ptv.plan.Journey { depart: 0, arrive: 0, changes: 0, legs }, doors(stops, f[3])?, now, mut news, { x => hear(f[2], x) }, access)? else { return "rescue\nfine\n" }
     let why = match r.why { .Cancelled(_) => "cancelled", .PassesStop(_) => "passes", .Suspended(_) => "suspended", .Missed { .. } => "missed", .TooLate { .. } => "late" }
     let out = "rescue\nbroken $why ${r.last}\n"
     for c in r.ways { out.push("way ${c.arrives()} ${told(t, c.j.legs)}\n") }
@@ -250,6 +261,7 @@ fn planned(t: ptv.pack.Timetable, zone: time.TimeZone, known: Known, f: [str], t
     let at = std.num.parse_i64(f[1])?
     let on_board = f[5].starts_with("aboard/")
     let q = ptv.plan.Query { from: if on_board { [] } else { doors(known.ids, f[5])? }, aboard: if on_board { Option.Some(aboard(known.trips, t, zone, f[5])?) } else { Option.None }, to: doors(known.ids, f[6])?, when: if f[0] == "leave" { .LeaveAt(at) } else { .ArriveBy(at) }, on_request: f[2] == "1", spare: std.num.parse_u64(f[3])?.to_u32(), live: if f[4] == "1" { known.live.clone() } else { [] }, measured: known.measured.clone(), thrifty }
+    if f.len() > 7 { q.access = accessibility(f[7])? }
     let out = "question\n"
     let found = try { ptv.plan.plan(t, zone, q)? } catch { ptv.plan.NotCovered { .. } => return "question\nnot covered\n" }
     for j in found {

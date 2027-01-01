@@ -114,7 +114,7 @@ def test_the_first_phone(live):
     # The first invitation outlives the time it takes to set up a proxy.
     host.later(3 * 86_400)
     key = host.join(link)
-    assert json.loads(host.get("/v1/server", key)[2]) == {"live": True, "notices": True, "format": 7, "alerts": True}
+    assert json.loads(host.get("/v1/server", key)[2]) == {"live": True, "notices": True, "format": 8, "alerts": True}
     assert host.join(link) == 410
     host.stop()
     # A phone stays joined when the server starts again, and nobody new is let in.
@@ -178,7 +178,7 @@ def test_the_host_can_remove_a_phone(host):
 
 def test_strangers_get_nothing(host):
     key = host.join()
-    for method, path in [("GET", p) for p in ("/v1/server", "/v1/timetable/7", "/v1/notices", "/v1/live/metro-trip-updates", "/v1/phones", "/", "/nothing")] + [("POST", "/v1/invitations"), ("DELETE", "/v1/phones/me"), ("DELETE", "/v1/phones/1"), ("PUT", "/v1/phones/me/alerts"), ("DELETE", "/v1/phones/me/alerts")]:
+    for method, path in [("GET", p) for p in ("/v1/server", "/v1/timetable/8", "/v1/notices", "/v1/live/metro-trip-updates", "/v1/phones", "/", "/nothing")] + [("POST", "/v1/invitations"), ("DELETE", "/v1/phones/me"), ("DELETE", "/v1/phones/1"), ("PUT", "/v1/phones/me/alerts"), ("DELETE", "/v1/phones/me/alerts")]:
         for wrong in (None, "", "x", key[:-1], key + "0", key.upper()):
             assert host.ask(method, path, wrong)[0] == 401, (method, path)
     # A phone can add another, but only the host can see or remove them.
@@ -282,6 +282,7 @@ def test_the_timetable(host):
     for tag in ('"feed-1"', 'W/"feed-1"'):
         assert host.ask("GET", f"/v1/timetable/{number}", key, **{"If-None-Match": tag})[::2] == (304, b"")
     assert host.ask("GET", f"/v1/timetable/{number}", key, **{"If-None-Match": '"feed-0"'})[0] == 200
+    assert host.ask("GET", "/v1/timetable/7", key)[0] == 404
     assert host.ask("GET", f"/v1/timetable/{number + 1}", key)[0] == 404
 
 
@@ -289,13 +290,13 @@ def test_the_server_makes_its_own_timetable(bare):
     host = Host(bare.sign_in())
     key = host.join()
     until(lambda: "the timetable is ready" in host.printed(), 30)
-    assert host.ask("GET", "/v1/timetable/7", key)[0] == 200
+    assert host.ask("GET", "/v1/timetable/8", key)[0] == 200
     host.stop()
     # PTV's next one replaces it, and the old one is there until then.
     bare.site.published = {"ETag": '"feed-2"', "Last-Modified": "Thu, 24 Dec 2026 04:22:45 GMT"}
     bare.at(8, 2, bare.now.date().replace(day=25))
     host = Host(bare)
-    until(lambda: host.ask("GET", "/v1/timetable/7", key)[1]["ETag"] == '"feed-2"', 30)
+    until(lambda: host.ask("GET", "/v1/timetable/8", key)[1]["ETag"] == '"feed-2"', 30)
     host.stop()
 
 
